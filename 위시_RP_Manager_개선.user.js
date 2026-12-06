@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         🪽위시 RP Manager(키메라 버전)
 // @namespace    local.rp.context.manager
-// @version      0.17.97.40
+// @version      0.18.4.57
 // @description  [키메라 버전] 장기 RP의 현재상태·날짜로그·인물·타임라인·자료집을 관리하고, 검수형 AI 생성·컨텍스트 주입·통합 백업·기존 백업 이사를 지원합니다.
 // @author       딩가딩가
 // @license      All Rights Reserved
@@ -182,7 +182,7 @@ const wrpmStartup=(()=>{
       host=document.createElement('div');host.id='wish-rpcm-startup-status';
       const root=host.attachShadow({mode:'open'}),style=document.createElement('style'),card=document.createElement('section'),title=document.createElement('strong'),text=document.createElement('span'),close=document.createElement('button');
       style.textContent=':host{all:initial}section{box-sizing:border-box;width:280px;border:1px solid #a8afc0;border-radius:12px;background:#202638;color:#f1f3f8;padding:12px;font:13px/1.5 system-ui;box-shadow:0 4px 20px #0005}strong,span{display:block}span{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:5px}button{font:inherit;margin-top:8px;padding:5px 9px;border:1px solid #a8afc0;border-radius:6px;background:#343c51;color:#fff;cursor:pointer}';
-      title.textContent='WISH 0.17.97.40 · 키메라 버전 실행 상태';text.setAttribute('role','status');text.setAttribute('aria-live','polite');close.type='button';close.textContent='닫기';close.onclick=()=>{dismissed=true;host?.remove();host=null;stop();};
+      title.textContent='WISH 0.18.4.57 · 키메라 버전 실행 상태';text.setAttribute('role','status');text.setAttribute('aria-live','polite');close.type='button';close.textContent='닫기';close.onclick=()=>{dismissed=true;host?.remove();host=null;stop();};
       card.append(title,text,close);root.append(style,card);document.documentElement.append(host);
       for(const [k,v]of Object.entries({position:'fixed',right:'16px',top:'200px','z-index':'2147483647',display:'block',visibility:'visible',opacity:'1',width:'280px',height:'auto'}))host.style.setProperty(k,v,'important');
     }
@@ -287,6 +287,20 @@ const wrpmStorageMaintenanceV11 = (() => {
       const rest = key.slice(prefix.length), split = rest.indexOf(':'); if (split < 0) return null;
       const role = rest.slice(0,split), id = rest.slice(split+1);
       return id && ['room','library','previous-room','previous-library'].includes(role) ? {role,id,kind:role.replace(/^previous-/, '')} : null;
+    }
+    // 방 비상본 판별: 직접 키(V1·V2)와 그 키를 품은 경로 표지·교체·충돌·무효 기록(route→invalid는 두 번 인코딩).
+    function isRoomRescueKey(key) {
+      if (typeof key !== 'string') return false;
+      const roles = ['room','previous-room','invalid-room','deleted-room'], decode = text => { try { return decodeURIComponent(text); } catch (_) { return text; } };
+      let current = key;
+      for (let depth = 0; depth < 4; depth++) {
+        const direct = ['RPCM_RESCUE_V1:' + ORIGIN + ':', PACK_PREFIX].find(prefix => current.startsWith(prefix));
+        if (direct) { const rest = current.slice(direct.length), split = rest.indexOf(':'); return split > 0 && split < rest.length - 1 && roles.includes(rest.slice(0, split)); }
+        const wrapped = current.startsWith(PREFIX) && /^(route|journal|rotation|conflict|invalid):(.*)$/.exec(current.slice(PREFIX.length));
+        if (!wrapped) return false;
+        current = decode(wrapped[1] === 'conflict' ? wrapped[2].replace(/:[^:]*$/, '') : wrapped[2]);
+      }
+      return false;
     }
     function parseRows(raw) {
       if (raw === null || raw === undefined) return [];
@@ -686,14 +700,17 @@ const wrpmStorageMaintenanceV11 = (() => {
           if((kind==='room'?rooms:libraries).has(id))chosen.push(item);}
         // Full index/quarantine is carried by backup, but not merged over another selection's live index.
       }
-      if(validateOnly)return {count:chosen.length};
+      // 방 비상본은 사이트 복구 백업이 맡으므로 GM으로 되살리지 않는다(위 검증은 그대로 거친 뒤 제외한다).
+      const skippedRoomRescues=chosen.filter(item=>isRoomRescueKey(item.key)).length;
+      for(let i=chosen.length-1;i>=0;i--)if(isRoomRescueKey(chosen[i].key))chosen.splice(i,1);
+      if(validateOnly)return {count:chosen.length,skippedRoomRescues};
       await flushArchives();return optionalLock(async()=>{
         let count=0;for(const item of chosen){
           let row=null;try{row=readRoute(item.key);}catch(error){const raw=GM_getValue(routeKey(item.key),null);quarantine(routeKey(item.key),raw);row={format:'RPCM_STORAGE_ROUTE_V11',origin:ORIGIN,installation:installation(),key:item.key,target:'legacy',sourceDigest:item.digest,cleaned:false};}
           await GM_setValue(item.key,item.value);if(!equal(GM_getValue(item.key,null),item.value))throw new Error('확장 백업 복원 확인 실패');
           if(row)await writeRoute({...row,target:'legacy',sourceDigest:item.digest,cleaned:false,cleanupPending:false,rollbackPendingDigest:null,at:now()});
           const rowCache=getCache(item.key);rowCache.state='unloaded';rowCache.error='';announce(rowCache);count++;
-        }return {count};
+        }return {count,skippedRoomRescues};
       });
     }
     async function usage() {
@@ -715,7 +732,7 @@ const wrpmStorageMaintenanceV11 = (() => {
     return {configure:fn=>{validator=fn;},archiveRows,archiveStatus,mutateArchive,flushArchives,readRescue,writeRescue,scan,rollbackFile,apply,cleanup,rollback,backupExtension,importExtension,usage,
       refinerCacheRead,refinerCacheWrite,refinerCacheDelete,refinerCacheKeys,releaseRefinerCache,isRefinerCacheKey,
       // Pure helpers are also used by the isolated native regression harness.
-      digest,pack,unpack,readRoute,listRoutes,protectRotation,finishRotation,settlePackedSources,purgeRescue,requestLock:wishRequestStorageLock};
+      digest,pack,unpack,readRoute,listRoutes,protectRotation,finishRotation,settlePackedSources,purgeRescue,isRoomRescueKey,requestLock:wishRequestStorageLock};
 })();
 
 
@@ -724,11 +741,12 @@ const wrpmFullBackupV2 = (() => {
   const FORMAT='WRPM_FULL_STORAGE_V2',ORIGIN=location.origin,AUX='RPCM_AuxStorage_v1';
   const PROCESS_LIMIT=128*1024*1024,RECEIPT='RPCM_full_backup_verified_v2',JOURNAL='RPCM_full_restore_journal_v2';
   const RESERVED=new Set(['RPCM_STORAGE_INSTALL_V11',RECEIPT,JOURNAL,'RPCM_global_ai_memory_notice_policy_v1','RPCM_legacy_per_room_policy_before_global_v1']);
+  const LEGACY_POLICY_KEYS=['RPCM_global_ai_memory_notice_policy_v1','RPCM_legacy_per_room_policy_before_global_v1'];
   let hooks=null,busy=false,proof=null,cleanupProof=null;const files=new WeakMap();
   const clone=value=>structuredClone(value),errorText=error=>String(error?.message||error);
   const secretKey=key=>/^(RPCM_ai_secret_v1:|wish-firebase-appcheck-debug-token:)/.test(key)||/^wish-rp-core-response-refiner-(gemini-key|firebase-config|connection-state)-/.test(key)||/(?:^|[-_:])(?:api[_-]?keys?|private[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|api[_-]?secret|bearer[_-]?token|oauth[_-]?token|authorization|(?:gemini|openai|deepseek)[_-]?key)(?:[-_:]|$)/i.test(key);
   const ownedLocal=key=>/^(RPCM_|rpcm-|rpcm_|WISH_RP_|wish-rp-core-response-refiner-|wish-operation-errors-v1)/.test(key);
-  const volatileLocal=key=>/^(rpcm_long_term_lock_|crack_ext_auto_memory_lock_|RPCM_response_review_gate_|RPCM_carrier_utf16_refused_v1$|wish-rp-core-response-refiner-processed:|wish-rp-auto-observed|RPCM_full_)/.test(key);
+  const volatileLocal=key=>/^(rpcm_long_term_lock_|rpcm_ai_memory_lock_|crack_ext_auto_memory_lock_|RPCM_response_review_gate_|RPCM_carrier_utf16_refused_v1$|wish-rp-core-response-refiner-processed:|wish-rp-auto-observed|RPCM_full_)/.test(key);
   const portableGM=key=>!secretKey(key)&&!RESERVED.has(key)&&/^(RPCM_(?:carrier_encoding_global_v1$|ai_summary_(?:settings|usage)_v1$|semantic_quota_v1:)|WISH_RP_(?:ai_settings_v1|cognition_settings_v1)$|wish-rp-core-response-refiner-settings-v3$|wish-rp-response-review-result-v1:|wish-operation-errors-v1$)/.test(key);
   const portableLocal=key=>ownedLocal(key)&&!secretKey(key)&&!volatileLocal(key)&&!/^RPCM_pending_backup_/.test(key);
   const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
@@ -962,6 +980,9 @@ const wrpmFullBackupV2 = (() => {
   }
   function optionRoomScope(key){return key.match(/^(?:wish-rp-response-review-result-v1:chat:|RPCM_new_items_v1:|rpcm-person-selected:)(.+)$/)?.[1]||null;}
   const globalLocalOption=key=>/^(?:RPCM_(?:guide_[\w]+|ai_full_guide_[\w]+|(?:ai_)?log_summary_guide_variant_v1|ai_summary_settings_v1|ui_preferences_v1|custom_accent_v1|custom_surface_v1|custom_surface_intensity_v1|palette_presets_v1(?::.*)?|modal_position_v1)|WISH_RP_(?:ai_settings_v1|cognition_settings_v1)|wish-rp-core-response-refiner-settings-v3)$/.test(key);
+  function hasLegacyPolicy(payload){
+    return gmRows(payload).some(row=>LEGACY_POLICY_KEYS.includes(row.key));
+  }
   function hasGlobalOptions(payload){
     return gmRows(payload).some(row=>portableGM(row.key)&&!optionRoomScope(row.key))||payload.storageSnapshot.sections.local.some(row=>portableLocal(row.key)&&globalLocalOption(row.key));
   }
@@ -1081,6 +1102,13 @@ const wrpmFullBackupV2 = (() => {
           localStorage.setItem(row.key,value);await onCommitted?.({store:'localStorage',key:row.key});if(localStorage.getItem(row.key)!==value)throw Error('localStorage 옵션 재읽기 불일치: '+row.key);completed.push({store:'localStorage',key:row.key});
         }
       }
+      // 정책 키는 RESERVED라 위 일반 경로로는 쓰이지 않는다. 사용자가 고른 때만 이 분기로 쓴다(API 키 값은 어떤 경로로도 쓰지 않는다).
+      if(selection.restorePolicy){
+        for(const row of gmRows(payload)){
+          if(!LEGACY_POLICY_KEYS.includes(row.key)||secretKey(row.key))continue;
+          await GM_setValue(row.key,clone(row.value));await onCommitted?.({store:'GM',key:row.key});if(text(await GM_getValue(row.key,undefined))!==text(row.value))throw Error('정책 재읽기 불일치: '+row.key);completed.push({store:'GM',key:row.key});
+        }
+      }
       const drafts=[];
       for(const row of payload.storageSnapshot.sections.session||[]){
         const id=JSON.parse(row.key.slice('wish-rpcm-result-draft:'.length));if(!rooms.has(id[0]))continue;
@@ -1127,14 +1155,25 @@ const wrpmFullBackupV2 = (() => {
       records.push({id:ORIGIN+':'+owner+':'+recordKey,origin:ORIGIN,installation:owner,key:recordKey,value,digest:await wrpmStorageMaintenanceV11.digest(value),at:new Date().toISOString()});
     };
     for(const row of gmRows(payload)){
-      if(portableGM(row.key)||secretKey(row.key))continue;
+      if(portableGM(row.key)||secretKey(row.key)||wrpmStorageMaintenanceV11.isRoomRescueKey(row.key))continue;
       const value=settingsRecord(row.key)?settingsWithoutCredentials(row.value).value:row.value;
       const current=await GM_getValue(row.key,undefined);if(current!==undefined&&text(current)===text(value))continue;
       await retained('GM',row.key,value);
     }
     for(const row of payload.storageSnapshot.sections.local)if(!portableLocal(row.key)&&!secretKey(row.key))await retained('localStorage',row.key,settingsRecord(row.key)?settingsWithoutCredentials(row.value).value:row.value);
     for(const row of payload.storageSnapshot.sections.sessionRetained||[])await retained('previous-sessionStorage',row.key,row.value);
-    for(const row of await credentialSafeAuxRows(auxRows(payload)))await retained('aux',row.key,row);
+    for(const row of await credentialSafeAuxRows(auxRows(payload))){
+      let next=row;
+      // 옛 복구 기록 안의 방 비상본 GM 행은 걸러 낸다. 값이 바뀌므로 credentialSafeAuxRows처럼 새 키·digest로 보관한다(같은 키에 다른 digest를 쓰면 충돌로 중단된다).
+      if(row.key.startsWith('WRPM_RECOVERY_V2:')&&Array.isArray(row.value)){
+        const value=row.value.filter(item=>!(item?.sourceStore==='GM'&&typeof item.sourceKey==='string'&&wrpmStorageMaintenanceV11.isRoomRescueKey(item.sourceKey)));
+        if(value.length!==row.value.length){
+          if(!value.length)continue;
+          next={...row,key:'WRPM_RECOVERY_V2:'+await digest({store:'aux',key:row.key,value}),value,digest:await wrpmStorageMaintenanceV11.digest(value)};
+        }
+      }
+      await retained('aux',next.key,next);
+    }
     if(!records.length)return {retained:0};
     const db=await new Promise((resolve,reject)=>{const req=indexedDB.open(AUX,1);req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains('archives'))req.result.createObjectStore('archives',{keyPath:'id'});};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);req.onblocked=()=>reject(Error('복구 보관 DB가 다른 탭에 막혔습니다.'));});
     try{
@@ -1145,7 +1184,7 @@ const wrpmFullBackupV2 = (() => {
     return {retained:records.length,scope:'Inactive recovery archive. Legacy routes, locks and pending injections not activated.'};
   }
   async function journal(value){const textValue=JSON.stringify({format:'WRPM_RESTORE_JOURNAL_V2',origin:ORIGIN,at:new Date().toISOString(),...value});await GM_setValue(JOURNAL,textValue);if(GM_getValue(JOURNAL,null)!==textValue)throw Error('복원 진행 기록 저장 실패');}
-  return {configure:value=>{hooks=value;},redactDiagnostic,diagnose,upgradeLegacy:payload=>operation(()=>upgradeLegacy(payload)),exportFull:()=>operation(create),exportRawPreimage:()=>operation(createRawPreimage),hasGlobalOptions,validate,verifySandbox:payload=>operation(()=>sandbox(payload)),verifyOptimization:(payload,preflight)=>operation(()=>verifyOptimization(payload,preflight)),requireOptimization,importOptions,
+  return {configure:value=>{hooks=value;},redactDiagnostic,diagnose,upgradeLegacy:payload=>operation(()=>upgradeLegacy(payload)),exportFull:()=>operation(create),exportRawPreimage:()=>operation(createRawPreimage),hasGlobalOptions,hasLegacyPolicy,validate,verifySandbox:payload=>operation(()=>sandbox(payload)),verifyOptimization:(payload,preflight)=>operation(()=>verifyOptimization(payload,preflight)),requireOptimization,importOptions,
     forRecovery:(payload,data)=>operation(()=>forRecovery(payload,data)),prepareCleanup:payload=>operation(()=>prepareCleanup(payload)),requireCleanup,retainRecovery,journal,digest,signature:text,fileText:payload=>files.get(payload)||JSON.stringify(payload),gmRows,auxRows,readAux,portableGM,portableLocal,secretKey,PROCESS_LIMIT,FORMAT,isBusy:()=>busy};
 })();
 
@@ -1157,13 +1196,13 @@ const wrpmFullBackupV2 = (() => {
   // 버전별 키를 쓰면 구버전과 신버전이 동시에 설치됐을 때 둘 다 실행될 수 있습니다.
   // 모든 버전이 공유하는 고정 키로 중복 실행을 막습니다.
   if(window.__WISH_RP_MANAGER_LOADED__){wrpmStartup.status('duplicate','다른 RP Manager가 실행 중입니다. 버전: '+String(window.__WISH_RP_MANAGER_LOADED__.version||'알 수 없음'));return;}
-  window.__WISH_RP_MANAGER_LOADED__ = { version: '0.17.97.40(키메라 버전)', loadedAt: Date.now() };
+  window.__WISH_RP_MANAGER_LOADED__ = { version: '0.18.4.57(키메라 버전)', loadedAt: Date.now() };
   // 같은 페이지에 남아 있는 v0.8.10 복사본이 뒤늦게 시작되는 경우도 차단합니다.
   window.__RP_MANAGER_0810_LOADED__ = true;
 
   const APP = {
     name: '🪽위시 RP Manager(키메라 버전)',
-    version: '0.17.97.40',
+    version: '0.18.4.57',
     releaseStage: '키메라 버전',
     buildLabel: '',
     dbName: 'RPContextManagerDB',
@@ -1197,6 +1236,9 @@ const wrpmFullBackupV2 = (() => {
     markerEnd: 'RP_CONTEXT_MANAGER_END-->',
     legacyMarkerStart: '<rp_context_manager',
     legacyMarkerEnd: '</rp_context_manager>',
+    // 새 블록은 한 줄 마크다운 정의다. markerStart/End는 이전 형식 메시지를 읽고 제거하는 데만 쓴다.
+    contextMarker: '[RP_CONTEXT_MANAGER]: # "version ',
+    contextTrace: '[RP_CONTEXT_MANAGER]:',
     modalPosKey: 'RPCM_modal_position_v1',
     uiPrefsKey: 'RPCM_ui_preferences_v1',
     accentThemeKey: 'RPCM_custom_accent_v1',
@@ -3145,55 +3187,58 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
   const AI_SUMMARY_RECENT_LOG_CHARS = 12000;
   const AI_SUMMARY_HISTORY_LIMIT = 15;
   const AI_SUMMARY_PROVIDER_DEFAULTS = Object.freeze({
-    gemini: { label:'Gemini API 키', model:'gemini-3.8-flash' },
-    firebase: { label:'Firebase 설정 코드', model:'gemini-3.8-flash' },
-    vertex: { label:'Vertex 서비스 계정 · 고급', model:'gemini-3.8-flash' },
+    gemini: { label:'Gemini API 키', model:'gemini-4-hydrogen' },
+    firebase: { label:'Firebase 설정 코드', model:'gemini-4-hydrogen' },
+    vertex: { label:'Vertex 서비스 계정 · 고급', model:'gemini-4-hydrogen' },
     deepseek: { label:'DeepSeek API 키', model:'deepseek-chat' },
     openai: { label:'OpenAI / OpenAI 호환', model:'gpt-5.6-luna' },
   });
   const AI_SUMMARY_PROVIDERS = Object.freeze(Object.keys(AI_SUMMARY_PROVIDER_DEFAULTS));
   const AI_SUMMARY_PROVIDER_MODELS = Object.freeze({
     gemini:[
-      { value:'gemini-4-argon', label:'Gemini 4 Argon · 고성능·고비용' },
-      { value:'gemini-4-carbon', label:'Gemini 4 Carbon · 최고 성능·고비용' },
-      { value:'gemini-4-hydrogen', label:'Gemini 4 Hydrogen · 빠르고 효율적' },
-      { value:'gemini-3.8-flash', label:'Gemini 3.8 Flash · 추천' },
-      { value:'gemini-3.7-flash', label:'Gemini 3.7 Flash · 이전 안정 버전' },
-      { value:'gemini-3.5-flash', label:'Gemini 3.5 Flash' },
-      { value:'gemini-3.5-flash-lite', label:'Gemini 3.5 Flash-Lite · 저비용' },
-      { value:'gemini-3.1-pro-preview', label:'Gemini 3.1 Pro Preview · 고품질' },
-      { value:'gemini-3.1-flash-lite', label:'Gemini 3.1 Flash-Lite' },
-      { value:'gemini-2.5-pro', label:'Gemini 2.5 Pro · 구버전' },
-      { value:'gemini-2.5-flash', label:'Gemini 2.5 Flash · 구버전' },
-      { value:'gemini-2.5-flash-lite', label:'Gemini 2.5 Flash-Lite · 구버전' },
+      { value:'gemini-4-argon', label:'Gemini 4 Argon · 깊은 추론·Carbon보다 빠름·고비용' },
+      { value:'gemini-4-carbon', label:'Gemini 4 Carbon · 최고 성능·느림·고비용' },
+      { value:'gemini-4-neon', label:'Gemini 4 Neon · 고성능·중간 속도·중간 비용' },
+      { value:'gemini-4-hydrogen', label:'Gemini 4 Hydrogen · 빠르고 효율적 · 추천' },
+      { value:'gemini-3.8-flash', label:'Gemini 3.8 Flash · 이전 세대 Flash' },
+      { value:'gemini-3.7-flash', label:'Gemini 3.7 Flash · 3.8 Flash로 자동 연결' },
+      { value:'gemini-3.5-flash', label:'Gemini 3.5 Flash · 3.6 Flash로 자동 연결' },
+      { value:'gemini-3.5-flash-lite', label:'Gemini 3.5 Flash-Lite · 가장 빠름·최저 비용' },
+      { value:'gemini-3.1-pro-preview', label:'Gemini 3.1 Pro Preview · 미리보기·구버전' },
+      { value:'gemini-3.1-flash-lite', label:'Gemini 3.1 Flash-Lite · 2027-05 종료 예정' },
+      { value:'gemini-2.5-pro', label:'Gemini 2.5 Pro · 12-01부터 3.8 Flash로 자동 연결' },
+      { value:'gemini-2.5-flash', label:'Gemini 2.5 Flash · 12-01부터 3.5 Flash-Lite로 자동 연결' },
+      { value:'gemini-2.5-flash-lite', label:'Gemini 2.5 Flash-Lite · 구버전(기존 사용자만)' },
     ],
     firebase:[
-      { value:'gemini-4-argon', label:'Gemini 4 Argon · 고성능·고비용' },
-      { value:'gemini-4-carbon', label:'Gemini 4 Carbon · 최고 성능·고비용' },
-      { value:'gemini-4-hydrogen', label:'Gemini 4 Hydrogen · 빠르고 효율적' },
-      { value:'gemini-3.8-flash', label:'Gemini 3.8 Flash · 추천' },
-      { value:'gemini-3.7-flash', label:'Gemini 3.7 Flash · 이전 안정 버전' },
-      { value:'gemini-3.5-flash', label:'Gemini 3.5 Flash' },
-      { value:'gemini-3.5-flash-lite', label:'Gemini 3.5 Flash-Lite · 저비용' },
-      { value:'gemini-3.1-pro-preview', label:'Gemini 3.1 Pro Preview · 고품질' },
-      { value:'gemini-3.1-flash-lite', label:'Gemini 3.1 Flash-Lite' },
-      { value:'gemini-2.5-pro', label:'Gemini 2.5 Pro · 구버전' },
-      { value:'gemini-2.5-flash', label:'Gemini 2.5 Flash · 구버전' },
-      { value:'gemini-2.5-flash-lite', label:'Gemini 2.5 Flash-Lite · 구버전' },
+      { value:'gemini-4-argon', label:'Gemini 4 Argon · 깊은 추론·Carbon보다 빠름·고비용' },
+      { value:'gemini-4-carbon', label:'Gemini 4 Carbon · 최고 성능·느림·고비용' },
+      { value:'gemini-4-neon', label:'Gemini 4 Neon · 고성능·중간 속도·중간 비용' },
+      { value:'gemini-4-hydrogen', label:'Gemini 4 Hydrogen · 빠르고 효율적 · 추천' },
+      { value:'gemini-3.8-flash', label:'Gemini 3.8 Flash · 이전 세대 Flash' },
+      { value:'gemini-3.7-flash', label:'Gemini 3.7 Flash · 3.8 Flash로 자동 연결' },
+      { value:'gemini-3.5-flash', label:'Gemini 3.5 Flash · 3.6 Flash로 자동 연결' },
+      { value:'gemini-3.5-flash-lite', label:'Gemini 3.5 Flash-Lite · 가장 빠름·최저 비용' },
+      { value:'gemini-3.1-pro-preview', label:'Gemini 3.1 Pro Preview · 미리보기·구버전' },
+      { value:'gemini-3.1-flash-lite', label:'Gemini 3.1 Flash-Lite · 2027-05 종료 예정' },
+      { value:'gemini-2.5-pro', label:'Gemini 2.5 Pro · 12-01부터 3.8 Flash로 자동 연결' },
+      { value:'gemini-2.5-flash', label:'Gemini 2.5 Flash · 12-01부터 3.5 Flash-Lite로 자동 연결' },
+      { value:'gemini-2.5-flash-lite', label:'Gemini 2.5 Flash-Lite · 구버전(기존 사용자만)' },
     ],
     vertex:[
-      { value:'gemini-4-argon', label:'Gemini 4 Argon · 고성능·고비용' },
-      { value:'gemini-4-carbon', label:'Gemini 4 Carbon · 최고 성능·고비용' },
-      { value:'gemini-4-hydrogen', label:'Gemini 4 Hydrogen · 빠르고 효율적' },
-      { value:'gemini-3.8-flash', label:'Gemini 3.8 Flash · 추천' },
-      { value:'gemini-3.7-flash', label:'Gemini 3.7 Flash · 이전 안정 버전' },
-      { value:'gemini-3.5-flash', label:'Gemini 3.5 Flash' },
-      { value:'gemini-3.5-flash-lite', label:'Gemini 3.5 Flash-Lite · 저비용' },
-      { value:'gemini-3.1-pro-preview', label:'Gemini 3.1 Pro Preview · 고품질' },
-      { value:'gemini-3.1-flash-lite', label:'Gemini 3.1 Flash-Lite' },
-      { value:'gemini-2.5-pro', label:'Gemini 2.5 Pro · 구버전' },
-      { value:'gemini-2.5-flash', label:'Gemini 2.5 Flash · 구버전' },
-      { value:'gemini-2.5-flash-lite', label:'Gemini 2.5 Flash-Lite · 구버전' },
+      { value:'gemini-4-argon', label:'Gemini 4 Argon · 깊은 추론·Carbon보다 빠름·고비용' },
+      { value:'gemini-4-carbon', label:'Gemini 4 Carbon · 최고 성능·느림·고비용' },
+      { value:'gemini-4-neon', label:'Gemini 4 Neon · 고성능·중간 속도·중간 비용' },
+      { value:'gemini-4-hydrogen', label:'Gemini 4 Hydrogen · 빠르고 효율적 · 추천' },
+      { value:'gemini-3.8-flash', label:'Gemini 3.8 Flash · 이전 세대 Flash' },
+      { value:'gemini-3.7-flash', label:'Gemini 3.7 Flash · 3.8 Flash로 자동 연결' },
+      { value:'gemini-3.5-flash', label:'Gemini 3.5 Flash · 3.6 Flash로 자동 연결' },
+      { value:'gemini-3.5-flash-lite', label:'Gemini 3.5 Flash-Lite · 가장 빠름·최저 비용' },
+      { value:'gemini-3.1-pro-preview', label:'Gemini 3.1 Pro Preview · 미리보기·구버전' },
+      { value:'gemini-3.1-flash-lite', label:'Gemini 3.1 Flash-Lite · 2027-05 종료 예정' },
+      { value:'gemini-2.5-pro', label:'Gemini 2.5 Pro · 12-01부터 3.8 Flash로 자동 연결' },
+      { value:'gemini-2.5-flash', label:'Gemini 2.5 Flash · 12-01부터 3.5 Flash-Lite로 자동 연결' },
+      { value:'gemini-2.5-flash-lite', label:'Gemini 2.5 Flash-Lite · 구버전(기존 사용자만)' },
     ],
     deepseek:[
       { value:'deepseek-chat', label:'DeepSeek Chat' },
@@ -4357,6 +4402,41 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
     if(!writeAiSecret(provider,secret)||readAiSecret(provider)!==secret)throw new Error(`${provider} API 인증정보를 저장하지 못했습니다. 브라우저 확장 저장공간을 확인해 주세요.`);
     return true;
   }
+  // 설정 창은 바뀐 칸만 저장한다(다른 창·탭이 쓴 값을 낡은 복사본으로 덮지 않음).
+  function aiChangedConnectionFields(saved, draft) {
+    const out={};
+    for(const key of ['openaiBaseUrl','vertexLocation','vertexProjectId']){const value=String(draft?.[key]??'');if(value!==String(saved?.[key]??''))out[key]=value;}
+    return out;
+  }
+  function aiChangedDialogFields(saved, draft, feature, keys=[]) {
+    const out=aiChangedConnectionFields(saved,draft),model=s=>String(s?.models?.[s.provider]||'');
+    if(draft.provider!==saved.provider||model(draft)!==model(saved))out.featureModels={[feature]:{provider:draft.provider,model:model(draft)}};
+    for(const key of keys)if(JSON.stringify(draft[key])!==JSON.stringify(saved[key]))out[key]=draft[key];
+    return out;
+  }
+  // initial: 창이 읽었던 값. 사용자가 고치지 않은 키는 다른 창이 바꾼 키를 덮지 않는다. 저장된 키가 안 읽히면(주소 변경으로 결속 해제 등) 다시 쓴다. 빈 칸은 삭제하지 않는다.
+  function aiSaveChangedSecrets(drafts, initial) {
+    for(const [id,value] of drafts){
+      const next=String(value||''),stored=readAiSecret(id);
+      if(!next.trim()||next===stored||(stored&&next===initial.get(id)))continue;
+      writeAiSecretChecked(id,next);initial.set(id,next);
+    }
+  }
+  const aiUnifiedShownModel=(base,provider,feature)=>String(base.featureModels?.[feature]?.provider===provider?base.featureModels[feature].model||'':base.models?.[provider]||AI_SUMMARY_PROVIDER_DEFAULTS[provider]?.model||'');
+  // 통합 API 창의 저장 조각. base: 창이 읽은 설정(provider=요약 공급자), drafts: 화면에서 고친 모델 {공급자:{기능:모델}}, common: '공통 연결 사용'을 누른 기능.
+  function aiUnifiedSettingsPatch({base,provider,drafts,common,fields}) {
+    const patch=aiChangedConnectionFields(base,fields),features=['summary','timeline','context','itemFolder','utility'],mine=drafts[provider]||{};
+    const shown=feature=>mine[feature]??aiUnifiedShownModel(base,provider,feature);
+    const switching=provider!==base.provider,featureModels={};
+    for(const feature of features){
+      if(switching||mine[feature]!==undefined)featureModels[feature]={provider,model:shown(feature)};
+      else if(common.has(feature))featureModels[feature]={provider,model:shown('summary')};
+    }
+    if(switching)patch.provider=provider;
+    if(Object.keys(featureModels).length)patch.featureModels=featureModels;
+    if(featureModels.summary)patch.models={[provider]:featureModels.summary.model};
+    return patch;
+  }
   function rpcmAiCredentialEndpoint(settings){return normalizeOpenAiEndpoint(settings?.openaiBaseUrl);}
   function rpcmBindLegacyOpenAiCredential(){
     const stored=GM_getValue(aiSecretKey('openai'),'');
@@ -4419,12 +4499,10 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
   }
 
   function saveAiSummarySettings(settings) {
-    const next = loadAiSummarySettings();
+    const next = loadAiSummarySettings(), prev = { ...next };
     Object.assign(next, settings || {});
-    if (settings?.models) next.models = { ...next.models, ...settings.models };
-    if (settings?.targets) next.targets = { ...next.targets, ...settings.targets };
-    if (settings?.featureModels) next.featureModels = { ...next.featureModels, ...settings.featureModels };
-    if (settings?.featureStatus) next.featureStatus = { ...next.featureStatus, ...settings.featureStatus };
+    // 네 중첩 칸은 넘긴 값만 얹고 나머지는 저장값을 남긴다(앞 Object.assign이 칸을 통째로 바꾸므로 prev에서 합친다).
+    for (const key of ['models', 'targets', 'featureModels', 'featureStatus']) next[key] = { ...prev[key], ...settings?.[key] };
     next.provider = AI_SUMMARY_PROVIDERS.includes(next.provider) ? next.provider : 'gemini';
     next.turnCount = Number(next.turnCount) === 0 ? 0 : Math.max(1, Math.min(100, Number(next.turnCount) || 30));
     const serialized=JSON.stringify(next);
@@ -4500,14 +4578,11 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
   }
 
   function setAiFeatureStatus(feature, stateName, provider, model, message = '', detail = '', extra = {}) {
-    const settings = aiFeatureSettings(loadAiSummarySettings(), 'summary');
-    settings.featureStatus = {
-      ...(settings.featureStatus || {}),
-      [feature]:{ ...(settings.featureStatus?.[feature]?.lastRun ? { lastRun:settings.featureStatus[feature].lastRun } : {}), state:stateName, provider:String(provider || ''), model:String(model || ''), message:wrpmFullBackupV2.redactDiagnostic(message), detail:wrpmFullBackupV2.redactDiagnostic(detail), checkedAt:nowIso(), ...(extra && typeof extra === 'object' ? extra : {}) },
-    };
-    saveAiSummarySettings(settings);
+    const current = loadAiSummarySettings().featureStatus || {};
+    const entry = { ...(current[feature]?.lastRun ? { lastRun:current[feature].lastRun } : {}), state:stateName, provider:String(provider || ''), model:String(model || ''), message:wrpmFullBackupV2.redactDiagnostic(message), detail:wrpmFullBackupV2.redactDiagnostic(detail), checkedAt:nowIso(), ...(extra && typeof extra === 'object' ? extra : {}) };
+    saveAiSummarySettings({ featureStatus:{ ...current, [feature]:entry } });
     if (feature === 'summary') syncAiSummaryStatusInOpenManager();
-    return settings.featureStatus[feature];
+    return entry;
   }
 
   function syncAiSummaryStatusInOpenManager() {
@@ -4607,9 +4682,10 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
       const standard=Number(at)>=Date.UTC(2026,11,1),nonGlobal=providerId==='vertex'&&String(settings?.vertexLocation||'global').trim().toLowerCase()!=='global',factor=nonGlobal?1.1:1;
       return {inputPerMillion:(standard?4:2)*factor,outputPerMillion:(standard?20:10)*factor,source:`Google 공식 ${nonGlobal?'non-global':'global'} ${modelId==='gemini-4-carbon'?'Carbon':'Argon'} 단가 · ${standard?'2026-12-01 이후':'2026-11-30까지'}`};
     }
-    if(googleProvider&&modelId==='gemini-4-hydrogen'){
+    const flatRate={'gemini-4-neon':[3,15,'Neon'],'gemini-4-hydrogen':[1.5,7.5,'Hydrogen']}[modelId];
+    if(googleProvider&&flatRate){
       const nonGlobal=providerId==='vertex'&&String(settings?.vertexLocation||'global').trim().toLowerCase()!=='global',factor=nonGlobal?1.1:1;
-      return {inputPerMillion:1.5*factor,outputPerMillion:7.5*factor,source:`Google 공식 ${nonGlobal?'non-global':'global'} Hydrogen 단가`};
+      return {inputPerMillion:flatRate[0]*factor,outputPerMillion:flatRate[1]*factor,source:`Google 공식 ${nonGlobal?'non-global':'global'} ${flatRate[2]} 단가`};
     }
     if(googleProvider&&/^gemini-3\.8-flash(?:$|-)/.test(modelId)){
       const later=Number(at)>=Date.UTC(2027,0,1);
@@ -4811,7 +4887,7 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
       state.pricedCalls = Math.max(0, Number(state.pricedCalls) || 0) + 1;
     }
     state.last = { provider, model, inputTokens, outputTokens, estimatedCostUsd, pricing, at:nowIso() };
-    try { localStorage.setItem(AI_SUMMARY_USAGE_KEY, JSON.stringify(state)); } catch (_) {}
+    localStorage.setItem(AI_SUMMARY_USAGE_KEY, JSON.stringify(state));
     return { state, estimatedCostUsd };
   }
 
@@ -5657,12 +5733,12 @@ try {
   // Response-refiner-only capabilities for the existing generateContent transports.
   // Gemini API / Firebase AI Logic thinking docs: low/medium/high for these text models.
   function thinkingLevelsFor(model){
-    return String(model||'').trim().toLowerCase()==='gemini-4-hydrogen'?['low','medium','high','xhigh']:['low','medium','high'];
+    return /^gemini-4-(?:hydrogen|neon)$/.test(String(model||'').trim().toLowerCase())?['low','medium','high','xhigh']:['low','medium','high'];
   }
   function refinerThinkingLevels(provider,model){
     if(!['gemini','firebase','vertex'].includes(provider))return [];
     const name=String(model||'').toLowerCase();
-    if(/^gemini-4-(?:argon|carbon|hydrogen)$/.test(name))return thinkingLevelsFor(name);
+    if(/^gemini-4-(?:argon|carbon|hydrogen|neon)$/.test(name))return thinkingLevelsFor(name);
     if(/^gemini-(?:3\.(?:8|7|6)-flash|3\.5-flash(?:-lite)?|3\.1-(?:pro-preview|flash-lite)|3-flash-preview|2\.5-(?:pro|flash(?:-lite)?))$/.test(name))return ['low','medium','high'];
     if(name==='gemini-3-pro-preview')return ['low','high'];
     return [];
@@ -5675,7 +5751,7 @@ try {
       if(/^gemini-2\.5/.test(name))return {thinkingBudget:{low:/flash-lite$/.test(name)?512:256,medium:4096,high:8192}[level],includeThoughts:false};
       return {thinkingLevel:level==='xhigh'?'xhigh':level.toUpperCase(),includeThoughts:false};
     }
-    if (/^gemini-4-(?:argon|carbon|hydrogen)$/.test(name) || /^gemini-3\.8-flash(?:$|-)/.test(name)) return { thinkingLevel:thinkingLevelsFor(name).includes(level) ? (level === 'xhigh' ? 'xhigh' : level.toUpperCase()) : (name === 'gemini-4-hydrogen' ? 'HIGH' : 'MEDIUM'), includeThoughts:false };
+    if (/^gemini-4-(?:argon|carbon|hydrogen|neon)$/.test(name) || /^gemini-3\.8-flash(?:$|-)/.test(name)) return { thinkingLevel:thinkingLevelsFor(name).includes(level) ? (level === 'xhigh' ? 'xhigh' : level.toUpperCase()) : (/^gemini-4-(?:hydrogen|neon)$/.test(name) ? 'HIGH' : 'MEDIUM'), includeThoughts:false };
     if (level !== 'low') return null;
     if (/^gemini-3(?:[.-]|$)/.test(name)) return { thinkingLevel:'LOW', includeThoughts:false };
     if (/^gemini-2\.5(?:[.-]|$)/.test(name)) return { thinkingBudget:128, includeThoughts:false };
@@ -5683,8 +5759,8 @@ try {
   }
 
   function aiGeminiPayload(systemInstruction, prompt, maxOutputTokens = 8192, options = {}) {
-    const argon = /^gemini-4-(?:argon|carbon)$/i.test(String(options.model || '').trim()), hydrogen = /^gemini-4-hydrogen$/i.test(String(options.model || '').trim());
-    const generationConfig = { ...(/^(?:gemini-4-(?:argon|carbon|hydrogen)$|gemini-3\.8-flash(?:$|-))/i.test(String(options.model || '')) ? {} : { temperature:0.2 }), maxOutputTokens:hydrogen && !options.test ? 65536 : argon && !options.test ? 32768 : Math.max(128, Number(maxOutputTokens) || 8192) };
+    const argon = /^gemini-4-(?:argon|carbon)$/i.test(String(options.model || '').trim()), hydrogen = /^gemini-4-(?:hydrogen|neon)$/i.test(String(options.model || '').trim());
+    const generationConfig = { ...(/^(?:gemini-4-(?:argon|carbon|hydrogen|neon)$|gemini-3\.8-flash(?:$|-))/i.test(String(options.model || '')) ? {} : { temperature:0.2 }), maxOutputTokens:hydrogen && !options.test ? 65536 : argon && !options.test ? 32768 : Math.max(128, Number(maxOutputTokens) || 8192) };
     if (options.responseJsonSchema) {
       generationConfig.responseMimeType = 'application/json';
       generationConfig.responseSchema = options.responseJsonSchema;
@@ -5757,7 +5833,7 @@ try {
   // 아르곤·카본·하이드로젠 일반 작업은 긴 출력 때문에 20분까지 기다립니다. 시험 호출과 응답교정은 기존 한도를 유지합니다.
   const RPCM_ARGON_REQUEST_TIMEOUT_MS = 1200000;
   function rpcmArgonLongRequest(provider, model, options = {}) {
-    return !options.test && !options.responseRefiner && ['gemini','firebase','vertex'].includes(String(provider || '')) && /^gemini-4-(?:argon|carbon|hydrogen)$/.test(String(model || '').trim().toLowerCase());
+    return !options.test && !options.responseRefiner && ['gemini','firebase','vertex'].includes(String(provider || '')) && /^gemini-4-(?:argon|carbon|hydrogen|neon)$/.test(String(model || '').trim().toLowerCase());
   }
   async function callAiSummaryProviderOnce(provider, settings, secret, systemInstruction, prompt, maxOutputTokens = 8192, options = {}) {
     let rpcmStage='generation';
@@ -5816,6 +5892,8 @@ try {
       const project = String(settings.vertexProjectId || account.project_id || '').trim();
       const location = String(settings.vertexLocation || 'global').trim() || 'global';
       if (!project) throw new Error('Vertex 프로젝트 ID를 입력해 주세요.');
+      // 위치 값이 호스트 이름에 그대로 들어가므로 영소문자·숫자·하이픈 형식이 아니면 토큰 요청 전에 막는다.
+      if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(location)) throw new Error('Vertex 위치 값이 올바르지 않습니다. global 또는 us-central1 같은 형식으로 입력해 주세요.');
       const token = await getVertexAccessToken(account,operation);
       const host = location === 'global' ? 'aiplatform.googleapis.com' : `${location}-aiplatform.googleapis.com`;
       const url = `https://${host}/v1/projects/${encodeURIComponent(project)}/locations/${encodeURIComponent(location)}/publishers/google/models/${encodeURIComponent(model)}:generateContent`;
@@ -6226,6 +6304,9 @@ try {
   function rpcmErrorAdvice(error) {
     const raw=String(error?.message||error||'알 수 없는 오류');
     const lower=raw.toLowerCase();
+    // 크랙 방·메시지 404/410은 AI 모델 설정 문제가 아니다. 문자열만 받으면 코드가 없어 해당하지 않는다.
+    if(error&&typeof error==='object'&&(error.code==='CRACK_HTTP'||/^crack-(read|write)$/.test(error.diagnostic?.service||''))&&[error,error.primaryFailure].some(e=>[404,410].includes(rpcmNetStatus(e))))
+      return {kind:'크랙 대화 대상 없음',steps:'크랙 방을 새로고침하고 최근 답변이 화면에 보이는지 확인한 뒤 다시 시도해 주세요.'};
     if (/permission denied to access property ["'“”]then["'“”]/.test(lower))
       return {kind:'브라우저·확장 스크립트 호환',steps:'파이어폭스(Firefox)의 페이지와 확장 스크립트 사이에서 발생한 호환 오류입니다. RP Manager를 최신 버전으로 설치한 뒤 크랙 페이지를 새로고침해 주세요. 기존 자료를 초기화하거나 삭제하지 마세요.'};
     if (/app.?check|firebaseappcheck|attestation|recaptcha enterprise/.test(lower))
@@ -7379,6 +7460,7 @@ ${dialogueText}`;
   function stripAutomationNoise(text, preserveLineBreaks = false, options = {}) {
     let src = String(text || '');
     src = stripOurContextBlock(src).text || src;
+    src = rpcmRemoveContextBlocks(src);
     // 마커가 이스케이프되거나 본문 중간에 남은 경우도 자동 검색 자료에서 제거합니다.
     // 현재상태·날짜로그·기타가 캐릭터 후보를 만드는 일을 막는 2차 안전장치입니다.
     src = src
@@ -9580,14 +9662,11 @@ ${dialogueText}`;
   async function togglePersonInjectionSafely(room,arg,overlay) {
     const keys=['knowledgeInjectionEnabled','speechInjectionEnabled','relationshipInjectionEnabled','personStateInjectionEnabled','personBundleV01411'];
     const snap=keys.map(key=>[key,Object.prototype.hasOwnProperty.call(room,key),room[key]]);
-    const prevRemoved=room.pending?quickRemovedPendingItems(room.pending).map(item=>({...item})):null;
     try {
-      const enabled=togglePersonInjection(room,arg);
-      if(enabled&&room.pending)room.pending.quickRemovedItems=quickRemovedPendingItems(room.pending).filter(item=>!isKnowledgePendingItem(item));
+      togglePersonInjection(room,arg);
       await saveRoom(room);
     } catch (error) {
       for(const [key,had,value] of snap){if(had)room[key]=value;else delete room[key];}
-      if(room.pending&&prevRemoved)room.pending.quickRemovedItems=prevRemoved;
       notify(`인물정보 주입 갱신 실패: ${error.message}`,'error',6000);
       renderPersonCoreUi(room,overlay);
       return;
@@ -9618,6 +9697,10 @@ ${dialogueText}`;
   }
   async function deletePersonSpeechRecord(room,id){return deletePersonStateRecord(room,id,'speech');}
 
+  // FULL·가져오기에서 생략된 말투·관계 칸은 기존 값을 유지한다(빈 문자열·null은 비움).
+  function personKeptField(entry, old, key) {
+    return entry[key + 'Present'] ? entry[key] : String(old?.[key] || '');
+  }
   function parsePersonStateOutput(text, preserveRoom = null) {
     const src = String(text || '').replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '').trim();
     const lines = src.split('\n');
@@ -9661,6 +9744,7 @@ ${dialogueText}`;
         hiddenFromPresent:Object.prototype.hasOwnProperty.call(raw,'hiddenFrom'),concealmentNotePresent:Object.prototype.hasOwnProperty.call(raw,'concealmentNote'),concealmentsPresent:Object.prototype.hasOwnProperty.call(raw,'concealments'),
         address:String(raw.address || '').trim(),tone:String(raw.tone || '').trim(),context:String(raw.context || '').trim(),
         official:String(raw.official || '').trim(),stance:String(raw.stance || '').trim(),conflict:String(raw.conflict || '').trim(),
+        addressPresent:Object.prototype.hasOwnProperty.call(raw,'address'),tonePresent:Object.prototype.hasOwnProperty.call(raw,'tone'),contextPresent:Object.prototype.hasOwnProperty.call(raw,'context'),officialPresent:Object.prototype.hasOwnProperty.call(raw,'official'),stancePresent:Object.prototype.hasOwnProperty.call(raw,'stance'),conflictPresent:Object.prototype.hasOwnProperty.call(raw,'conflict'),
         trajectory:String(raw.trajectory || '').trim(), trajectoryPresent:Object.prototype.hasOwnProperty.call(raw,'trajectory'),graph:normalizeRelationshipGraph(raw.graph,person,target),graphPresent:Object.prototype.hasOwnProperty.call(raw,'graph'),injectExplicit:typeof raw.inject==='boolean'?raw.inject:undefined};
       if (type === 'relationship' && record.trajectory.length > 1200) { errors.push(`${i + 1}행: 핵심 전환은 1,200자를 넘을 수 없습니다.`); continue; }
       if (op === 'upsert' && ((type === 'knowledge' && (!KNOWLEDGE_STATUSES.includes(record.status) || !record.fact || (record.status === 'mistaken' && !record.actualFact) || (record.status==='knows-part'&&!record.knownPart.trim())))
@@ -10058,8 +10142,6 @@ ${dialogueText}`;
     listen('change', event => {
       if (event.target.id === 'rpcm-knowledge-enabled') {
         setPersonInjectionEnabled(room, 'knowledge', event.target.checked);
-        // 사용자가 명시적으로 주입을 켤 때 간편 주입 관리의 일시 제외도 해제합니다.
-        if (room.knowledgeInjectionEnabled && room.pending) room.pending.quickRemovedItems = quickRemovedPendingItems(room.pending).filter(item => !isKnowledgePendingItem(item));
         void persist().then(() => renderModalIfOpen());
       } else if (event.target.matches('[data-field]')) {
         editCard(event.target, true);
@@ -10526,7 +10608,7 @@ ${dialogueText}`;
   function personInjectionGroupHtml(room) {
     const item=(name,arg,state)=>personCoreButton(`${name} ${state==='on'?'ON':state==='mixed'?'일부':'OFF'}`,'toggleInjection',arg,'mini'+(state==='on'?' is-on':state==='mixed'?' is-mixed':''),state==='mixed'?'mixed':state==='on');
     const kind=(name,arg)=>item(name,arg,personInjectionEnabled(room,arg)?'on':'off');
-    return `<span class="m3-injection-group" role="group" aria-label="인물정보 주입"><span class="m3-injection-label">주입</span>${item('전체','all',personInjectionAllState(room))}${kind('관계','relationship')}${kind('인지','knowledge')}${kind('호칭','speech')}</span>`;
+    return `<span class="m3-injection-group" role="group" aria-label="인물정보 주입 설정 · 방 공통" title="주입 설정 · 방 공통"><span class="m3-injection-label">주입</span>${item('전체','all',personInjectionAllState(room))}${kind('관계','relationship')}${kind('인지','knowledge')}${kind('호칭','speech')}</span>`;
   }
 
   // Keep Wish's original per-person detail renderer below Core's actor rail.
@@ -10948,7 +11030,6 @@ ${dialogueText}`;
       }
       parent.querySelector('.rpcm-person-injection').onchange = async event => {
         setPersonInjectionEnabled(room,type,event.target.checked);
-        if (personInjectionEnabled(room,type) && room.pending) room.pending.quickRemovedItems = quickRemovedPendingItems(room.pending).filter(item => !isKnowledgePendingItem(item));
         await saveRoom(room);
         try { await rebuildPendingKnowledgeItem(room); } catch (error) { notify(`인물정보 주입 갱신 실패: ${error.message}`, 'error', 5400); }
         renderModalIfOpen();
@@ -11136,7 +11217,7 @@ ${dialogueText}`;
           }
           const fields = entry.type === 'knowledge'
             ? {key:entry.key || old?.key || '', person:entry.person, status:entry.status, ...(entry.knownPartPresent?{knownPart:entry.knownPart}:old?.knownPart!==undefined?{knownPart:old.knownPart}:{}), fact:entry.fact, actualFact:entry.actualFact, evidence:entry.evidence,category:old?.category && old.category!=='auto' ? old.category : (entry.categoryPresent ? entry.category : (old?.category||'auto')),hiddenFrom:entry.hiddenFromPresent?entry.hiddenFrom:old?.hiddenFrom||[],concealmentNote:entry.concealmentNotePresent?entry.concealmentNote:old?.concealmentNote||'',concealments:entry.concealmentsPresent?entry.concealments:old?.concealments||[], archived:false}
-            : {type:entry.type,key:entry.key || old?.key || '',person:entry.person,target:entry.target,address:entry.address,tone:entry.tone,context:entry.context,official:entry.official,stance:entry.stance,conflict:entry.conflict,graph:entry.graphPresent?entry.graph:old?.graph,trajectory:entry.type === 'relationship' ? (entry.trajectoryPresent ? entry.trajectory : String(old?.trajectory || '')) : '',evidence:entry.evidence,active:true};
+            : {type:entry.type,key:entry.key || old?.key || '',person:entry.person,target:entry.target,address:personKeptField(entry,old,'address'),tone:personKeptField(entry,old,'tone'),context:personKeptField(entry,old,'context'),official:personKeptField(entry,old,'official'),stance:personKeptField(entry,old,'stance'),conflict:personKeptField(entry,old,'conflict'),graph:entry.graphPresent?entry.graph:old?.graph,trajectory:entry.type === 'relationship' ? (entry.trajectoryPresent ? entry.trajectory : String(old?.trajectory || '')) : '',evidence:entry.evidence,active:true};
           if (old) Object.assign(old, fields);
           else if (entry.type === 'knowledge') room.knowledgeCards.push({id:'kc_' + Date.now().toString(36) + Math.random().toString(36).slice(2,9),...fields,inject:typeof entry.injectExplicit==='boolean'?entry.injectExplicit:entry.status !== 'unconfirmed',updatedAt:nowIso()});
           else room.personStateRecords.push({id:'ps_' + Date.now().toString(36) + Math.random().toString(36).slice(2,9),...fields,inject:typeof entry.injectExplicit==='boolean'?entry.injectExplicit:true});
@@ -13777,7 +13858,7 @@ ${dialogueText}`;
     popup.querySelector('[data-popup-close]').onclick=()=>popup.remove();
     popup.querySelector('[data-popup-open]').onclick=async()=>{
       if(state.currentRoom!==room){popup.remove();return;}
-      popup.remove();try{if(item.dedupeKey.startsWith('ai-memory:applied:')){rpcmAiMemoryAppliedDiff(room,item.targetRef,item.dedupeKey.split(':').slice(3).join(':'));return;}await noticeOpenDestination(room,item);}catch(error){notify('알림 작업을 열지 못했습니다: '+error.message,'error');}
+      popup.remove();try{if(item.dedupeKey.startsWith('ai-memory:applied:')){await rpcmAiMemoryAppliedDiff(room,item.targetRef,item.dedupeKey.split(':').slice(3).join(':'));return;}await noticeOpenDestination(room,item);}catch(error){notify('알림 작업을 열지 못했습니다: '+error.message,'error');}
     };
     wrap.append(popup);while(wrap.children.length>3)wrap.firstElementChild.remove();
     // A hovered or focused notification remains available until the user leaves it.
@@ -13794,13 +13875,19 @@ ${dialogueText}`;
     // 성공 기록은 미확인·필수조치 배지에 누적하지 않되 알림센터의 완료 기록에는 남긴다.
     if(item){item.read=true;item.resolved=true;item.updatedAt=nowIso();queueRoomAutoSave(room,700);updateNoticeBadge(room);}
   }
-  function rpcmAiMemoryAppliedDiff(room,area,receiptAt=''){
+  async function aiMemoryAppliedAfterView(room,area,entry){
+    if(typeof entry.afterHash!=='string')return {value:entry.after,label:'적용 후'};
+    const text=aiMemoryAreaSnapshot(room,area);
+    let same=false;
+    try{same=await rpcmAfterMatches(text,entry);}catch(_){}
+    return {value:JSON.parse(text),label:same?'적용 후':'현재(수동 변경 포함)'};
+  }
+  async function rpcmAiMemoryAppliedDiff(room,area,receiptAt=''){
     if(state.currentRoom!==room||!AI_MEMORY_AREAS[area])return;
     const undo=aiMemoryConfig(room).undo;
     const mostRecent=[...undo].reverse().find(x=>x.area===area);
     const entry=[...undo].reverse().find(x=>x.area===area&&(!receiptAt||x.at===receiptAt));
     const canUndo=!!entry&&entry===mostRecent;
-    document.getElementById('rpcm-ai-applied-diff')?.remove();
     const backdrop=document.createElement('div');backdrop.id='rpcm-ai-applied-diff';
     backdrop.style.cssText='position:fixed;inset:0;z-index:2147483640;background:rgba(0,0,0,.72);display:grid;place-items:center;padding:16px';
     const dialog=document.createElement('section');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');
@@ -13810,10 +13897,11 @@ ${dialogueText}`;
     const close=()=>backdrop.remove();dialog.querySelector('[data-applied-close]').onclick=close;
     if(!entry){info.textContent='해당 적용의 상세 스냅샷 보존 기간이 지났거나 되돌린 기록입니다. 저장된 결과는 변경되지 않습니다.';}
     else{
-      const before=JSON.stringify(entry.previous,null,2),after=JSON.stringify(entry.after,null,2);
+      const afterView=await aiMemoryAppliedAfterView(room,area,entry);
+      const before=JSON.stringify(entry.previous,null,2),after=JSON.stringify(afterView.value,null,2);
       info.textContent=`적용 기록 ${entry.at} · 전 ${before.length.toLocaleString()}자 / 후 ${after.length.toLocaleString()}자 · ${canUndo?'최신 적용 기록만 되돌릴 수 있으며 이후 수동 변경이 있으면 차단됩니다.':'이후에 다른 적용이 있어 이 기록은 비교 전용입니다.'}`;
-      body.innerHTML='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr));gap:12px"><label>적용 전<textarea readonly data-before style="display:block;box-sizing:border-box;width:100%;height:44vh;resize:vertical;background:var(--wish-bg);color:var(--wish-fg);border:1px solid var(--wish-line)"></textarea></label><label>적용 후<textarea readonly data-after style="display:block;box-sizing:border-box;width:100%;height:44vh;resize:vertical;background:var(--wish-bg);color:var(--wish-fg);border:1px solid var(--wish-line)"></textarea></label></div><details><summary>변경된 줄 보기 (클릭 시 계산)</summary><div data-changed-lines></div></details>';
-      body.querySelector('[data-before]').value=before;body.querySelector('[data-after]').value=after;
+      body.innerHTML='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr));gap:12px"><label>적용 전<textarea readonly data-before style="display:block;box-sizing:border-box;width:100%;height:44vh;resize:vertical;background:var(--wish-bg);color:var(--wish-fg);border:1px solid var(--wish-line)"></textarea></label><label><span data-after-label>적용 후</span><textarea readonly data-after style="display:block;box-sizing:border-box;width:100%;height:44vh;resize:vertical;background:var(--wish-bg);color:var(--wish-fg);border:1px solid var(--wish-line)"></textarea></label></div><details><summary>변경된 줄 보기 (클릭 시 계산)</summary><div data-changed-lines></div></details>';
+      body.querySelector('[data-before]').value=before;body.querySelector('[data-after]').value=after;body.querySelector('[data-after-label]').textContent=afterView.label;
       const details=body.querySelector('details');details.addEventListener('toggle',()=>{
         if(!details.open||details.dataset.built)return;details.dataset.built='1';
         const diff=buildAiSideBySideDiff(before,after),rows=diff.rows.filter(x=>x.type!=='same');
@@ -13826,7 +13914,7 @@ ${dialogueText}`;
       catch(error){notify(`되돌리기 보류: ${error.message}`,'error');if(button.isConnected)button.disabled=false;}
     };
     backdrop.appendChild(dialog);backdrop.addEventListener('click',event=>{if(event.target===backdrop)close();});
-    backdrop.addEventListener('keydown',event=>{if(event.key==='Escape')close();});document.body.appendChild(backdrop);dialog.querySelector('[data-applied-close]').focus();
+    backdrop.addEventListener('keydown',event=>{if(event.key==='Escape')close();});document.getElementById('rpcm-ai-applied-diff')?.remove();document.body.appendChild(backdrop);dialog.querySelector('[data-applied-close]').focus();
   }
   function noticeDismissSelected(room,ids){
     const center=noticeState(room),selected=new Set(ids),removed=center.items.filter(item=>!item.resolved&&selected.has(item.id));
@@ -15616,6 +15704,9 @@ ${dialogueText}`;
     el.title = entry.phase === 'error' ? '로컬 저장 상태와 별개로 현재 주입 갱신에 실패했습니다. 오류 표시에 마우스를 올리거나 눌러 원인과 해결 방법을 확인하세요.' : '현재 주입 중인 carrier의 반영 상태';
     if (entry.phase === 'error') rpcmSetErrorHelp(el, entry.detail || '현재 주입 내용을 서버에 반영하거나 검증하는 과정이 실패했습니다.', '현재 주입 반영 실패', '오류 원문과 복구 상태를 확인하고 현재 내용을 백업하세요. 다른 탭의 동시 작업을 멈춘 뒤 다시 시도하며, 복구 확인 전에는 강제 덮어쓰기를 하지 마세요.');
     else rpcmClearErrorHelp(el);
+    // The top strip is rendered from pending.verified alone; keep it in step with the sync phase.
+    const stripMain=state.modal?.querySelector('.rpcm-pending-main'),strip=stripMain?.closest('.rpcm-pending'),stripLabel=stripMain?.querySelector('strong');
+    if(strip&&stripLabel){const failed=entry.phase==='error',retrying=!!room.pending.reanchorRetry,verified=!failed&&!retrying&&!!room.pending.verified;stripLabel.textContent=failed?'반영 오류':entry.phase==='syncing'||entry.phase==='queued'?'재검증 중':retrying?'복구 대기':verified?'주입 확인됨':'서버 확인 필요';strip.classList.toggle('is-verified',verified);strip.classList.toggle('is-retrying',!failed&&retrying);strip.classList.toggle('needs-check',failed||(!retrying&&!verified));}
     const arm = state.modal?.querySelector('#rpcm-arm');
     const armLabel = arm?.querySelector('.rpcm-footer-arm-label');
     if (armLabel) {
@@ -15806,6 +15897,745 @@ ${dialogueText}`;
   for(const type of ['pointerdown','pointermove','wheel','keydown','touchmove','scroll'])document.addEventListener(type,()=>{rpcmLastUiInteractionAt=Date.now();},{capture:true,passive:true});
   document.addEventListener('visibilitychange',()=>{if(document.hidden&&rescueRuntime.pending.size)flushRescueCopies();});
   window.addEventListener('pagehide',()=>{if(rescueRuntime.pending.size)flushRescueCopies();});
+  // 방 비상본은 Tampermonkey 저장소(GM)에 쓰지 않는다. 사이트 IndexedDB의 별도 DB에 방마다 gzip 레코드 1개를 둔다.
+  // 갱신: 하루 1회, 방 삭제·영역 초기화·백업 복원 직전. 설정집 비상본은 작아서 기존 GM 경로를 쓴다.
+  const RPCM_ROOM_BACKUP_DB = 'RPCM_RoomBackup_v1';
+  const RPCM_ROOM_BACKUP_STORE = 'rooms';
+  const RPCM_ROOM_BACKUP_META_ID = '__meta__';
+  const RPCM_ROOM_BACKUP_INTERVAL_MS = 86400000;
+  const RPCM_ROOM_BACKUP_PREOP_PREFIX = 'RPCM_PREOP|';
+  // 정리 상한(2026-12-01 확정). 생성 지점(aiMemoryCommitDraft·rpcmAttachBranchReceipt)과 정리가 같은 값을 쓴다.
+  const RPCM_UNDO_KEEP_PER_AREA = 1;
+  const RPCM_BRANCH_RECEIPT_KEEP_PER_SCOPE = 1;
+  const RPCM_BRANCH_RECEIPT_KEEP = 6;
+  const RPCM_BRANCH_RECEIPT_MAX_BYTES = 3 * 1024 * 1024;
+  const RPCM_GM_WARN_BYTES = 10000000;
+  // 정리를 오류 없이 끝내면 쓴다. 이 표시가 있고 정리할 흔적이 없으면 시작할 때 방을 읽지 않는다.
+  const RPCM_STORAGE_CLEANUP_DONE_KEY = 'RPCM_STORAGE_CLEANUP_DONE_V1';
+  function rpcmRoomBackupId(chatId) {
+    return location.origin + ':' + chatId;
+  }
+  // 열기는 호출마다 새로 한다(열기 실패가 그대로 드러나야 정리가 멈춘다).
+  function rpcmRoomBackupDb() {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open(RPCM_ROOM_BACKUP_DB, 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains(RPCM_ROOM_BACKUP_STORE)) request.result.createObjectStore(RPCM_ROOM_BACKUP_STORE, { keyPath: 'id' });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error('사이트 복구 백업 저장소를 열지 못했습니다.'));
+    });
+  }
+  async function rpcmRoomBackupRun(mode, work) {
+    const db = await rpcmRoomBackupDb();
+    try {
+      return await new Promise((resolve, reject) => {
+        let result;
+        const tx = db.transaction(RPCM_ROOM_BACKUP_STORE, mode);
+        work(tx.objectStore(RPCM_ROOM_BACKUP_STORE), value => { result = value; });
+        tx.oncomplete = () => resolve(result);
+        tx.onabort = () => reject(tx.error || new Error('사이트 복구 백업 저장소 작업이 취소되었습니다.'));
+        tx.onerror = () => reject(tx.error || new Error('사이트 복구 백업 저장소 작업 실패'));
+      });
+    } finally {
+      db.close();
+    }
+  }
+  function rpcmRoomBackupGetAll() {
+    return rpcmRoomBackupRun('readonly', (store, out) => {
+      const request = store.getAll();
+      request.onsuccess = () => out(request.result || []);
+    });
+  }
+  function rpcmRoomBackupGet(id) {
+    return rpcmRoomBackupRun('readonly', (store, out) => {
+      const request = store.get(id);
+      request.onsuccess = () => out(request.result || null);
+    });
+  }
+  function rpcmRoomBackupPut(row) {
+    return rpcmRoomBackupRun('readwrite', store => {
+      store.put(row);
+    });
+  }
+  function rpcmRoomBackupDelete(id) {
+    return rpcmRoomBackupRun('readwrite', store => {
+      store.delete(id);
+    });
+  }
+  // rpcmCleanupRoomChanges 결과를 방에 적용한다(정리·복원 저장·백업 정제가 같은 코드를 쓴다). 잠금 없음.
+  function rpcmCleanupRoomApply(room, changes) {
+    for (const { area, next } of changes.drafts) room.aiMemoryAutomation.areas[area].draft = next;
+    if (changes.undo) room.aiMemoryAutomation.undo = changes.undo;
+    if (changes.receipts) room.chimeraBranchReceiptsV1 = changes.receipts;
+  }
+  // 백업 레코드에 넣을 정제 복사본. 원본 방은 바꾸지 않는다(rescueCopy가 구조 복제).
+  function rpcmRoomBackupCopy(room) {
+    const copy = rescueCopy(room);
+    rpcmCleanupRoomApply(copy, rpcmCleanupRoomChanges(copy));
+    return copy;
+  }
+  async function rpcmRoomBackupPack(copy, contentHash) {
+    const raw = new TextEncoder().encode(JSON.stringify(copy)), chatId = String(copy.chatId);
+    const gz = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+    return { id: rpcmRoomBackupId(chatId), chatId, label: String(rpcmRoomDisplayName(copy) || chatId), at: nowIso(), contentHash: contentHash || await longTermHash(rescueContent(copy)), rawBytes: raw.length, gz, deletedAt: null, useful: !!rescueUseful('room', copy) };
+  }
+  // 레코드 하나를 풀어 원문 크기와 내용 해시를 다시 대조한다. 어긋나면 던진다.
+  async function rpcmRoomBackupDecode(row, chatId) {
+    const raw = new Uint8Array(await new Response(new Blob([row.gz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+    if (raw.length !== row.rawBytes) throw new Error('사이트 복구 백업 원문 크기 불일치: ' + chatId);
+    const copy = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw));
+    if (String(copy?.chatId) !== String(chatId) || await longTermHash(rescueContent(copy)) !== row.contentHash) throw new Error('사이트 복구 백업 무결성 확인 실패: ' + chatId);
+    return copy;
+  }
+  async function rpcmRoomBackupRead(chatId) {
+    const row = await rpcmRoomBackupGet(rpcmRoomBackupId(chatId));
+    return row ? rpcmRoomBackupDecode(row, chatId) : null;
+  }
+  // 위험 작업 직전 사본을 읽는다. 없으면 null, 손상됐으면 던진다.
+  async function rpcmRoomBackupPreopRead(chatId) {
+    const row = await rpcmRoomBackupGet(rpcmRoomBackupPreopId(chatId));
+    return row ? rpcmRoomBackupDecode(row, chatId) : null;
+  }
+  function rpcmRoomBackupReasonLabel(reason) {
+    return { 'before-reset': '영역 초기화 직전', 'before-delete': '방 삭제 직전', 'before-restore': '백업 복원 직전', 'before-clone': '다른 방 자료로 덮어쓰기 직전' }[reason] || String(reason || '위험 작업 직전');
+  }
+  async function rpcmRoomBackupList() {
+    const prefix = location.origin + ':';
+    return (await rpcmRoomBackupGetAll()).filter(row => row.id !== RPCM_ROOM_BACKUP_META_ID && String(row.id).startsWith(prefix)).map(row => ({ chatId: String(row.chatId), label: row.label, at: row.at, deletedAt: row.deletedAt || null, rawBytes: row.rawBytes, gzBytes: row.gz?.byteLength || 0, useful: row.useful !== false, contentHash: row.contentHash }));
+  }
+  async function rpcmRoomBackupMeta() {
+    return (await rpcmRoomBackupGet(RPCM_ROOM_BACKUP_META_ID)) || null;
+  }
+  function rpcmRoomBackupDue(now, meta) {
+    const at = Number(meta?.at);
+    return !(at > 0) || now - at >= RPCM_ROOM_BACKUP_INTERVAL_MS;
+  }
+  function rpcmRoomBackupPreopId(chatId) {
+    return RPCM_ROOM_BACKUP_PREOP_PREFIX + location.origin + '|' + chatId;
+  }
+  // 최신 사본(latest) 행만. META와 위험 작업 직전 사본 행은 거른다. 잠금 없음.
+  async function rpcmRoomBackupLatestRows() {
+    return (await rpcmRoomBackupGetAll()).filter(row => row.id !== RPCM_ROOM_BACKUP_META_ID && !String(row.id).startsWith(RPCM_ROOM_BACKUP_PREOP_PREFIX));
+  }
+  // 위험 작업 직전 사본 행만. 잠금 없음.
+  async function rpcmRoomBackupPreopRows() {
+    const prefix = RPCM_ROOM_BACKUP_PREOP_PREFIX + location.origin + '|';
+    return (await rpcmRoomBackupGetAll()).filter(row => String(row.id).startsWith(prefix));
+  }
+  // 호출한 쪽이 rescueWithLock을 잡는다. 내용이 같으면 건너뛰고, 쓸모없는 방은 기존 레코드를 덮지 않는다. 방마다 오류는 result.errors에 담는다.
+  async function rpcmRoomBackupWriteLatest(reason, rooms, records, result) {
+    for (const room of rooms) {
+      const id = String(room?.chatId || '');
+      if (!id) continue;
+      result.total++;
+      try {
+        if (!rescueUseful('room', room)) { result.skipped++; continue; }
+        const old = records.get(id), copy = rpcmRoomBackupCopy(room), contentHash = await longTermHash(rescueContent(copy));
+        // 기존 레코드가 읽히지 않으면(손상) 같은 내용이어도 현재 방으로 다시 쓴다. 깨진 사본은 쓸모가 없다.
+        let broken = false;
+        if (old && !old.deletedAt) {
+          try {
+            broken = (await rpcmRoomBackupRead(id)) === null;
+          } catch (_) {
+            broken = true;
+          }
+        }
+        if (old && !broken && old.contentHash === contentHash && !old.deletedAt) { result.skipped++; continue; }
+        const row = await rpcmRoomBackupPack(copy, contentHash);
+        row.reason = reason;
+        await rpcmRoomBackupPut(row);
+        const saved = await rpcmRoomBackupGet(row.id);
+        if (!saved || saved.contentHash !== contentHash || saved.gz?.byteLength !== row.gz.byteLength) throw new Error('저장 확인 실패');
+        result.written++;
+      } catch (error) {
+        result.errors.push(id + ': ' + String(error?.message || error?.name || error));
+      }
+    }
+  }
+  // 호출한 쪽이 rescueWithLock을 잡는다. 위험 작업 직전 사본을 별도 id로 새로 덮어쓴다. 실패하면 던진다(위험 작업을 막는다). 쓴 방 수를 돌려준다.
+  async function rpcmRoomBackupWritePreop(reason, rooms) {
+    let written = 0;
+    for (const room of rooms) {
+      if (!rescueUseful('room', room)) continue;
+      const row = await rpcmRoomBackupPack(rpcmRoomBackupCopy(room));
+      row.id = rpcmRoomBackupPreopId(row.chatId);
+      row.reason = reason;
+      await rpcmRoomBackupPut(row);
+      const saved = await rpcmRoomBackupGet(row.id);
+      if (!saved || saved.contentHash !== row.contentHash || saved.gz?.byteLength !== row.gz.byteLength) throw new Error(row.chatId + ': 저장 확인 실패');
+      written++;
+    }
+    return written;
+  }
+  // 갱신 파사드. 잠금은 여기서 한 번만 잡는다. daily는 latest만, before-reset·restore·clone은 preop만, before-delete는 preop 뒤 latest를 쓴다.
+  // before-*는 실패하면 던진다(호출한 작업을 멈추기 위해). daily는 errors에만 담는다.
+  async function rpcmRoomBackupRefresh(reason, { ids } = {}) {
+    const toPreop = ['before-reset', 'before-delete', 'before-restore', 'before-clone'].includes(reason), toLatest = reason === 'daily' || reason === 'before-delete';
+    if (!toPreop && !toLatest) throw new Error('알 수 없는 백업 이유: ' + reason);
+    const result = { written: 0, skipped: 0, total: 0, errors: [] }, wanted = Array.isArray(ids) ? new Set(ids.map(String)) : null;
+    if (toPreop && !wanted) throw new Error('위험 작업 직전 백업에는 방 id가 필요합니다.');
+    try {
+      await rescueWithLock(async () => {
+        const rooms = wanted ? (await Promise.all([...wanted].map(id => readManualStoredRoom({ chatId: id })))).filter(Boolean) : await getAllRooms();
+        if (toPreop) await rpcmRoomBackupWritePreop(reason, rooms);
+        if (!toLatest) {
+          result.total = rooms.length;
+          return;
+        }
+        const records = new Map((await rpcmRoomBackupLatestRows()).map(row => [String(row.chatId), row]));
+        await rpcmRoomBackupWriteLatest(reason, rooms, records, result);
+        if (wanted) return;
+        const live = new Set(rooms.map(room => String(room?.chatId || '')).filter(Boolean));
+        for (const [id, old] of records) {
+          if (live.has(id) || old.deletedAt) continue;
+          try {
+            await rpcmRoomBackupPut({ ...old, deletedAt: nowIso() });
+          } catch (error) {
+            result.errors.push(id + ': ' + String(error.message || error));
+          }
+        }
+        if (!result.errors.length) await rpcmRoomBackupPut({ id: RPCM_ROOM_BACKUP_META_ID, at: Date.now(), iso: nowIso(), reason, written: result.written, total: result.total });
+      });
+    } catch (error) {
+      result.errors.push(String(error.message || error));
+    }
+    if (result.errors.length && reason !== 'daily') throw new Error('사이트 복구 백업을 갱신하지 못했습니다: ' + result.errors.join(' · '));
+    return result;
+  }
+  async function rpcmRoomBackupMarkDeleted(chatId, deleted) {
+    return rescueWithLock(async () => {
+      const row = await rpcmRoomBackupGet(rpcmRoomBackupId(chatId));
+      if (!row) return false;
+      await rpcmRoomBackupPut({ ...row, deletedAt: deleted ? nowIso() : null });
+      return true;
+    });
+  }
+  // 호출한 쪽이 rescueWithLock을 잡고 부른다. 최신 사본과 위험 작업 직전 사본을 함께 지운다.
+  async function rpcmRoomBackupPurge(chatId) {
+    let bytes = 0;
+    for (const id of [rpcmRoomBackupId(chatId), rpcmRoomBackupPreopId(chatId)]) {
+      const row = await rpcmRoomBackupGet(id);
+      if (!row) continue;
+      await rpcmRoomBackupDelete(id);
+      if (await rpcmRoomBackupGet(id)) throw new Error('사이트 복구 백업 지우기 확인 실패');
+      bytes += row.gz?.byteLength || 0;
+    }
+    return { bytes };
+  }
+  // 위험 작업 직전 사본(preop)이 차지하는 압축 크기.
+  async function rpcmRoomBackupPreopBytes(chatId) {
+    return (await rpcmRoomBackupGet(rpcmRoomBackupPreopId(chatId)))?.gz?.byteLength || 0;
+  }
+  async function rpcmRoomBackupPreopList() {
+    return (await rpcmRoomBackupPreopRows()).map(row => ({ chatId: String(row.chatId), label: row.label, at: row.at, reason: row.reason, gzBytes: row.gz?.byteLength || 0, contentHash: row.contentHash }));
+  }
+  // 24시간 이상 지난 위험 작업 직전 사본을 지운다. 잠금 안에서 목록을 읽으므로 다른 탭이 방금 새로 쓴 사본은 지우지 않는다. 읽을 수 없는 시각은 지우지 않는다. 던지지 않는다.
+  async function rpcmRoomBackupPreopExpire(now = Date.now()) {
+    const result = { deleted: 0, errors: [] };
+    try {
+      await rescueWithLock(async () => {
+        for (const row of await rpcmRoomBackupPreopRows()) {
+          const at = Date.parse(row.at);
+          if (!Number.isFinite(at) || now - at < RPCM_ROOM_BACKUP_INTERVAL_MS) continue;
+          try {
+            await rpcmRoomBackupDelete(row.id);
+            if (await rpcmRoomBackupGet(row.id)) throw new Error('지우기 확인 실패');
+            result.deleted++;
+          } catch (error) {
+            result.errors.push(String(row.chatId) + ': ' + String(error?.message || error));
+          }
+        }
+      });
+    } catch (error) {
+      result.errors.push(String(error?.message || error));
+    }
+    return result;
+  }
+  // 역할(room·previous-room) 하나만 읽어 검증한다. 없으면 null, 손상이면 던진다.
+  async function rpcmRoomRescueReadRole(role, id) {
+    const raw = await rescueReadStored(rescueKey(role, id));
+    if (raw === null || raw === undefined) return null;
+    const entry = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    await rescueValidateEnvelope(entry, 'room', id);
+    return entry.data;
+  }
+  // GM의 옛 방 비상본을 비운다. 방마다 지금 사이트 복구 백업(latest)이 읽히는지 보고 지우거나 이관하거나 남긴다. 스스로 잠금을 잡고 던지지 않는다.
+  // 남기는 경우: latest 손상, 살아 있는 방인데 latest가 없고 GM 사본(최근·직전 중 하나)에 내용이 있음, 사라진 방인데 최근본이 비고 직전본에만 내용이 있음, 읽기·이관 실패.
+  async function rpcmRoomBackupRetireLegacy() {
+    const result = { purged: [], migrated: [], kept: [], errors: [], bytes: 0 }, kept = new Set();
+    const text = error => String(error?.message || error?.name || error);
+    const keep = (id, reason) => {
+      kept.add(id);
+      result.kept.push(id + ': ' + reason);
+    };
+    try {
+      const rooms = await rpcmRoomRescueRows();
+      await rescueWithLock(async () => {
+        const s1 = new Map((await rpcmRoomBackupList()).map(row => [row.chatId, row]));
+        for (const [id, info] of rooms) {
+          try {
+            // 지우기 직전에 지금 읽어 본다(앞에서 확인한 결과를 믿지 않는다).
+            let latest = 'none';
+            if (s1.has(id)) {
+              try {
+                latest = await rpcmRoomBackupRead(id) === null ? 'none' : 'readable';
+              } catch (_) {
+                latest = 'corrupt';
+              }
+            }
+            if (latest === 'corrupt') {
+              keep(id, '사이트 복구 백업이 읽히지 않아 GM 비상본을 남김');
+              continue;
+            }
+            if (latest === 'none') {
+              if (await readManualStoredRoom({ chatId: id })) {
+                // 살아 있는 방: 최근본·직전본을 따로 읽어 하나라도 쓸모 있으면 남긴다(purgeRescue가 직전본까지 지운다).
+                const copies = [];
+                for (const role of ['room', 'previous-room']) {
+                  const data = await rpcmRoomRescueReadRole(role, id);
+                  if (data) copies.push(data);
+                }
+                if (!copies.length) {
+                  if (info.keys.length) keep(id, 'GM 비상본에서 읽을 자료가 없음(부속 기록만 남음)');
+                  continue;
+                }
+                if (copies.some(data => rescueUseful('room', data))) {
+                  keep(id, '살아 있는 방인데 사이트 복구 백업이 아직 없어 남김');
+                  continue;
+                }
+              } else {
+                // 사라진 방: 정제본을 latest로 이관한다(쓰고 다시 읽어 해시 확인).
+                const data = await rpcmRoomRescueRead(id);
+                if (!data) {
+                  if (info.keys.length) keep(id, 'GM 비상본에서 읽을 자료가 없음(부속 기록만 남음)');
+                  continue;
+                }
+                if (!rescueUseful('room', data) && rescueUseful('room', await rpcmRoomRescueReadRole('previous-room', id))) {
+                  keep(id, '최근본이 비어 있고 직전본에만 내용이 있어 남김');
+                  continue;
+                }
+                try {
+                  const row = await rpcmRoomBackupPack(rpcmRoomBackupCopy(data));
+                  row.deletedAt = info.deletedAt ? String(info.deletedAt) : nowIso();
+                  row.reason = 'migrate';
+                  await rpcmRoomBackupPut(row);
+                  const back = await rpcmRoomBackupRead(id);
+                  if (!back || await longTermHash(rescueContent(back)) !== row.contentHash) throw new Error('이관한 백업을 다시 읽어 확인하지 못했습니다.');
+                  result.migrated.push(id);
+                  s1.set(id, row);
+                } catch (error) {
+                  keep(id, '이관 실패 ' + text(error));
+                  continue;
+                }
+              }
+            }
+            if (!info.keys.length) continue;
+            try {
+              const freed = await wrpmStorageMaintenanceV11.purgeRescue('room', id);
+              result.purged.push(id);
+              result.bytes += freed.bytes;
+            } catch (error) {
+              result.errors.push(id + ': ' + text(error));
+              keep(id, '삭제 중 오류 ' + text(error));
+            }
+          } catch (error) {
+            keep(id, '확인 실패 ' + text(error));
+          }
+        }
+        // 색인의 방 행(남긴 방·설정집 행은 보존)과 방 삭제 표시(남긴 방, 사이트 복구 백업에 행이 있고 deleted:true인 표시는 보존)를 정리한다.
+        const rows = await rescueReadIndex(), next = rows.filter(row => row.kind !== 'room' || kept.has(row.id));
+        if (next.length !== rows.length) {
+          const indexText = JSON.stringify(next);
+          await GM_setValue(rescueKey('index'), indexText);
+          if (await GM_getValue(rescueKey('index'), null) !== indexText) throw new Error('색인 정리 확인 실패');
+        }
+        const markerPrefix = rescueKey('deleted-room', '');
+        for (const key of await GM_listValues()) {
+          if (typeof key !== 'string' || !key.startsWith(markerPrefix)) continue;
+          const id = key.slice(markerPrefix.length);
+          let marker = null;
+          try {
+            const raw = await GM_getValue(key, null);
+            marker = typeof raw === 'string' ? JSON.parse(raw) : raw;
+          } catch (_) {}
+          if (kept.has(id) || s1.has(id) && marker?.deleted === true) continue;
+          try {
+            await rpcmGmDelete(key);
+          } catch (error) {
+            result.errors.push(key + ': ' + text(error));
+          }
+        }
+      });
+    } catch (error) {
+      result.errors.push(text(error));
+    }
+    return result;
+  }
+  // 하루가 지났을 때만 갱신한다. 실패하면 10분 뒤에 다시 시도하도록 기준 시각을 당겨 둔다.
+  async function rpcmRoomBackupDaily() {
+    const meta = await rpcmRoomBackupMeta();
+    if (!rpcmRoomBackupDue(Date.now(), meta)) {
+      rescueRuntime.backupAt = Number(meta?.at) || 0;
+      return null;
+    }
+    const result = await rpcmRoomBackupRefresh('daily');
+    rescueRecordError('room-backup', 'daily', result.errors.join(' · '));
+    rescueRuntime.backupAt = result.errors.length ? Date.now() - RPCM_ROOM_BACKUP_INTERVAL_MS + 600000 : Date.now();
+    return result;
+  }
+  // 저장을 확정할 때마다 부른다. 마지막 갱신이 24시간 지났을 때만 500ms 뒤 갱신을 한 번 예약한다.
+  function rpcmRoomBackupSchedule() {
+    if (rescueRuntime.backupTimer || !rpcmRoomBackupDue(Date.now(), rescueRuntime.backupAt ? { at: rescueRuntime.backupAt } : null)) return;
+    rescueRuntime.backupTimer = setTimeout(() => {
+      rescueRuntime.backupTimer = null;
+      rpcmRoomBackupDaily().catch(error => { rescueRuntime.error = String(error?.message || error); });
+    }, 500);
+  }
+  function rpcmUndoTrim(config) {
+    const rows = Array.isArray(config?.undo) ? config.undo : [];
+    return rows.filter((entry, index, all) => all.slice(index + 1).filter(next => next?.area === entry?.area).length < RPCM_UNDO_KEEP_PER_AREA);
+  }
+  // 영역·시간선마다 최근 N개, 방마다 최대 M개·K바이트 중 가장 작은 쪽. 같은 시간선·영역의 가장 최근 1개(복원 후보)는 한도를 넘어도 남긴다.
+  function rpcmBranchReceiptsTrim(records) {
+    const rows = Array.isArray(records) ? records : [], scopeOf = row => String(row?.timeline) + '|' + String(row?.scope);
+    const seen = new Map(), keep = new Set(), latest = new Set();
+    for (let index = rows.length - 1; index >= 0; index--) {
+      const scope = scopeOf(rows[index]), count = seen.get(scope) || 0;
+      seen.set(scope, count + 1);
+      if (count < RPCM_BRANCH_RECEIPT_KEEP_PER_SCOPE) keep.add(index);
+      if (!count) latest.add(index);
+    }
+    const order = [...keep].sort((a, b) => a - b), sizes = new Map(order.map(index => [index, utf8ByteLength(JSON.stringify(rows[index]))]));
+    const total = () => order.reduce((sum, index) => sum + sizes.get(index), 0) + order.length + 1;
+    while (order.length > RPCM_BRANCH_RECEIPT_KEEP || total() > RPCM_BRANCH_RECEIPT_MAX_BYTES) {
+      const drop = order.findIndex(index => !latest.has(index));
+      if (drop < 0) break;
+      order.splice(drop, 1);
+    }
+    return order.map(index => rows[index]);
+  }
+  function rpcmGmSizeNotice(bytes) {
+    if (!(Number(bytes) > RPCM_GM_WARN_BYTES)) return null;
+    return '확장 저장소(Tampermonkey) 사용량이 ' + rpcmStorageAmount(bytes) + '로 커졌습니다. 저장소 점검·복구에서 불필요 자료 정리를 실행해 주세요.';
+  }
+  // 5분에 한 번만 띄운다(알림을 눌러 연 화면이 같은 알림을 다시 띄우지 않게).
+  function rpcmShowGmSizeNotice(bytes) {
+    const message = rpcmGmSizeNotice(bytes);
+    if (!message || Date.now() - (rescueRuntime.gmNoticeAt || 0) < 300000) return false;
+    rescueRuntime.gmNoticeAt = Date.now();
+    notify(message, 'warn', 10000, { label: '불필요 자료 정리 열기', run: openStorageRecovery });
+    return true;
+  }
+  // 이 사이트 몫의 확장 저장소(GM) 값 크기. 다른 사이트 주소의 비상본·경로 표지는 제외한다(collectRpcmStorageUsage와 같은 기준).
+  async function rpcmGmSizes() {
+    if (typeof GM_listValues !== 'function') throw new Error('이 환경에서는 확장 저장소 목록을 지원하지 않습니다.');
+    const scoped = ['RPCM_RESCUE_V1:', 'RPCM_RESCUE_V2:', 'RPCM_STORAGE_V11:'], sizes = new Map();
+    let total = 0;
+    for (const key of await GM_listValues()) {
+      if (typeof key !== 'string' || scoped.some(prefix => key.startsWith(prefix) && !key.startsWith(prefix + location.origin + ':'))) continue;
+      const value = await GM_getValue(key, undefined);
+      if (value === undefined) continue;
+      const size = utf8ByteLength(typeof value === 'string' ? value : JSON.stringify(value));
+      sizes.set(key, size);
+      total += size;
+      if (sizes.size % 16 === 0) await sleep(0);
+    }
+    return { total, sizes };
+  }
+  // 크기 경고 한 번. 저장 상태를 바꾸지 않고 던지지 않는다. announce면 줄어든 크기를 알린다.
+  async function rpcmGmSizeWarnRun({ before = null, announce = false } = {}) {
+    try {
+      const { total } = await rpcmGmSizes();
+      if (announce && before > total) notify('불필요 자료를 정리했습니다 · 확장 저장소 ' + rpcmStorageAmount(before) + ' → ' + rpcmStorageAmount(total), 'info');
+      rpcmShowGmSizeNotice(total);
+      return { total, error: '' };
+    } catch (error) {
+      const message = String(error?.message || error);
+      rescueRecordError('storage-cleanup', 'size', message);
+      return { total: null, error: message };
+    }
+  }
+  // 방 비상본 계열 키(직접 키·경로 표지·교체·충돌·무효 기록)에서 방 id를 뽑는다. 삭제 표시(deleted-room)는 제외한다.
+  function rpcmRoomRescueIdOfKey(key) {
+    const origin = location.origin;
+    let current = String(key);
+    for (let depth = 0; depth < 4; depth++) {
+      for (const prefix of ['RPCM_RESCUE_V1:' + origin + ':', 'RPCM_RESCUE_V2:' + origin + ':']) {
+        if (!current.startsWith(prefix)) continue;
+        const rest = current.slice(prefix.length), split = rest.indexOf(':');
+        return split > 0 && ['room', 'previous-room', 'invalid-room'].includes(rest.slice(0, split)) ? rest.slice(split + 1) : '';
+      }
+      const base = 'RPCM_STORAGE_V11:' + origin + ':', wrapped = current.startsWith(base) && /^(route|journal|rotation|conflict|invalid):(.*)$/.exec(current.slice(base.length));
+      if (!wrapped) return '';
+      try {
+        current = decodeURIComponent(wrapped[1] === 'conflict' ? wrapped[2].replace(/:[^:]*$/, '') : wrapped[2]);
+      } catch (_) {
+        return '';
+      }
+    }
+    return '';
+  }
+  // GM에 방 비상본 흔적이 있거나 색인에 행이 있는 방. id → { deletedAt, keys }
+  async function rpcmRoomRescueRows() {
+    const rooms = new Map(), row = id => {
+      if (!rooms.has(id)) rooms.set(id, { id, deletedAt: '', keys: [] });
+      return rooms.get(id);
+    };
+    for (const entry of await rescueListEntries()) if (entry.kind === 'room') row(entry.id).deletedAt = entry.deletedAt || '';
+    for (const key of await GM_listValues()) {
+      if (typeof key !== 'string' || !wrpmStorageMaintenanceV11.isRoomRescueKey(key)) continue;
+      const id = rpcmRoomRescueIdOfKey(key);
+      if (id) row(id).keys.push(key);
+    }
+    return rooms;
+  }
+  // 최근본을 읽어 검증한다. 최근본이 없을 때만 직전본을 쓴다. 최근본이 있는데 손상됐으면 던진다. 둘 다 없으면 null.
+  async function rpcmRoomRescueRead(id) {
+    for (const role of ['room', 'previous-room']) {
+      const raw = await rescueReadStored(rescueKey(role, id));
+      if (raw === null || raw === undefined) continue;
+      const entry = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      await rescueValidateEnvelope(entry, 'room', id);
+      return entry.data;
+    }
+    return null;
+  }
+  function rpcmCleanupRoomBusy(room) {
+    const id = String(room?.chatId || '');
+    return !!room?.pending || areaResetRuntime.roomId === id || !!state.roomResetting?.has(id) || manualUpdateRuntime.commitLocks.has(id);
+  }
+  // 방 하나에서 줄일 것을 계산한다(방을 바꾸지 않는다).
+  function rpcmCleanupRoomChanges(room) {
+    const changes = { drafts: [], undo: null, receipts: null, draftBytes: 0, trimCount: 0, trimBytes: 0 }, size = value => utf8ByteLength(JSON.stringify(value));
+    const config = room?.aiMemoryAutomation;
+    if (config && typeof config === 'object') {
+      for (const [area, row] of Object.entries(config.areas || {})) {
+        if (!row?.draft) continue;
+        const next = aiMemoryCompactStoredDraft(row.draft);
+        if (next === row.draft) continue;
+        changes.drafts.push({ area, next });
+        changes.draftBytes += size(row.draft) - size(next);
+      }
+      if (Array.isArray(config.undo)) {
+        const next = rpcmUndoTrim(config);
+        if (next.length < config.undo.length) {
+          changes.undo = next;
+          changes.trimCount += config.undo.length - next.length;
+          changes.trimBytes += size(config.undo) - size(next);
+        }
+      }
+    }
+    if (Array.isArray(room?.chimeraBranchReceiptsV1)) {
+      const next = rpcmBranchReceiptsTrim(room.chimeraBranchReceiptsV1);
+      if (next.length < room.chimeraBranchReceiptsV1.length) {
+        changes.receipts = next;
+        changes.trimCount += room.chimeraBranchReceiptsV1.length - next.length;
+        changes.trimBytes += size(room.chimeraBranchReceiptsV1) - size(next);
+      }
+    }
+    return changes;
+  }
+  // 한 탭만 정리한다(다른 탭이나 같은 탭의 다른 실행이 돌고 있으면 건너뛴다).
+  async function rpcmStorageCleanupLock(task) {
+    if (!globalThis.navigator?.locks?.request) return task();
+    return navigator.locks.request('RPCM_STORAGE_CLEANUP:' + location.origin, { ifAvailable: true }, lock => lock ? task() : { blocked: '다른 탭에서 저장소 정리를 하고 있습니다.', steps: [] });
+  }
+  // 읽기 전용 계획.
+  async function rpcmStorageCleanupPlan() {
+    const plan = { gmBytes: 0, items: [] };
+    const { total, sizes } = await rpcmGmSizes();
+    plan.gmBytes = total;
+    const markerPrefix = rescueKey('deleted-room', ''), rescueIds = new Set(), markers = [], orphan = { count: 0, bytes: 0 }, rescue = { count: 0, bytes: 0 };
+    for (const [key, size] of sizes) {
+      if (key.startsWith('RPCM_limit_log_v1:') || key === 'RPCM_limit_experiment_v1') {
+        orphan.count++;
+        orphan.bytes += size;
+      } else if (key.startsWith(markerPrefix)) markers.push([key, size]);
+      else if (wrpmStorageMaintenanceV11.isRoomRescueKey(key)) {
+        rescue.bytes += size;
+        const id = rpcmRoomRescueIdOfKey(key);
+        if (id) rescueIds.add(id);
+      }
+    }
+    rescue.count = rescueIds.size;
+    const marker = { count: 0, bytes: 0 };
+    for (const [key, size] of markers) {
+      let entry = null;
+      try {
+        const raw = await GM_getValue(key, null);
+        entry = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      } catch (_) {}
+      if (rescueIds.has(key.slice(markerPrefix.length)) && entry?.deleted === true) continue;
+      marker.count++;
+      marker.bytes += size;
+    }
+    for (const row of await rescueReadIndex()) if (row.kind === 'room') marker.count++;
+    const draft = { count: 0, bytes: 0 }, trim = { count: 0, bytes: 0 };
+    let roomsError = false;
+    try {
+      let seen = 0;
+      for (const room of await getAllRooms()) {
+        const changes = rpcmCleanupRoomChanges(room);
+        draft.count += changes.drafts.length;
+        draft.bytes += changes.draftBytes;
+        trim.count += changes.trimCount;
+        trim.bytes += changes.trimBytes;
+        if (++seen % 8 === 0) await sleep(0);
+      }
+    } catch (error) {
+      roomsError = '방 목록을 읽지 못했습니다: ' + String(error?.message || error);
+    }
+    plan.items = [
+      { id: 'rescue-rooms', label: '확장 저장소의 방 비상본(사이트 복구 백업으로 대체)', ...rescue, max: true },
+      { id: 'draft-history', label: '초안 이력 줄이기', ...draft, blocked: roomsError },
+      { id: 'undo-branch', label: '되돌리기·분기 기록 줄이기', ...trim, blocked: roomsError },
+      { id: 'orphan-limit-log', label: '옛 실험 기록(limit_log)', ...orphan },
+      { id: 'room-markers', label: '방 삭제 표시·색인 잔재', ...marker, max: true }
+    ];
+    return plan;
+  }
+  async function rpcmGmDelete(key) {
+    const value = await GM_getValue(key, null);
+    if (value === null) return 0;
+    await GM_deleteValue(key);
+    if (await GM_getValue(key, null) !== null) throw new Error('지우기 확인 실패: ' + key);
+    return 1;
+  }
+  function rpcmStorageMaintenanceBusy() {
+    return !!(state.fullBackupRestoreBusy || wrpmFullBackupV2.isBusy());
+  }
+  // 완료 표시가 없거나 정리할 흔적(방 비상본 키·limit_log)이 있으면 참. 방 삭제 표시는 남기는 게 정상이라 흔적으로 보지 않는다.
+  async function rpcmStorageMaintenanceNeeded() {
+    if (await GM_getValue(RPCM_STORAGE_CLEANUP_DONE_KEY, null) === null) return true;
+    const deletedPrefix = rescueKey('deleted-room', '');
+    for (const key of await GM_listValues()) if (typeof key === 'string' && !key.startsWith(deletedPrefix) && (wrpmStorageMaintenanceV11.isRoomRescueKey(key) || key.startsWith('RPCM_limit_log_v1:') || key === 'RPCM_limit_experiment_v1')) return true;
+    return false;
+  }
+  // 오류 없이 끝났고 표시가 아직 없을 때만 완료 표시를 쓴다. 남긴 방(kept)은 오류가 아니다.
+  async function rpcmStorageCleanupMarkDone(run, retire) {
+    if (run.blocked || run.steps.some(step => step.failed || step.errors.length) || retire?.errors?.length || await GM_getValue(RPCM_STORAGE_CLEANUP_DONE_KEY, null) !== null) return false;
+    try {
+      await GM_setValue(RPCM_STORAGE_CLEANUP_DONE_KEY, JSON.stringify({ at: nowIso(), build: APP.buildLabel }));
+      return true;
+    } catch (error) {
+      rescueRecordError('storage-cleanup', 'done-mark', String(error?.message || error));
+      return false;
+    }
+  }
+  // 줄이기(초안 이력·되돌리기·분기 기록)와 limit_log 정리. 방 비상본·색인·삭제 표시는 백업 모듈의 Retire가 맡는다. 단계 전체가 실패하면 그 단계에서 멈추고, 방 하나의 오류는 그 방만 남기고 계속한다.
+  async function rpcmStorageCleanupRun(plan, { auto = false, locked = false } = {}) {
+    if (!locked) return rpcmStorageCleanupLock(() => rpcmStorageCleanupRun(plan, { auto, locked: true }));
+    const result = { auto: !!auto, blocked: '', steps: [] };
+    const begin = id => {
+      const step = { id, done: 0, bytes: 0, errors: [] };
+      result.steps.push(step);
+      return step;
+    };
+    const fail = (step, error) => {
+      step.errors.push(String(error?.message || error?.name || error));
+      step.failed = true;
+    };
+    const halted = step => {
+      rescueRecordError('storage-cleanup', step.id, step.errors.join(' · '));
+      return !!step.failed;
+    };
+    // 1. 초안 이력·되돌리기·분기 기록 줄이기. 바쁜 방은 건너뛴다.
+    const compact = begin('compact');
+    try {
+      for (const item of await getAllRooms()) {
+        const id = String(item?.chatId || '');
+        if (!id) continue;
+        try {
+          const stored = await readManualStoredRoom({ chatId: id }), live = state.currentRoom && String(state.currentRoom.chatId) === id ? state.currentRoom : null, room = live || stored;
+          if (!stored || rpcmCleanupRoomBusy(stored) || rpcmCleanupRoomBusy(room)) continue;
+          const changes = rpcmCleanupRoomChanges(room);
+          if (!changes.drafts.length && !changes.undo && !changes.receipts) continue;
+          rpcmCleanupRoomApply(room, changes);
+          await saveRoom(room, 'storage-cleanup');
+          compact.done += changes.drafts.length + changes.trimCount;
+          compact.bytes += changes.draftBytes + changes.trimBytes;
+          await sleep(0);
+        } catch (error) {
+          compact.errors.push(id + ': ' + String(error?.message || error));
+        }
+      }
+    } catch (error) {
+      fail(compact, error);
+    }
+    if (halted(compact)) return result;
+    // 2. limit_log.
+    const rest = begin('leftovers');
+    const drop = async key => {
+      try {
+        rest.done += await rpcmGmDelete(key);
+      } catch (error) {
+        rest.errors.push(key + ': ' + String(error?.message || error?.name || error));
+      }
+    };
+    try {
+      for (const key of await GM_listValues()) if (typeof key === 'string' && (key.startsWith('RPCM_limit_log_v1:') || key === 'RPCM_limit_experiment_v1')) await drop(key);
+    } catch (error) {
+      fail(rest, error);
+    }
+    halted(rest);
+    return result;
+  }
+  // 시작·수동 정리의 한 경로. 정리 잠금 한 번 안에서 Plan → (확인) → Retire → Run → 완료 표시 → 크기 경고. Daily·만료는 잠금 밖(각자 잠금)에서 먼저 돈다.
+  async function rpcmStorageMaintenanceRun({ auto = false, confirm = null } = {}) {
+    const out = { skipped: '', blocked: '', declined: false, plan: null, retire: null, run: null, warn: null, gmBytesBefore: null, gmBytesAfter: null, doneMarked: false };
+    const restoring = '백업 복원 중에는 정리하지 않습니다.';
+    if (rpcmStorageMaintenanceBusy()) {
+      out.skipped = restoring;
+      return out;
+    }
+    if (auto) {
+      try {
+        await rpcmRoomBackupDaily();
+      } catch (error) {
+        rescueRuntime.error = String(error?.message || error);
+      }
+      try {
+        rescueRecordError('room-backup', 'preop-expire', (await rpcmRoomBackupPreopExpire()).errors.join(' · '));
+      } catch (error) {
+        rescueRuntime.error = String(error?.message || error);
+      }
+    }
+    const got = await rpcmStorageCleanupLock(async () => {
+      // 정리할 흔적이 없으면 방을 읽지 않고 크기 경고만 본다.
+      if (auto && !(await rpcmStorageMaintenanceNeeded())) {
+        out.warn = await rpcmGmSizeWarnRun();
+        return out;
+      }
+      out.plan = await rpcmStorageCleanupPlan();
+      out.gmBytesBefore = out.plan.gmBytes;
+      if (confirm && !(await confirm(out.plan))) {
+        out.declined = true;
+        return out;
+      }
+      // 확인창이 열려 있는 동안 복원이 시작됐을 수 있다.
+      if (rpcmStorageMaintenanceBusy()) {
+        out.skipped = restoring;
+        return out;
+      }
+      out.retire = await rpcmRoomBackupRetireLegacy();
+      rescueRecordError('room-backup', 'retire', [...out.retire.errors, ...out.retire.kept].join(' · '));
+      out.run = await rpcmStorageCleanupRun(out.plan, { auto, locked: true });
+      out.doneMarked = await rpcmStorageCleanupMarkDone(out.run, out.retire);
+      out.warn = await rpcmGmSizeWarnRun({ before: out.gmBytesBefore, announce: auto });
+      out.gmBytesAfter = out.warn.total;
+      return out;
+    });
+    if (got !== out) out.blocked = got?.blocked || '다른 탭에서 저장소 정리를 하고 있습니다.';
+    return out;
+  }
+  async function rpcmStorageMaintenanceStartup() {
+    try {
+      await rpcmStorageMaintenanceRun({ auto: true });
+    } catch (error) {
+      rescueRuntime.error = String(error?.message || error);
+    }
+  }
   function rescueFlushDelay({now,lastFlushAt,lastUiAt,firstQueuedAt}){
     const wait=lastFlushAt?lastFlushAt+RPCM_RESCUE_MIN_INTERVAL_MS-now:0;if(wait>0)return wait;
     // 15초 상한은 5분 대기가 끝난 때부터 센다: 대기 직후 조작 중에 바로 쓰지 않게.
@@ -15831,7 +16661,10 @@ ${dialogueText}`;
       let started=false;const once=()=>{if(started)return;started=true;defer();};
       if(typeof requestAnimationFrame==='function'){requestAnimationFrame(once);setTimeout(once,1000);}else setTimeout(defer,0);
       rpcmStartupRescueKick=run;
-    });return rpcmStartupRescuePromise;
+    });
+    // 방 백업 갱신은 비상본 시작 작업이 끝난 뒤 따로 한가할 때 돈다. rpcmStartupRescuePromise는 기다리지 않는다.
+    rpcmStartupRescuePromise.then(()=>{const maintain=()=>{Promise.resolve().then(()=>rpcmStorageMaintenanceStartup()).catch(error=>{rescueRuntime.error=String(error?.message||error);});};if(typeof requestIdleCallback==='function')requestIdleCallback(maintain,{timeout:30000});else setTimeout(maintain,3000);});
+    return rpcmStartupRescuePromise;
   }
   function rescueKey(kind,id=''){return `RPCM_RESCUE_V1:${location.origin}:${kind}:${id}`;}
   function rescueUseful(kind,value){return kind==='library'?!!value?.scopeId&&((value.characters||[]).length||(value.extras||[]).length):!!value?.chatId&&((value.slots||[]).some(s=>String(s.content||'').trim())||(value.knowledgeCards||[]).length||(value.personStateRecords||[]).length||(value.storyTimelineCards||[]).length||(value.lorePacks||[]).length||(value.userCanonMemos||[]).length||Object.values(value.aiMemoryAutomation?.areas||{}).some(row=>row?.draft)||(value.aiMemoryAutomation?.undo||[]).length);}
@@ -15860,7 +16693,7 @@ ${dialogueText}`;
   }
   async function rescueSeedDeletionMarkers(){
     return rescueWithLock(async()=>{for(const row of await rescueReadIndex()){
-      if(!row.deletedAt)continue;const key=rescueKey('deleted-'+row.kind,row.id);
+      if(!row.deletedAt||row.kind==='room')continue;const key=rescueKey('deleted-'+row.kind,row.id);
       if(await GM_getValue(key,null)!==null)continue;
       const text=JSON.stringify({format:'RPCM_RESCUE_DELETION_V1',origin:location.origin,kind:row.kind,id:row.id,deleted:true,at:String(row.deletedAt)});
       await GM_setValue(key,text);if(await GM_getValue(key,null)!==text)throw new Error('기존 삭제 표시 보존 실패');
@@ -15928,14 +16761,15 @@ ${dialogueText}`;
     }
     const local={entries:0,logicalBytes:0};try{for(let i=0;i<localStorage.length;i++){const key=localStorage.key(i);if(!/^(RPCM_|rpcm-|rpcm_|WISH_RP_|wish-rp-core-response-refiner-|wish-operation-errors-v1)/.test(key||''))continue;const raw=localStorage.getItem(key);if(raw===null)throw new Error('열거 중 값이 바뀌었습니다.');local.entries++;local.logicalBytes+=utf8ByteLength(raw);}}catch(error){local.logicalBytes=null;errors.push('사이트 설정 저장량 미확인: '+error.message);}
     let siteEstimate=null;try{const value=await globalThis.navigator?.storage?.estimate?.();if(value)siteEstimate={usage:Number(value.usage)||0,quota:Number(value.quota)||0};}catch(_){errors.push('사이트 전체 저장량을 확인하지 못했습니다.');}
-    return {measuredAt:nowIso(),metric:'logical UTF-8 bytes; not disk usage',gm:{keyCount,categories,totalLogicalBytes:Object.values(categories).reduce((a,b)=>a+b,0)},original,maintenance,local,siteEstimate,errors:[...new Set(errors)]};
+    let roomBackup=null;try{const rows=await rpcmRoomBackupList(),preop=await rpcmRoomBackupPreopList();roomBackup={latest:{records:rows.length,bytes:rows.reduce((n,row)=>n+row.gzBytes,0)},preop:{records:preop.length,bytes:preop.reduce((n,row)=>n+row.gzBytes,0)}};}catch(error){errors.push('사이트 복구 백업 계측 실패: '+error.message);}
+    return {measuredAt:nowIso(),metric:'logical UTF-8 bytes; not disk usage',gm:{keyCount,categories,totalLogicalBytes:Object.values(categories).reduce((a,b)=>a+b,0)},original,maintenance,roomBackup,local,siteEstimate,errors:[...new Set(errors)]};
   }
   function formatRpcmStorageUsage(value){
     const amount=rpcmStorageAmount,c=value.gm.categories;
     return ['현재 사이트·공용 설정의 사용자 스크립트 저장량: '+amount(value.gm.totalLogicalBytes)+' ('+value.gm.keyCount+'개 값)',
       '비상 현재: '+amount(c.rescueCurrent)+' / 직전: '+amount(c.rescuePrevious)+' / 복구 목록·삭제 표시: '+amount(c.rescueMetadata),
       '교정문: '+amount(c.correctionArchive)+' / 처리기록: '+amount(c.processHistory)+' / 이전 정책 백업: '+amount(c.legacyPolicies),
-      '설정·기타: '+amount(c.settingsAndOther),
+      '설정·기타: '+amount(c.settingsAndOther),...(value.roomBackup?['사이트 복구 백업(방, 최신 사본): '+amount(value.roomBackup.latest.bytes)+' / '+value.roomBackup.latest.records+'개','위험 작업 직전 사본: '+amount(value.roomBackup.preop.bytes)+' / '+value.roomBackup.preop.records+'개']:[]),
       ...(value.maintenance?['압축 GM 최근: '+amount(value.maintenance.categories.packedCurrent)+' / 직전: '+amount(value.maintenance.categories.packedPrevious),'보존 중인 기존 표현: '+amount(value.maintenance.categories.retainedSources)+' (기존 GM 항목에 이미 포함)','저장 경로·이전 표지: '+amount(value.maintenance.categories.controls),'보조 IDB 기록 전체: '+amount(value.maintenance.auxiliary.logicalBytes)+' / '+value.maintenance.auxiliary.records+'개','보조 IDB 현재 사용: '+amount(value.maintenance.auxiliary.activeBytes)+' / 복원 후 보존 사본: '+amount(value.maintenance.auxiliary.retainedBytes),...value.maintenance.errors]:[]),
       ...Object.entries(value.original).map(([name,row])=>(name===APP.storeName?'RP 원본':'설정집 원본')+': '+amount(row.logicalBytes)+' / '+(row.entries??'미확인')+'개'),
       ...(value.local?['사이트 설정·작업 복구 기록: '+amount(value.local.logicalBytes)+' / '+value.local.entries+'개']:[]),
@@ -15962,6 +16796,7 @@ ${dialogueText}`;
   }
 
   async function rescueStore(kind,value){
+    if(kind==='room')return; // 방 비상본은 사이트 IndexedDB의 복구 백업(rpcmRoomBackupRefresh)이 맡는다
     let allowCleared=false;
     if(!rescueUseful(kind,value)){
       const id=String(kind==='room'?value?.chatId||'':value?.scopeId||'');if(!id)return;const markerRaw=await GM_getValue(rescueKey('deleted-'+kind,id),null);let marker=null;try{marker=typeof markerRaw==='string'?JSON.parse(markerRaw):markerRaw;}catch(_){}
@@ -16003,6 +16838,7 @@ ${dialogueText}`;
     });return rescueRuntime.queue;
   }
   function queueRescueCopy(kind,value){
+    if(kind==='room'){rpcmRoomBackupSchedule();return;}
     if(!rescueUseful(kind,value)){const id=String(kind==='room'?value?.chatId||'':value?.scopeId||'');if(!id)return;let marker=null;try{const raw=GM_getValue(rescueKey('deleted-'+kind,id),null);marker=typeof raw==='string'?JSON.parse(raw):raw;}catch(_){}if(marker?.format!=='RPCM_RESCUE_DELETION_V1'||marker.origin!==location.origin||marker.kind!==kind||marker.id!==id||marker.deleted!==false)return;}
     const id=String(kind==='room'?value.chatId:value.scopeId);rescueRuntime.pending.set(kind+':'+id,{kind,id});
     rescueRuntime.firstQueuedAt||=Date.now();
@@ -16010,10 +16846,8 @@ ${dialogueText}`;
   }
   async function seedRescueCopies(){
     if(rescueRuntime.seeded)return;rescueRuntime.seeded=true;
-    try{await rescueSeedDeletionMarkers();const [rooms,libraries]=await Promise.all([getAllRooms(),getAllCharacterLibraries()]);rescueRuntime.queue=rescueRuntime.queue.catch(()=>{}).then(async()=>{for(const [kind,values] of [['room',rooms],['library',libraries]])for(const value of values){const id=String(kind==='room'?value.chatId:value.scopeId);try{await rescueStore(kind,value);rescueRecordError(kind,id,'');}catch(error){rescueRuntime.seeded=false;rescueRecordError(kind,id,String(error.message||error));}}if(typeof wrpmStorageMaintenanceV11!=='undefined')await wrpmStorageMaintenanceV11.settlePackedSources().catch(()=>{});}).catch(error=>{rescueRuntime.seeded=false;rescueRecordError('seed','all',String(error.message||error));});
-      const index=await rescueListEntries();
-      const missing=index.filter(row=>!row.deletedAt&&(row.kind==='room'?!rooms.some(room=>String(room.chatId)===row.id):!libraries.some(lib=>String(lib.scopeId)===row.id)));
-      if(missing.length)notify(`사이트 저장소에서 찾지 못한 비상 보관본 ${missing.length}개가 있습니다. 자료 관리 → 도구·복사·백업·복원 → 저장소 점검·복구에서 확인하세요.`,'warn',10000,{label:'저장소 점검·복구 열기',run:openStorageRecovery});}catch(error){rescueRuntime.seeded=false;rescueRuntime.error=error.message;}
+    try{await rescueSeedDeletionMarkers();const libraries=await getAllCharacterLibraries();rescueRuntime.queue=rescueRuntime.queue.catch(()=>{}).then(async()=>{for(const [kind,values] of [['library',libraries]])for(const value of values){const id=String(kind==='room'?value.chatId:value.scopeId);try{await rescueStore(kind,value);rescueRecordError(kind,id,'');}catch(error){rescueRuntime.seeded=false;rescueRecordError(kind,id,String(error.message||error));}}if(typeof wrpmStorageMaintenanceV11!=='undefined')await wrpmStorageMaintenanceV11.settlePackedSources().catch(()=>{});}).catch(error=>{rescueRuntime.seeded=false;rescueRecordError('seed','all',String(error.message||error));});
+    }catch(error){rescueRuntime.seeded=false;rescueRuntime.error=error.message;}
   }
   async function rescueMarkDeleted(kind,id,throwOnError=false){
     await flushRescueCopies();let failure=null;
@@ -16025,40 +16859,64 @@ ${dialogueText}`;
     if(failure&&throwOnError)throw new Error('비상 보관본 삭제 상태 기록 실패: '+String(failure.message||failure));
     return !failure;
   }
-  async function rescuePayload(previous=false){
-    await flushRescueCopies();const entries=await rescueListEntries(),rooms=[],characterLibraries=[],errors=[];
+  async function rescuePayload({source='latest'}={}){
+    await flushRescueCopies();const entries=(await rescueListEntries()).filter(row=>row.kind==='library'),roomRows=[],rooms=[],characterLibraries=[],errors=[];
     for(const row of entries){try{
-      let raw=await rescueReadStored(rescueKey((previous?'previous-':'')+row.kind,row.id));if(raw===null&&previous)raw=await rescueReadStored(rescueKey(row.kind,row.id));if(raw===null)continue;
-      const entry=typeof raw==='string'?JSON.parse(raw):raw;await rescueValidateEnvelope(entry,row.kind,row.id);
-      if(row.kind==='room')rooms.push(entry.data);else characterLibraries.push(entry.data);
+      const raw=await rescueReadStored(rescueKey(row.kind,row.id));if(raw===null)continue;
+      const entry=typeof raw==='string'?JSON.parse(raw):raw;await rescueValidateEnvelope(entry,row.kind,row.id);characterLibraries.push(entry.data);
     }catch(error){errors.push(row.label+': '+error.message);}}
-    return {_rpContextManagerBackup:true,version:APP.version,exportedAt:nowIso(),rooms,characterLibraries,errors,rescueEntries:entries.map(row=>({kind:row.kind,id:row.id,deletionState:row.deletionState,deletedAt:row.deletedAt||null})),discoveryWarning:rescueRuntime.discoveryWarning||''};
+    try{
+      // 최신 사본은 latest만, 직전 사본(위험 작업 직전)은 preop가 있는 방만 읽는다. preop가 손상된 방은 빼고 오류로 알린다(latest로 채우지 않는다).
+      const previous=source==='previous',rows=previous?(await rpcmRoomBackupPreopList()).map(row=>({chatId:row.chatId,label:row.label,deletedAt:null})):await rpcmRoomBackupList(),read=previous?rpcmRoomBackupPreopRead:rpcmRoomBackupRead;
+      for(const row of rows){roomRows.push(row);try{const data=await read(row.chatId);if(data)rooms.push(data);}catch(error){errors.push((row.label||row.chatId)+': '+(previous?'직전 사본 읽기 실패: ':'')+String(error?.message||error?.name||error));}}
+    }
+    catch(error){errors.push('사이트 복구 백업: '+error.message);}
+    return {_rpContextManagerBackup:true,version:APP.version,exportedAt:nowIso(),rooms,characterLibraries,errors,rescueEntries:[...roomRows.map(row=>({kind:'room',id:row.chatId,deletionState:row.deletedAt?'deleted':'active',deletedAt:row.deletedAt||null})),...entries.map(row=>({kind:row.kind,id:row.id,deletionState:row.deletionState,deletedAt:row.deletedAt||null}))],discoveryWarning:rescueRuntime.discoveryWarning||''};
   }
-  async function restoreRescueSelection(previous=false){
+  async function restoreRescueSelection({source='latest'}={}){
     if(state.fullBackupRestoreBusy||wrpmFullBackupV2.isBusy())throw new Error('다른 백업·복원 작업이 끝난 뒤 선택해 주세요.');
-    const data=await rescuePayload(previous);
-    if(data.errors.length||data.discoveryWarning)throw new Error('복구 사본 일부를 검증하지 못했습니다. 원문은 유지하며 저장소 진단에서 확인해 주세요.');
-    if(!data.rooms.length&&!data.characterLibraries.length)throw new Error('선택한 시점의 복구 사본이 없습니다.');
+    const data=await rescuePayload({source});
+    if(data.discoveryWarning)throw new Error('복구 사본 일부를 검증하지 못했습니다. 원문은 유지하며 저장소 진단에서 확인해 주세요.');
+    if(!data.rooms.length&&!data.characterLibraries.length)throw new Error(data.errors.length?'복구할 수 있는 사본을 읽지 못했습니다. 원문은 유지하며 저장소 진단에서 확인해 주세요: '+data.errors.join(' · '):'복구할 사본이 없습니다.');
+    if(data.errors.length)notify('읽지 못한 복구 사본은 제외하고 진행합니다: '+data.errors.join(' · '),'warn',10000);
     const current=await rpcmCreateFullBackup();
     const payload=await wrpmFullBackupV2.forRecovery(current,data);
     const choice=await openBackupImportDialog(payload,current.rooms,current.characterLibraries,{restoreOnly:true});if(!choice)return;
     if(choice.mode==='clone-current')throw new Error('비상 복구에서는 원래 방에 복원만 사용할 수 있습니다. 다른 방 자료를 현재 방에 복사하려면 자료 이동·보관의 ‘다른 방에서 가져오기’를 사용하세요.');
     await rpcmRestoreFullBackup(payload,{...choice,includeOptions:false,recoveryOnly:true});
-    notify('선택한 복구 사본을 원래 방·설정집에 복원했습니다. 다른 시점 사본은 보존합니다.','success');
+    notify('선택한 복구 사본을 원래 방·설정집에 복원했습니다.','success');
   }
   function openStorageRecovery(){
     document.querySelector('#rpcm-full-rebuild-dialog')?.remove();const backdrop=document.createElement('div');backdrop.id='rpcm-full-rebuild-dialog';
     const button=(attr,label,help,primary=false)=>`<button class="rpcm-btn ${primary?'primary':'secondary'}" data-storage-${attr} title="${esc(help)}">${label}</button>`;
-    backdrop.innerHTML=`<section class="rpcm-update-dialog rpcm-full-rebuild-dialog rpcm-storage-dialog" role="dialog" aria-modal="true" aria-label="저장소 점검·복구"><header><h2 style="margin:0">저장소 점검·복구</h2><button class="rpcm-update-dialog-close" style="margin-left:auto" aria-label="닫기">${rpcmUiIcon('close')}</button></header><div class="rpcm-update-result-body"><p>사이트 저장소에는 RP 원본, 확장 저장소에는 설정과 비상 사본을 보관합니다. 전체 백업 JSON은 양쪽 자료를 하나의 파일로 받습니다. 내용이 다른 과거 사본은 지우거나 자동 합치지 않고 복구 자료로 보존합니다.</p><p data-storage-status role="status">저장소 확인 중…</p><div class="rpcm-update-actions">${button('export','전체 백업 JSON','모든 방·설정집·설정과 현재 탭의 작업 초안, 최근/직전 복구 사본을 한 파일로 받습니다. API 키는 제외합니다.',true)}${button('verify','백업 파일 확인','저장한 전체 JSON을 시험 DB에 복원하고 다시 읽어 검사합니다. 현재 자료는 덮어쓰지 않습니다.')}${button('usage','사용량 보기','어떤 원본·사본이 얼마나 공간을 쓰는지 색상 막대와 B/KB/MB로 확인합니다. 자료를 바꾸지 않습니다.')}</div><details style="margin:16px 0"><summary>브라우저 자동 삭제 방지</summary><div class="rpcm-update-actions">${button('persist','자동 삭제 방지 요청','공간 부족 때 브라우저가 사이트 데이터를 자동 정리하지 않도록 요청합니다. 승인은 브라우저가 결정합니다. 사용자의 사이트/프로필 삭제는 막지 않으며 외부 백업을 대신하지 않습니다.')}</div></details><div class="rpcm-update-actions"><label title="최근과 직전은 서로 다른 시점의 복구 사본입니다. 같은 방 ID에는 선택한 사본을 덮어쓰며 두 시점을 자동 합치지 않습니다.">복구 시점 <select data-storage-version><option value="current">최근 사본</option><option value="previous">직전 사본</option></select></label>${button('restore','복구할 자료 선택','선택한 시점의 비상 사본을 현재 방·설정집과 비교한 뒤 필요한 것만 원래 ID에 복원합니다. 적용 전 전체 퇴피 파일을 준비합니다. 다른 방 자료를 현재 방에 복사하는 기능은 아닙니다. 그 용도는 자료 이동·보관의 ‘다른 방에서 가져오기’를 사용하세요.')}</div><div data-storage-usage-result hidden></div></div><footer><button class="rpcm-btn secondary rpcm-update-dialog-close">닫기</button></footer></section>`;
-    const status=backdrop.querySelector('[data-storage-status]');let busy=false;
-    const run=async(button,work)=>{if(busy)return;busy=true;const controls=[...backdrop.querySelectorAll('[data-storage-export],[data-storage-verify],[data-storage-usage],[data-storage-persist],[data-storage-restore],[data-storage-version]')];controls.forEach(x=>x.disabled=true);try{await work();}catch(error){status.textContent='작업 미완료: '+error.message;}finally{busy=false;controls.forEach(x=>x.disabled=false);}};
-    const refresh=async()=>{try{const [core,data,persisted]=await Promise.all([rpcmStrictCoreBackup(),rescuePayload(),navigator.storage?.persisted?.()]);status.textContent=`현재 RP ${core.rooms.length}개 · 설정집 ${core.characterLibraries.length}개 / 최근 복구 RP ${data.rooms.length}개 · 설정집 ${data.characterLibraries.length}개 · 자동 삭제 방지 ${persisted===true?'승인됨':persisted===false?'미승인':'미확인'}${data.errors.length?' · 복구 사본 검증 오류 '+data.errors.length+'개':''}`;}catch(error){status.textContent='저장소 확인 미완료: '+error.message;}};
+    backdrop.innerHTML=`<section class="rpcm-update-dialog rpcm-full-rebuild-dialog rpcm-storage-dialog" role="dialog" aria-modal="true" aria-label="저장소 점검·복구"><header><h2 style="margin:0">저장소 점검·복구</h2><button class="rpcm-update-dialog-close" style="margin-left:auto" aria-label="닫기">${rpcmUiIcon('close')}</button></header><div class="rpcm-update-result-body"><p>사이트 저장소에는 RP 원본과 하루 한 번 갱신하는 압축 복구 백업(방), 확장 저장소에는 설정과 설정집 비상 사본을 보관합니다. 전체 백업 JSON은 양쪽 자료를 하나의 파일로 받습니다. 내용이 다른 과거 사본은 지우거나 자동 합치지 않고 복구 자료로 보존합니다.</p><p data-storage-status role="status">저장소 확인 중…</p><div class="rpcm-update-actions">${button('export','전체 백업 JSON','모든 방·설정집·설정과 현재 탭의 작업 초안, 설정집 복구 사본을 한 파일로 받습니다. API 키는 제외합니다.',true)}${button('verify','백업 파일 확인','저장한 전체 JSON을 시험 DB에 복원하고 다시 읽어 검사합니다. 현재 자료는 덮어쓰지 않습니다.')}${button('usage','사용량 보기','어떤 원본·사본이 얼마나 공간을 쓰는지 색상 막대와 B/KB/MB로 확인합니다. 자료를 바꾸지 않습니다.')}</div><details style="margin:16px 0"><summary>브라우저 자동 삭제 방지</summary><div class="rpcm-update-actions">${button('persist','자동 삭제 방지 요청','공간 부족 때 브라우저가 사이트 데이터를 자동 정리하지 않도록 요청합니다. 승인은 브라우저가 결정합니다. 사용자의 사이트/프로필 삭제는 막지 않으며 외부 백업을 대신하지 않습니다.')}</div></details><div class="rpcm-update-actions"><span data-storage-source-box></span>${button('restore','복구할 자료 선택','사이트 복구 백업(방)과 설정집 비상 사본을 현재 방·설정집과 비교한 뒤 필요한 것만 원래 ID에 복원합니다. 적용 전 전체 퇴피 파일을 준비합니다. 다른 방 자료를 현재 방에 복사하는 기능은 아닙니다. 그 용도는 자료 이동·보관의 ‘다른 방에서 가져오기’를 사용하세요.')}${button('cleanup','불필요 자료 정리','방 비상본(확장 저장소)을 사이트 복구 백업으로 옮겨 확인한 뒤 지우고, 초안 이력·되돌리기·분기 기록을 줄입니다. 실행 전에 항목·크기를 보여 주고 확인을 받습니다. 지운 자료는 되돌릴 수 없습니다.')}</div><div data-storage-usage-result hidden></div></div><footer><button class="rpcm-btn secondary rpcm-update-dialog-close">닫기</button></footer></section>`;
+    const status=backdrop.querySelector('[data-storage-status]');let busy=false,sourceShown=false;
+    const run=async(button,work)=>{if(busy)return;busy=true;const controls=[...backdrop.querySelectorAll('[data-storage-export],[data-storage-verify],[data-storage-usage],[data-storage-persist],[data-storage-restore],[data-storage-cleanup]')];controls.forEach(x=>x.disabled=true);try{await work();}catch(error){status.textContent='작업 미완료: '+error.message;}finally{busy=false;controls.forEach(x=>x.disabled=false);}};
+    const refresh=async()=>{try{const [core,data,persisted,preop]=await Promise.all([rpcmStrictCoreBackup(),rescuePayload(),navigator.storage?.persisted?.(),rpcmRoomBackupPreopList().catch(()=>[])]);
+      const box=backdrop.querySelector('[data-storage-source-box]');
+      if(preop.length&&!sourceShown){sourceShown=true;box.innerHTML='<label>복구 시점 <select data-storage-source aria-label="복구 시점"><option value="latest">최신 사본</option><option value="previous">직전 사본 (위험 작업 직전)</option></select></label><small>직전 사본이 있는 방만 복원됩니다.</small>';}
+      else if(!preop.length){sourceShown=false;box.innerHTML='';}
+      status.textContent=`현재 RP ${core.rooms.length}개 · 설정집 ${core.characterLibraries.length}개 / 복구 백업 RP ${data.rooms.length}개 · 설정집 ${data.characterLibraries.length}개 · 자동 삭제 방지 ${persisted===true?'승인됨':persisted===false?'미승인':'미확인'}${data.errors.length?' · 복구 사본 검증 오류 '+data.errors.length+'개':''}${preop.length?' · 직전 사본 '+preop.slice(0,3).map(row=>(row.label||row.chatId)+' '+rpcmRoomBackupReasonLabel(row.reason)+' '+String(row.at).slice(0,16).replace('T',' ')).join(', ')+(preop.length>3?' 외 '+(preop.length-3)+'개':''):''}`;}catch(error){status.textContent='저장소 확인 미완료: '+error.message;}};
     backdrop.querySelector('[data-storage-usage]').onclick=event=>run(event.currentTarget,async()=>{const output=backdrop.querySelector('[data-storage-usage-result]');output.hidden=false;output.textContent='사용량 확인 중…';try{output.innerHTML=renderRpcmStorageUsage(await collectRpcmStorageUsage());}catch(error){output.textContent='사용량 미확인: '+error.message;throw error;}});
     backdrop.querySelector('[data-storage-export]').onclick=event=>run(event.currentTarget,async()=>{const payload=await rpcmCreateFullBackup();downloadText(wrpmFullBackupV2.fileText(payload),`RP_매니저_전체백업_${new Date().toISOString().slice(0,10)}.json`);status.textContent='전체 백업 준비 완료 · 저장한 파일을 백업 파일 확인에서 검사하세요. API 키 제외';});
     backdrop.querySelector('[data-storage-verify]').onclick=event=>run(event.currentTarget,()=>rpcmVerifyFullBackupFile());
     backdrop.querySelector('[data-storage-persist]').onclick=event=>run(event.currentTarget,async()=>{if(!navigator.storage?.persist)throw new Error('이 브라우저에서 지원하지 않습니다.');const allowed=await navigator.storage.persist();await refresh();if(!allowed)status.textContent+=' · 브라우저가 요청을 승인하지 않았습니다.';});
-    backdrop.querySelector('[data-storage-restore]').onclick=event=>run(event.currentTarget,async()=>{backdrop.style.visibility='hidden';try{await restoreRescueSelection(backdrop.querySelector('[data-storage-version]').value==='previous');await refresh();}finally{backdrop.style.visibility='';}});
-    const close=()=>{if(!busy)backdrop.remove();};backdrop.querySelectorAll('.rpcm-update-dialog-close').forEach(b=>b.onclick=close);backdrop.onclick=e=>{if(e.target===backdrop)close();};backdrop.onkeydown=e=>{if(e.key==='Escape')close();};document.body.append(backdrop);void refresh();
+    backdrop.querySelector('[data-storage-restore]').onclick=event=>run(event.currentTarget,async()=>{backdrop.style.visibility='hidden';try{await restoreRescueSelection({source:backdrop.querySelector('[data-storage-source]')?.value==='previous'?'previous':'latest'});await refresh();}finally{backdrop.style.visibility='';}});
+    backdrop.querySelector('[data-storage-cleanup]').onclick=event=>run(event.currentTarget,async()=>{
+      status.textContent='정리할 자료 확인 중…';
+      const out=await rpcmStorageMaintenanceRun({auto:false,confirm:async plan=>{
+        if(!plan.items.some(item=>item.count>0)){status.textContent='정리할 자료가 없습니다. 확장 저장소 '+rpcmStorageAmount(plan.gmBytes);return false;}
+        const lines=plan.items.map(item=>'· '+item.label+': '+(item.max?'최대 ':'')+item.count+'건 · '+rpcmStorageAmount(item.bytes)+(item.blocked?' (정리 불가: '+item.blocked+')':''));
+        if(!confirm('불필요 자료를 정리할까요?\n\n'+lines.join('\n')+'\n\n방 비상본은 사이트 복구 백업에서 읽혀 확인된 방과 내용이 빈 사본만 지웁니다. 지운 자료는 되돌릴 수 없습니다.')){status.textContent='불필요 자료 정리를 취소했습니다.';return false;}
+        status.textContent='정리 중…';return true;}});
+      if(out.declined)return;
+      if(out.skipped){status.textContent=out.skipped;return;}
+      if(out.blocked){status.textContent='정리하지 않았습니다: '+out.blocked;return;}
+      const kept=out.retire.kept,errors=[...out.retire.errors,...out.run.steps.flatMap(step=>step.errors)];
+      status.textContent='정리 완료 · 확장 저장소 '+rpcmStorageAmount(out.gmBytesBefore)+' → '+rpcmStorageAmount(out.gmBytesAfter)+(kept.length?' · 남긴 방 '+kept.length+'개('+kept.slice(0,3).join(' / ')+')':'')+(errors.length?' · 오류: '+errors.join(' · '):'');
+      await refresh();
+    });
+    const close=()=>{if(!busy)backdrop.remove();};backdrop.querySelectorAll('.rpcm-update-dialog-close').forEach(b=>b.onclick=close);backdrop.onclick=e=>{if(e.target===backdrop)close();};backdrop.onkeydown=e=>{if(e.key==='Escape')close();};document.body.append(backdrop);void refresh();void rpcmGmSizes().then(info=>rpcmShowGmSizeNotice(info.total)).catch(()=>{});
   }
 
   function traceRoomWrite(room,writer,status,expectedRevision,actualRevision,hash='',details={}) {
@@ -16431,10 +17289,12 @@ ${dialogueText}`;
     if(choice.otherTabsClosed!==true)throw new Error('다른 RP매니저 탭을 닫은 뒤 복원해 주세요.');
     await wrpmFullBackupV2.validate(payload);await wrpmFullBackupV2.verifySandbox(payload);
     const roomIds=new Set(choice.roomIds.map(String)),libraryIds=new Set(choice.libraryIds.map(String));
-    const globalOnly=!roomIds.size&&!libraryIds.size&&choice.includeOptions&&!choice.recoveryOnly&&wrpmFullBackupV2.hasGlobalOptions(payload);
+    const globalOnly=!roomIds.size&&!libraryIds.size&&!choice.recoveryOnly&&(!!choice.includeOptions&&wrpmFullBackupV2.hasGlobalOptions(payload)||!!choice.restorePolicy&&wrpmFullBackupV2.hasLegacyPolicy(payload));
     if(!roomIds.size&&!libraryIds.size&&!globalOnly)throw new Error('복원 대상을 선택해 주세요.');
     if([...roomIds].some(id=>!payload.rooms.some(row=>row.chatId===id))||[...libraryIds].some(id=>!payload.characterLibraries.some(row=>row.scopeId===id)))throw new Error('선택 범위가 백업과 다릅니다.');
-    const preimage=await rpcmCreateRestorePreimage(),epoch=state.routeEpoch,completed=[],committed=[];
+    // 복구 화면 복원은 S1 백업 자체가 원본이라 갱신하면 복구 시점을 덮는다(현재 상태는 preimage가 남긴다).
+    if(roomIds.size&&!choice.recoveryOnly)await rpcmRoomBackupRefresh('before-restore',{ids:[...roomIds]});
+    const preimage=await rpcmCreateRestorePreimage(),epoch=state.routeEpoch,completed=[],committed=[];let skippedRoomRescues=0;
     for(const row of preimage.rooms)if(roomIds.has(row.chatId)&&row.pending)throw new Error('복원 대상 방의 현재 주입을 먼저 해제해 주세요.');
     for(const row of preimage.rooms)if(roomIds.has(row.chatId)&&rpcmStoredCarrierRestoreLock(row))throw new Error('복원 대상 방의 AI 원문 복원 확인을 먼저 끝내 주세요.');
     for(const id of roomIds)if(rpcmStoredCarrierRestoreLock(loadPendingBackup(id)))throw new Error('복원 대상 방의 AI 원문 복원 확인을 먼저 끝내 주세요.');
@@ -16465,11 +17325,11 @@ ${dialogueText}`;
         if(!saved)throw new Error('자료실 복원 재읽기 실패');completed.push({store:'characterLibraries',id:source.scopeId});
         await wrpmFullBackupV2.journal({phase:'data',sourceHash,completed,committed});
       }
-      scope();if(!globalOnly){if(!choice.recoveryOnly)await wrpmStorageMaintenanceV11.importExtension(payload.storageMaintenance,choice);completed.push({store:'managed',selection:choice.roomIds.length+choice.libraryIds.length});await wrpmFullBackupV2.journal({phase:'managed',sourceHash,completed,committed});}
+      scope();if(!globalOnly){if(!choice.recoveryOnly)skippedRoomRescues=Number((await wrpmStorageMaintenanceV11.importExtension(payload.storageMaintenance,choice))?.skippedRoomRescues)||0;completed.push({store:'managed',selection:choice.roomIds.length+choice.libraryIds.length});await wrpmFullBackupV2.journal({phase:'managed',sourceHash,completed,committed});}
       scope();const options=choice.recoveryOnly?{completed:[]}:await wrpmFullBackupV2.importOptions(payload,{...choice,globalOnly},recordCommitted);completed.push(...options.completed);
       scope();const recovery=choice.recoveryOnly||globalOnly?{retained:0}:await wrpmFullBackupV2.retainRecovery(payload,choice);
       await wrpmFullBackupV2.journal({phase:'complete',sourceHash,completed,committed:committed.map(row=>({...row,status:'verified'})),recovery,globalOnly});
-      return {completed,options,recovery,globalOnly,pendingActivation:false};
+      return {completed,options,recovery,globalOnly,skippedRoomRescues,pendingActivation:false};
     }catch(error){
       const partial=[...completed,...error.completed||[]];try{await wrpmFullBackupV2.journal({phase:'partial',sourceHash,completed:partial,committed,globalOnly,error:String(error.message||error)});}catch(_){}
       error.code='WRPM_RESTORE_PARTIAL';error.message='복원 미완료 · 쓰기 '+committed.length+'개 / 재읽기 완료 '+partial.length+'개 · 진행 기록과 복원 전 퇴피 JSON을 확인해 주세요. '+error.message;throw error;
@@ -16501,7 +17361,7 @@ ${dialogueText}`;
       ['처리 이력',c.processHistory,'확장 저장소'],['이전 정책 사본',c.legacyPolicies,'확장 저장소'],
       ['저장 경로 표지',c.maintenanceControls,'확장 저장소'],['설정·기타',c.settingsAndOther,'확장 저장소']];
     for(const [name,row]of Object.entries(value.original))rows.push([name===APP.storeName?'RP 원본':'설정집 원본',row.logicalBytes,'사이트 IndexedDB']);
-    if(value.maintenance)rows.push(['보조 보관 기록',value.maintenance.auxiliary.logicalBytes,'사이트 IndexedDB']);
+    if(value.roomBackup)rows.push(['사이트 복구 백업 (방 · 최신 사본)',value.roomBackup.latest.bytes,'사이트 IndexedDB'],['사이트 복구 백업 (방 · 직전 사본)',value.roomBackup.preop.bytes,'사이트 IndexedDB']);if(value.maintenance)rows.push(['보조 보관 기록',value.maintenance.auxiliary.logicalBytes,'사이트 IndexedDB']);
     if(value.local)rows.push(['설정·작업 복구 기록',value.local.logicalBytes,'사이트 localStorage']);
     return rows.map(([label,bytes,store])=>({label,bytes,store}));
   }
@@ -16577,18 +17437,16 @@ ${dialogueText}`;
     }).sort((a,b)=>b.total-a.total);
   }
 
-  // 확장 저장소의 이 방 비상본(최근·직전, 평문·압축) 크기
+  // 사이트 복구 백업(압축)에서 이 방이 차지하는 크기
   async function rpcmRoomRescueBytes(chatId) {
-    let total=0;
-    for(const role of ['room','previous-room'])for(const key of [rescueKey(role,chatId),rescueKey(role,chatId).replace('RPCM_RESCUE_V1:','RPCM_RESCUE_V2:')]){const value=await GM_getValue(key,null);if(value!==null&&value!==undefined)total+=utf8ByteLength(typeof value==='string'?value:JSON.stringify(value));}
-    return total;
+    return ((await rpcmRoomBackupGet(rpcmRoomBackupId(chatId)))?.gz?.byteLength||0)+await rpcmRoomBackupPreopBytes(chatId);
   }
 
   function renderRpcmRoomStorage(room, rescueBytes) {
     const rows=rpcmRoomFieldUsage(room),site=utf8ByteLength(JSON.stringify(room)),known=rescueBytes!==null&&rescueBytes!==undefined;
     const colors=['#5aa2f8','#ad8cff','#e4a5c9','#3bccab','#f7c755','#92a1b8','#eb7bb9','#67cbd1','#d4b783','#acb9cc','#f29766','#8495ed','#80bb8c','#c6ad75'];
     const share=n=>{const p=n/Math.max(site,1)*100;return p<0.1?'&lt;0.1':p.toFixed(1);};
-    return `<section class="rpcm-room-storage" aria-label="이 방 저장공간"><p><strong>${esc(rpcmRoomDisplayName(room))}</strong> · 합계 ${rpcmStorageAmount(site+(known?Number(rescueBytes):0))}</p><p>사이트 IndexedDB(방 자료): ${rpcmStorageAmount(site)}<br>확장 저장소 비상본(최근·직전): ${known?rpcmStorageAmount(rescueBytes):'미확인'}</p><div class="rpcm-room-storage-bar" aria-label="항목별 비율">${rows.map((row,i)=>row.bytes>0?`<span title="${esc(row.label)}" style="width:${row.bytes/Math.max(site,1)*100}%;background:${colors[i%colors.length]}"></span>`:'').join('')}</div><div class="rpcm-room-storage-list">${rows.map((row,i)=>`<div><span><span aria-hidden="true" style="color:${colors[i%colors.length]}">●</span> ${esc(row.label)}<small>${esc(row.group)}</small></span><strong>${rpcmStorageAmount(row.bytes)} · ${share(row.bytes)}%</strong></div>`).join('')}</div><p class="rpcm-room-storage-note">비율은 사이트 방 자료 기준이며, 항목 이름·구분 기호 몫만큼 항목 합이 조금 작습니다. 확장 저장소 비상본은 같은 방 자료를 한 벌 더 둔 사본입니다. 수치는 UTF-8 내용 크기입니다. 이 화면은 보기 전용입니다.</p></section>`;
+    return `<section class="rpcm-room-storage" aria-label="이 방 저장공간"><p><strong>${esc(rpcmRoomDisplayName(room))}</strong> · 합계 ${rpcmStorageAmount(site+(known?Number(rescueBytes):0))}</p><p>사이트 IndexedDB(방 자료): ${rpcmStorageAmount(site)}<br>사이트 복구 백업: ${known?rpcmStorageAmount(rescueBytes):'미확인'}</p><div class="rpcm-room-storage-bar" aria-label="항목별 비율">${rows.map((row,i)=>row.bytes>0?`<span title="${esc(row.label)}" style="width:${row.bytes/Math.max(site,1)*100}%;background:${colors[i%colors.length]}"></span>`:'').join('')}</div><div class="rpcm-room-storage-list">${rows.map((row,i)=>`<div><span><span aria-hidden="true" style="color:${colors[i%colors.length]}">●</span> ${esc(row.label)}<small>${esc(row.group)}</small></span><strong>${rpcmStorageAmount(row.bytes)} · ${share(row.bytes)}%</strong></div>`).join('')}</div><p class="rpcm-room-storage-note">비율은 사이트 방 자료 기준이며, 항목 이름·구분 기호 몫만큼 항목 합이 조금 작습니다. 사이트 복구 백업은 같은 방 자료를 압축해 한 벌 더 둔 사본입니다. 수치는 UTF-8 내용 크기입니다. 이 화면은 보기 전용입니다.</p></section>`;
   }
 
   // 방 목록의 주입 해제. 현재 방은 기존 해제 경로로 서버까지 복원한다.
@@ -16610,57 +17468,48 @@ ${dialogueText}`;
     if(current&&!current.pending)await saveRoom(current);
     const stored=current?.pending?current:await readManualStoredRoom({chatId});if(!stored)return;
     if(stored.pending||rpcmCarrierRestoreLock(stored))throw new Error('먼저 주입을 해제하고 AI 원문 복원 확인을 끝내 주세요.');
-    await rescueStore('room',stored);
     await clearCurrentRoom(chatId,Number(stored._rpcmRevision||0));
     if(current)await ensureCurrentRoom(apiChatIdOf(current),true);
     renderModalIfOpen();updateFab();
   }
 
-  // 삭제한 방을 비상본에서 되살린다. 그 사이 새 자료가 생긴 방은 덮어쓰지 않는다.
+  // 삭제한 방을 사이트 복구 백업에서 되살린다. 그 사이 새 자료가 생긴 방은 덮어쓰지 않는다.
   async function rpcmRestoreDeletedRoom(chatId) {
-    const id=String(chatId),raw=await rescueReadStored(rescueKey('room',id));if(raw===null)throw new Error('되돌릴 비상본이 없습니다.');
-    const entry=typeof raw==='string'?JSON.parse(raw):raw;await rescueValidateEnvelope(entry,'room',id);
+    const id=String(chatId),data=await rpcmRoomBackupRead(id);
+    if(data===null)throw new Error('되돌릴 비상본이 없습니다.');
     const current=state.currentRoom&&String(state.currentRoom.chatId)===id?state.currentRoom:null;
     if(current&&!current.pending)await saveRoom(current);
     const stored=await readManualStoredRoom({chatId:id});
     if(current?.pending||stored?.pending)throw new Error('이 방이 주입 중이라 되돌리지 않았습니다.');
     if(rescueUseful('room',stored))throw new Error('이 방에 새 자료가 있어 되돌리지 않았습니다.');
-    const room=entry.data;room._rpcmRevision=Number(stored?._rpcmRevision||0);
+    const room=data;room._rpcmRevision=Number(stored?._rpcmRevision||0);
     await saveRoom(room,'room-undo');
-    await rescueStore('room',room);
+    await rpcmRoomBackupMarkDeleted(id,false).catch(()=>{}); // 삭제 표시는 다음 갱신 때도 풀린다
     if(String(state.currentChatId)===id)await ensureCurrentRoom(apiChatIdOf(room),true);
     renderModalIfOpen();updateFab();
   }
 
-  // 삭제한 방의 비상본까지 지운다. 되돌릴 수 없다. 삭제 표시는 남겨 빈 방이 다시 보관되지 않게 한다.
+  // 삭제한 방의 사이트 복구 백업까지 지운다. 되돌릴 수 없다. 옛 GM 비상본이 남아 있으면 함께 지운다.
   async function rpcmPurgeDeletedRoom(chatId) {
-    const id=String(chatId);await flushRescueCopies();
+    const id=String(chatId);
     return rescueWithLock(async()=>{
       const stored=await readManualStoredRoom({chatId:id}),current=state.currentRoom&&String(state.currentRoom.chatId)===id?state.currentRoom:null;
       if(stored?.pending||current?.pending)throw new Error('이 방이 주입 중이라 지우지 않았습니다.');
       if(rescueUseful('room',stored)||rescueUseful('room',current))throw new Error('이 방에 새 자료가 있어 지우지 않았습니다.');
-      const entry=(await rescueListEntries()).find(row=>row.kind==='room'&&row.id===id);
-      if(entry?.deletionState!=='deleted')throw new Error('삭제한 방만 완전 삭제할 수 있습니다.');
-      const result=await wrpmStorageMaintenanceV11.purgeRescue('room',id);
-      // 비상본은 이미 다 지웠다. 색인 쓰기만 실패해도 남은 행은 목록에 나오지 않아 실패로 알리지 않는다.
-      try{await GM_setValue(rescueKey('index'),JSON.stringify((await rescueReadIndex()).filter(row=>!(row.kind==='room'&&row.id===id))));}catch(_){}
-      return result;
+      const row=(await rpcmRoomBackupList()).find(item=>item.chatId===id);
+      if(!row?.deletedAt)throw new Error('삭제한 방만 완전 삭제할 수 있습니다.');
+      const old=await wrpmStorageMaintenanceV11.purgeRescue('room',id),result=await rpcmRoomBackupPurge(id);
+      return {bytes:result.bytes+Number(old?.bytes||0)};
     });
   }
 
-  // 삭제한 방: 삭제 표시와 비상본이 있고, 지금은 자료가 없는 방. 못 읽거나 빈 비상본은 되돌리기 없이 완전 삭제만 내준다.
+  // 삭제한 방: 삭제 표시가 있는 복구 백업이 있고, 지금은 자료가 없는 방. 쓸모없는 백업은 되돌리기 없이 완전 삭제만 내준다.
   async function rpcmDeletedRoomRows(liveRooms) {
     const live=new Map((liveRooms||[]).map(room=>[String(room?.chatId||''),room])),rows=[];
-    for(const row of await rescueListEntries()){
-      const now=live.get(row.id);
-      if(row.kind!=='room'||row.deletionState!=='deleted'||now?.pending||rescueUseful('room',now))continue;
-      let entry=null;
-      try{
-        const raw=await rescueReadStored(rescueKey('room',row.id));
-        if(raw!==null){const parsed=typeof raw==='string'?JSON.parse(raw):raw;await rescueValidateEnvelope(parsed,'room',row.id);entry=parsed;}
-      }catch(_){}
-      const rescueBytes=await rpcmRoomRescueBytes(row.id);if(!rescueBytes)continue;
-      rows.push({chatId:row.id,label:entry?rpcmRoomDisplayName(entry.data):row.id,rescueBytes,undoable:!!rescueUseful('room',entry?.data),deletedAt:String(row.deletedAt||'')});
+    for(const row of await rpcmRoomBackupList()){
+      const now=live.get(row.chatId);
+      if(!row.deletedAt||!row.gzBytes||now?.pending||rescueUseful('room',now))continue;
+      rows.push({chatId:row.chatId,label:row.label||row.chatId,rescueBytes:row.gzBytes+await rpcmRoomBackupPreopBytes(row.chatId),undoable:row.useful,deletedAt:String(row.deletedAt)});
     }
     return rows.sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt));
   }
@@ -16674,7 +17523,7 @@ ${dialogueText}`;
     backdrop.id = 'rpcm-current-injected-backdrop';
     const total = rows.reduce((n, row) => n + row.total, 0), injected = rows.filter(row => row.status !== '주입 없음').length, only = view.only === true;
     const hide = only ? ' hidden' : '';
-    backdrop.innerHTML = `<section class="rpcm-current-injected-dialog" role="dialog" aria-modal="true" aria-label="저장된 방"><header><div><h2>저장된 방 · 주입·용량</h2><p>방 ${rows.length}개(주입 상태 ${injected}개) · 합계 ${esc(rpcmStorageAmount(total))} · 큰 방부터. 방을 누르면 주입 내용과 저장공간을 봅니다.</p><label class="rpcm-current-injected-filter"><input type="checkbox" data-current-injected-only${only ? ' checked' : ''}> 주입 중인 방만</label></div><button type="button" class="rpcm-current-injected-close" data-current-injected-close aria-label="닫기">×</button></header><div class="rpcm-current-injected-list">${deleted.length ? `<h3 class="rpcm-room-deleted-title" data-not-injected${hide}>삭제한 방 ${deleted.length}개</h3>${deleted.map((row, index) => `<div class="rpcm-current-injected-rowwrap is-deleted" data-not-injected${hide}><div class="rpcm-current-injected-row"><div><strong>${esc(row.label)}</strong><small>${esc(shortId(row.chatId))} · ${row.undoable ? '되돌리기용 비상본' : '되돌릴 수 없는 비상본'} ${esc(rpcmStorageAmount(row.rescueBytes))}</small></div></div><div class="rpcm-room-row-actions">${row.undoable ? `<button type="button" class="rpcm-btn secondary" data-room-undo="${index}">되돌리기</button>` : ''}<button type="button" class="rpcm-btn secondary" data-room-purge="${index}">완전 삭제</button></div></div>`).join('')}` : ''}${rows.length ? rows.map((row, index) => `<div class="rpcm-current-injected-rowwrap"${row.status === '주입 없음' ? ` data-not-injected${hide}` : ''}><button type="button" class="rpcm-current-injected-row${row.current ? ' is-current' : ''}" data-room-storage-open="${index}"><div><strong>${row.current ? '● ' : ''}${esc(row.label)}</strong>${row.current ? '<em>현재 방</em>' : ''}<small>${esc(shortId(row.chatId))} · 사이트 ${esc(rpcmStorageAmount(row.siteBytes))} · 확장 ${esc(rpcmStorageAmount(row.rescueBytes))}</small></div><span>${esc(row.status)}<br>${esc(rpcmStorageAmount(row.total))}</span></button><div class="rpcm-room-row-actions">${row.room?.pending ? `<button type="button" class="rpcm-btn secondary" data-room-release="${index}">주입 해제</button>` : ''}<button type="button" class="rpcm-btn secondary" data-room-delete="${index}"${row.room?.pending ? ' disabled title="먼저 주입을 해제해 주세요."' : ''}>삭제</button></div></div>`).join('') : '<p class="rpcm-current-injected-empty">저장된 방이 없습니다.</p>'}</div><footer><span role="status" data-room-action-status>${esc(view.message || '해제·삭제는 바로 적용됩니다. 삭제한 방의 비상본(확장 저장소)은 되돌리기용으로 남고, 완전 삭제하면 되돌릴 수 없습니다.')}</span><button type="button" class="rpcm-btn secondary" data-current-injected-close>닫기</button></footer></section>`;
+    backdrop.innerHTML = `<section class="rpcm-current-injected-dialog" role="dialog" aria-modal="true" aria-label="저장된 방"><header><div><h2>저장된 방 · 주입·용량</h2><p>방 ${rows.length}개(주입 상태 ${injected}개) · 합계 ${esc(rpcmStorageAmount(total))} · 큰 방부터. 방을 누르면 주입 내용과 저장공간을 봅니다.</p><label class="rpcm-current-injected-filter"><input type="checkbox" data-current-injected-only${only ? ' checked' : ''}> 주입 중인 방만</label></div><button type="button" class="rpcm-current-injected-close" data-current-injected-close aria-label="닫기">×</button></header><div class="rpcm-current-injected-list">${deleted.length ? `<h3 class="rpcm-room-deleted-title" data-not-injected${hide}>삭제한 방 ${deleted.length}개</h3>${deleted.map((row, index) => `<div class="rpcm-current-injected-rowwrap is-deleted" data-not-injected${hide}><div class="rpcm-current-injected-row"><div><strong>${esc(row.label)}</strong><small>${esc(shortId(row.chatId))} · ${row.undoable ? '되돌리기용 비상본' : '되돌릴 수 없는 비상본'} ${esc(rpcmStorageAmount(row.rescueBytes))}</small></div></div><div class="rpcm-room-row-actions">${row.undoable ? `<button type="button" class="rpcm-btn secondary" data-room-undo="${index}">되돌리기</button>` : ''}<button type="button" class="rpcm-btn secondary" data-room-purge="${index}">완전 삭제</button></div></div>`).join('')}` : ''}${rows.length ? rows.map((row, index) => `<div class="rpcm-current-injected-rowwrap"${row.status === '주입 없음' ? ` data-not-injected${hide}` : ''}><button type="button" class="rpcm-current-injected-row${row.current ? ' is-current' : ''}" data-room-storage-open="${index}"><div><strong>${row.current ? '● ' : ''}${esc(row.label)}</strong>${row.current ? '<em>현재 방</em>' : ''}<small>${esc(shortId(row.chatId))} · 사이트 ${esc(rpcmStorageAmount(row.siteBytes))} · 복구 백업 ${esc(rpcmStorageAmount(row.rescueBytes))}</small></div><span>${esc(row.status)}<br>${esc(rpcmStorageAmount(row.total))}</span></button><div class="rpcm-room-row-actions">${row.room?.pending ? `<button type="button" class="rpcm-btn secondary" data-room-release="${index}">주입 해제</button>` : ''}<button type="button" class="rpcm-btn secondary" data-room-delete="${index}"${row.room?.pending ? ' disabled title="먼저 주입을 해제해 주세요."' : ''}>삭제</button></div></div>`).join('') : '<p class="rpcm-current-injected-empty">저장된 방이 없습니다.</p>'}</div><footer><span role="status" data-room-action-status>${esc(view.message || '해제·삭제는 바로 적용됩니다. 삭제한 방의 사이트 복구 백업은 되돌리기용으로 남고, 완전 삭제하면 되돌릴 수 없습니다.')}</span><button type="button" class="rpcm-btn secondary" data-current-injected-close>닫기</button></footer></section>`;
     const close = () => backdrop.remove();
     backdrop.querySelectorAll('[data-current-injected-close]').forEach(button => button.onclick = close);
     const filter = backdrop.querySelector('[data-current-injected-only]'), list = backdrop.querySelector('.rpcm-current-injected-list');
@@ -16702,7 +17551,7 @@ ${dialogueText}`;
     });
     backdrop.querySelectorAll('[data-room-delete]').forEach(button => button.onclick = () => {
       const row = rows[Number(button.dataset.roomDelete)];
-      if (!confirm(`"${row.label}" 방 자료를 삭제할까요?\n\n사이트 저장공간 ${rpcmStorageAmount(row.siteBytes)}가 비워집니다. 확장 저장소 비상본은 되돌리기용으로 남습니다.`)) return;
+      if (!confirm(`"${row.label}" 방 자료를 삭제할까요?\n\n사이트 저장공간 ${rpcmStorageAmount(row.siteBytes)}가 비워집니다. 사이트 복구 백업은 되돌리기용으로 남습니다.`)) return;
       act(async () => {
         const undoable = rescueUseful('room', row.room);
         await rpcmDeleteListedRoom(row.chatId);
@@ -16715,8 +17564,8 @@ ${dialogueText}`;
     });
     backdrop.querySelectorAll('[data-room-purge]').forEach(button => button.onclick = () => {
       const row = deleted[Number(button.dataset.roomPurge)];
-      if (!confirm(`"${row.label}" 완전 삭제할까요?\n\n확장 저장소 비상본 ${rpcmStorageAmount(row.rescueBytes)}를 지웁니다. 되돌릴 수 없습니다.`)) return;
-      act(async () => { const result = await rpcmPurgeDeletedRoom(row.chatId); return `"${row.label}" 비상본을 지워 확장 저장소 ${rpcmStorageAmount(result.bytes)}를 비웠습니다.`; });
+      if (!confirm(`"${row.label}" 완전 삭제할까요?\n\n사이트 복구 백업 ${rpcmStorageAmount(row.rescueBytes)}를 지웁니다. 되돌릴 수 없습니다.`)) return;
+      act(async () => { const result = await rpcmPurgeDeletedRoom(row.chatId); return `"${row.label}" 사이트 복구 백업을 지워 ${rpcmStorageAmount(result.bytes)}를 비웠습니다.`; });
     });
     backdrop.onclick = event => { if (event.target === backdrop) close(); };
     backdrop.onkeydown = event => { if (event.key === 'Escape') close(); };
@@ -16730,6 +17579,7 @@ ${dialogueText}`;
     if(rpcmStoredCarrierRestoreLock(loadPendingBackup(chatId))||(state.currentRoom&&String(state.currentRoom.chatId)===String(chatId)&&rpcmStoredCarrierRestoreLock(state.currentRoom)))throw new Error('AI 원문 복원 확인 전이므로 현재 방 데이터를 초기화할 수 없습니다.');
     state.roomResetting ||= new Set();if(state.roomResetting.has(key))throw new Error('현재 방을 초기화 중입니다.');
     if(manualUpdateRuntime.commitLocks.has(key)||manualUpdateRuntime.commits.has(key))throw new Error('다른 결과 저장이 끝난 뒤 초기화해 주세요.');
+    await rpcmRoomBackupRefresh('before-delete',{ids:[key]});
     const timer=state.autoSaveTimers?.get(key);if(timer){clearTimeout(timer);state.autoSaveTimers.delete(key);}
     state.roomResetEpochs ||= new Map();const priorEpoch=Number(state.roomResetEpochs.get(key)||0);state.roomResetEpochs.set(key,priorEpoch+1);
     const queued=state.roomSaveQueues?.get(key);if(queued)await queued.catch(()=>{});state.roomResetting.add(key);
@@ -16746,7 +17596,7 @@ ${dialogueText}`;
     });
     }catch(error){state.roomResetEpochs.set(key,priorEpoch);if(timer&&state.currentRoom&&String(state.currentRoom.chatId)===key)queueRoomAutoSave(state.currentRoom,150);throw error;}finally{state.roomResetting.delete(key);}
     state.roomSaveBaselines?.delete(key);invalidateAiMemoryHistory();
-    try{await rescueMarkDeleted('room',chatId,true);}catch(error){throw new Error('현재 방 데이터는 삭제했지만 '+error.message+' 저장소 점검·복구에서 상태를 확인하세요.');}
+    try{await rpcmRoomBackupMarkDeleted(chatId,true);}catch(error){throw new Error('현재 방 데이터는 삭제했지만 '+error.message+' 저장소 점검·복구에서 상태를 확인하세요.');}
   }
 
   async function getCharacterLibrary(scopeId) {
@@ -16813,15 +17663,13 @@ ${dialogueText}`;
     await rescueMarkDeleted('library',id);
     // 감지 대상 ID는 유지해 삭제 후 현재 방으로 자동 전환하지 않고, 최근 사용 기록만 정리합니다.
     const rooms = await getAllRooms();
-    for (const room of rooms) {
+    for (const stored of rooms) {
+      // 현재 방은 복사본 대신 화면 객체를 저장해야 저장 기준(revision)이 어긋나지 않는다.
+      const room = state.currentRoom && String(state.currentRoom.chatId) === String(stored.chatId) ? state.currentRoom : stored;
       let changed = false;
       if (String(room.lastCharacterLibraryId || '') === id) { room.lastCharacterLibraryId = ''; changed = true; }
       if (String(room.lastExtraLibraryId || '') === id) { room.lastExtraLibraryId = ''; changed = true; }
       if (changed) await saveRoom(room);
-    }
-    if (state.currentRoom) {
-      if (String(state.currentRoom.lastCharacterLibraryId || '') === id) state.currentRoom.lastCharacterLibraryId = '';
-      if (String(state.currentRoom.lastExtraLibraryId || '') === id) state.currentRoom.lastExtraLibraryId = '';
     }
     try {
       const option=document.querySelector(`#rpcm-auto-char-library option[value="${CSS.escape(id)}"]`);
@@ -17169,8 +18017,9 @@ ${dialogueText}`;
         onerror: () => reject(rpcmNetError('네트워크 오류',{url,code:'CRACK_NETWORK'})),
         onabort: () => reject(budget?budgetError():rpcmNetError('API 요청이 취소되었습니다.'+saveHint,{url,code:'RPCM_USER_ABORT'})),
       });
-      // GM이 종료 이벤트를 주지 않아도 조회와 요약 저장을 끝낸다.
-      if((summaryWrite||String(method).toUpperCase()==='GET')&&!settled)watchdog=setTimeout(()=>{reject(rpcmNetError('API 요청 시간 초과'+saveHint,{url,code:'CRACK_TIMEOUT',status:408}));try{request?.abort?.();}catch(_){}},reqTimeout+1000);
+      // GM이 종료 이벤트를 주지 않아도 조회·요약 저장·메시지 쓰기를 끝낸다.
+      const messageWrite=String(method).toUpperCase()!=='GET'&&/\/messages(?:\/|[?]|$)/.test(String(url));
+      if((summaryWrite||messageWrite||String(method).toUpperCase()==='GET')&&!settled)watchdog=setTimeout(()=>{reject(rpcmNetError('API 요청 시간 초과'+(messageWrite?' · 크랙 채팅 서버 응답을 받지 못했습니다.':saveHint),{url,code:'CRACK_TIMEOUT',status:408}));try{request?.abort?.();}catch(_){}},reqTimeout+1000);
       if(budget&&!settled){abort=()=>{reject(budgetError());request?.abort?.();};budget.abort=abort;if(Number.isFinite(budget.deadline))timer=setTimeout(abort,Math.max(0,budget.deadline-Date.now()));}
     });
   }
@@ -17714,6 +18563,7 @@ ${dialogueText}`;
       let auditMarkReviewed = false;
       let guideReturnMode = 'view';
       let apiSettings = aiFeatureSettings(loadAiSummarySettings(), 'timeline');
+      let openedConnection = structuredClone(apiSettings);
       let apiDraft = room.storyTimelineApiDraft || null;
       const selectedStoryLogIds = new Set(storyUnreviewedLogs(room).map(item => String(item.meta.logId)));
       const draftSecrets = new Map(AI_SUMMARY_PROVIDERS.map(id => [id, readAiSecret(id)]));
@@ -17915,15 +18765,9 @@ ${dialogueText}`;
         if (location) apiSettings.vertexLocation = String(location.value || 'global').trim() || 'global';
         if (project) apiSettings.vertexProjectId = String(project.value || '').trim();
         if (persist) {
-          const shared = loadAiSummarySettings();
-          shared.provider = apiSettings.provider;
-          shared.models = { ...shared.models, ...apiSettings.models };
-          shared.openaiBaseUrl = apiSettings.openaiBaseUrl;
-          shared.vertexLocation = apiSettings.vertexLocation;
-          shared.vertexProjectId = apiSettings.vertexProjectId;
-          shared.featureModels = { ...(shared.featureModels || {}), timeline:{ provider:apiSettings.provider, model:String(apiSettings.models?.[apiSettings.provider] || '') } };
-          saveAiSummarySettings(shared);
+          saveAiSummarySettings(aiChangedDialogFields(openedConnection, apiSettings, 'timeline'));
           apiSettings = aiFeatureSettings(loadAiSummarySettings(), 'timeline');
+          openedConnection = structuredClone(apiSettings);
           // 인증정보는 메인 API 설정만 소유합니다.
           // 타임라인 창에는 더 이상 인증 입력칸이 없으므로, 여기서 처음 열 때
           // 캐시한 draftSecrets를 다시 저장하면 최신 인증정보를 빈 값/옛 값으로
@@ -17977,6 +18821,7 @@ ${dialogueText}`;
           captureApiForm(false);
           const changed = await openUnifiedApiSettingsDialog(room);
           apiSettings = aiFeatureSettings(loadAiSummarySettings(), 'timeline');
+          openedConnection = structuredClone(apiSettings);
           // API 설정창에서 Firebase/Vertex/API 키를 저장하고 돌아오면
           // 타임라인 창이 처음 열릴 때 복사해 둔 인증정보도 즉시 다시 읽습니다.
           // 그렇지 않으면 연결 테스트는 정상이어도 실제 타임라인 생성은
@@ -18597,15 +19442,107 @@ ${dialogueText}`;
     }
     const body = parts.map(part => part.text || `# ${groupLabels[part.group]}\n${grouped[part.group].join('\n\n')}`).join('\n\n');
 
-    return `${APP.markerStart} version="${APP.version}"\n` +
-      WISH_CONTEXT_GUIDE +
-      `${body}\n` +
-      `${APP.markerEnd}`;
+    return `${APP.contextMarker}${APP.version}⏎${rpcmEncodeContextBody(WISH_CONTEXT_GUIDE + body)}"`;
   }
 
+  // 순서를 바꾸면 안 된다. 본문 속 표식 문구는 U+200B로 끊고, 따옴표와 끝 역슬래시를 이스케이프해야 정의가 화면에서 숨는다.
+  function rpcmEncodeContextBody(body) {
+    return String(body || '')
+      .replace(/\r\n|\r|\u2028|\u2029/g, '\n')
+      .replace(/(RP_)(CONTEXT_MANAGER)/gi, '$1\u200B$2')
+      .replace(/\n/g, '\u23CE')
+      .replace(/(\\*)"/g, '$1$1\\"')
+      .replace(/\\+$/, '$&$&');
+  }
 
-  function stripOurContextBlock(text) {
-    const src = String(text || '');
+  // 답변 끝까지 열려 있는 맨 바깥 펜스. 여는 줄이 들여쓰기 0칸일 때만 {char, length}, 아니면 null. 닫는 줄은 여는 문자 × 여는 길이.
+  // 줄 단위 판정이 틀릴 수 있는 답변(펜스 밖의 HTML 블록 시작, 들여쓰기·목록·인용 뒤 펜스 모양 줄, 탭 시작 줄)은 null로 물러난다.
+  function rpcmOpenTopLevelFence(text) {
+    let open = null, risky = false;
+    for (const line of String(text ?? '').split(/\r?\n/)) {
+      if (open) {
+        const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+        if (close && close[1][0] === open.char && close[1].length >= open.length) open = null;
+        continue;
+      }
+      if (/^ {0,3}(?:<!--|<\?|<![A-Za-z]|<!\[CDATA\[|<\/?[A-Za-z][A-Za-z0-9-]*(?:[\s/>]|$))/.test(line)
+        || /^(?:(?:[ \t]*(?:[-+*]|\d{1,9}[.)]|>))+[ \t]*|[ \t]+)(?:`{3,}|~{3,})/.test(line)
+        || /^\t/.test(line)) risky = true;
+      const m = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
+      if (m && !(m[2][0] === '`' && m[3].includes('`'))) open = { char: m[2][0], length: m[2].length, indent: m[1].length };
+    }
+    return !risky && open && open.indent === 0 ? { char: open.char, length: open.length } : null;
+  }
+
+  // 블록 머리 'version <v> close=<닫는 줄>⏎…'의 닫는 줄. 표시가 없으면 ''.
+  function rpcmBlockClose(block) {
+    const text = String(block ?? '');
+    const m = text.startsWith(APP.contextMarker) && /^[^\s\u23CE"]* close=(`{3,}|~{3,})(?=[\s\u23CE]|$)/.exec(text.slice(APP.contextMarker.length));
+    return m ? m[1] : '';
+  }
+
+  // 블록 머리의 close=를 closer로 바꾼다(빈 값이면 뺀다). 블록이 아니면 그대로 둔다.
+  function rpcmSetBlockClose(block, closer) {
+    const text = String(block ?? '');
+    if (!text.startsWith(APP.contextMarker)) return text;
+    const rest = text.slice(APP.contextMarker.length), version = /^[^\s\u23CE"]*/.exec(rest)[0];
+    const after = rest.slice(version.length).replace(/^ close=(?:`{3,}|~{3,})(?=[\s\u23CE]|$)/, '');
+    return APP.contextMarker + version + (closer ? ' close=' + closer : '') + after;
+  }
+
+  // 본문 뒤에 새 블록을 붙인다. 닫는 줄은 붙이는 순간의 본문으로 다시 계산하고, 블록이 들고 온 close=는 믿지 않는다.
+  function rpcmReattachBlock(body, block) {
+    const fence = String(block ?? '').startsWith(APP.contextMarker) ? rpcmOpenTopLevelFence(body) : null, closer = fence ? fence.char.repeat(fence.length) : '';
+    return body + (closer ? '\n' + closer + '\n\n' : '\n\n') + rpcmSetBlockClose(block, closer);
+  }
+
+  // 교정 저장: 닫는 줄이 오가지 않으면 서버의 구분 글자(suffix)를 그대로 쓰고(예전 결과와 같음), 아니면 다시 계산해 붙인다.
+  // suffix에 옛 블록이 앞서 있으면(옛+새) 옛 블록은 이동 대상이라 다시 붙이지 않고, 새 블록 앞 공백과 새 블록부터만 쓴다.
+  function rpcmReattachSuffix(next, parts) {
+    const isNew = parts.found && parts.block.startsWith(APP.contextMarker), fence = isNew ? rpcmOpenTopLevelFence(next) : null;
+    if (!isNew) return next + parts.suffix;
+    if (!fence && !rpcmBlockClose(parts.block)) {
+      const at = parts.suffix.lastIndexOf(parts.block), lead = parts.suffix.slice(0, at);
+      return next + lead.slice(lead.replace(/\s+$/, '').length) + parts.suffix.slice(at);
+    }
+    return rpcmReattachBlock(next, parts.block);
+  }
+
+  // 완전한 새 블록: 줄 처음의 P부터 그 줄 끝의 이스케이프되지 않은 따옴표까지.
+  // 머리에 close=가 있고 블록 바로 앞이 정확히 "\n" + 닫는 줄 + "\n\n"이면 그 닫는 줄까지 start에 넣는다(블록 자체의 시작은 blockStart).
+  function rpcmFindContextBlocks(text) {
+    const blocks = [], src = String(text ?? '');
+    let offset = 0;
+    for (const line of src.split('\n')) {
+      const body = line.trimEnd();
+      if (body.startsWith(APP.contextMarker) && body.length > APP.contextMarker.length && /(?<!\\)(?:\\\\)*"$/.test(body)) {
+        const closer = rpcmBlockClose(body), lead = closer.length + 3, found = { start: offset, end: offset + body.length };
+        if (closer && offset >= lead && src.slice(offset - lead, offset) === '\n' + closer + '\n\n') { found.start = offset - lead; found.blockStart = offset; }
+        blocks.push(found);
+      }
+      offset += line.length + 1;
+    }
+    return blocks;
+  }
+
+  // 교정본에 삽입 블록이 섞였는지 본다. 닫히지 않은 흉내는 막지 않는다(남은 흉내는 사람이 지운다).
+  function rpcmHasInsertedBlock(text) {
+    return rpcmFindContextBlocks(text).length > 0 || /RP_CONTEXT_MANAGER_END|<\/rp_context_manager/.test(text);
+  }
+
+  // 우리 블록의 흔적. 블록으로 떼어 내지 못했는데 흔적이 있으면 손상이다. withEnd는 남은 닫는 표식까지 본다.
+  function rpcmHasContextTrace(text, withEnd = false) {
+    const markers = [APP.contextTrace, APP.markerStart, APP.legacyMarkerStart];
+    if (withEnd) markers.push(APP.markerEnd, APP.legacyMarkerEnd);
+    return markers.some(marker => text.includes(marker));
+  }
+
+  function rpcmRemoveContextBlocks(text) {
+    return rpcmFindContextBlocks(text).reduceRight((out, block) => out.slice(0, block.start) + ' ' + out.slice(block.end), String(text ?? ''));
+  }
+
+  // 글 끝의 블록 1개 {start, stop, isNew}(새 블록은 닫는 줄 포함). 끝이 블록이 아니면 null.
+  function rpcmTailBlock(src) {
     const pairs = [[APP.markerStart, APP.markerEnd], [APP.legacyMarkerStart, APP.legacyMarkerEnd]];
     let best = null;
     for (const [startMarker, endMarker] of pairs) {
@@ -18613,28 +19550,54 @@ ${dialogueText}`;
       if (start < 0) continue;
       const end = src.indexOf(endMarker, start);
       if (end < 0) continue;
-      if (!best || start > best.start) best = { start, end, endMarker };
+      if (!best || start > best.start) best = { start, stop: end + endMarker.length };
     }
-    if (!best) return { found: false, text: src };
-    const after = src.slice(best.end + best.endMarker.length).trim();
-    if (after) return { found: false, text: src };
-    return { found: true, text: src.slice(0, best.start).replace(/\s+$/, '') };
+    // 새 블록은 마지막 P가 완전한 블록일 때만 후보다.
+    const blocks = rpcmFindContextBlocks(src);
+    const last = blocks[blocks.length - 1];
+    const isNew = !!last && (last.blockStart ?? last.start) === src.lastIndexOf(APP.contextMarker) && (!best || last.start > best.start);
+    if (isNew) best = { start: last.start, stop: last.end };
+    return !best || src.slice(best.stop).trim() ? null : { start: best.start, stop: best.stop, isNew };
+  }
+
+  // 글 끝의 블록을 앞의 옛 블록까지 모두 떼어 낸다. 새 블록 앞에 옛 블록이 겹쳐 있어도(옛→새 이동) 본문에 남지 않는다.
+  function stripOurContextBlock(text) {
+    const src = String(text || '');
+    let head = src, first = null, prev = null;
+    for (let tail; (tail = rpcmTailBlock(head)); prev = tail) {
+      first ||= tail;
+      // 새 블록 뒤에 옛 블록이 덧붙은 메시지(구버전 기기)는 손상이다. 떼어 내면 새 블록이 원문에 섞여 다시 저장된다.
+      if (prev && tail.isNew && !prev.isNew) return { found: false, text: src };
+      // 옛 블록은 맨 끝이 새 블록일 때만 함께 뗀다(옛→새 이동). 새 블록끼리·옛 블록끼리는 뒤의 하나만 뗀다(예전과 같음).
+      if (prev && (tail.isNew || !first.isNew)) break;
+      head = head.slice(0, tail.start).replace(/\s+$/, '');
+    }
+    return prev ? { found: true, text: head } : { found: false, text: src };
   }
 
   // Review only visible speech. Preserve the carrier trailer byte for byte,
   // including its separator; incomplete/ambiguous blocks must never enter AI review.
   function splitReviewedResponse(text) {
     const src = String(text ?? '');
-    const starts = [...src.matchAll(/<!--RP_CONTEXT_MANAGER_START|<rp_context_manager\b/g)];
-    if (!starts.length) return { text:src, suffix:'', block:'', found:false, malformed:false };
-    const start = starts[0].index;
-    const visible = src.slice(0, start).replace(/\s+$/, '');
-    const endMarker = starts[0][0].startsWith('<!--') ? APP.markerEnd : APP.legacyMarkerEnd;
-    const end = src.indexOf(endMarker, start);
-    if (starts.length !== 1 || end < 0 || src.slice(end + endMarker.length).trim()) {
+    const blocks = rpcmFindContextBlocks(src);
+    // 새 블록이 있으면 닫는 표식이 없는 옛 시작 조각은 끊긴 옛 흉내라 세지 않는다.
+    const olds = [...src.matchAll(/<!--RP_CONTEXT_MANAGER_START|<rp_context_manager\b/g)].map(match => {
+      const endMarker = match[0].startsWith('<!--') ? APP.markerEnd : APP.legacyMarkerEnd;
+      const end = src.indexOf(endMarker, match.index);
+      return { start: match.index, end: end < 0 ? -1 : end + endMarker.length };
+    }).filter(item => !blocks.length || item.end >= 0);
+    const found = [...olds, ...blocks].sort((a, b) => a.start - b.start);
+    if (!found.length) return { text:src, suffix:'', block:'', found:false, malformed:false };
+    // 옛 블록(완전한 것)이 맨 끝 새 블록 1개 앞에만 있으면 성공한다. 옛 블록은 이동 대상으로만 세고, block은 새 블록만 담는다.
+    // 새 블록이 둘 이상이거나 옛 블록이 새 블록 뒤·옛 블록만 둘 이상이거나 블록 사이에 글이 있으면 예전처럼 거부한다(성공이면 그 글이 저장 때 사라진다).
+    const lone = blocks.length === 1 && olds.length && olds.every(old => old.end >= 0 && old.end <= blocks[0].start) && !src.slice(blocks[0].end).trim()
+      && found.every((item, i) => !i || !src.slice(found[i - 1].end, item.start).trim()) ? blocks[0] : null;
+    const { start, end, blockStart } = lone || found[0];
+    const visible = src.slice(0, found[0].start).replace(/\s+$/, '');
+    if (!lone && (found.length !== 1 || end < 0 || src.slice(end).trim())) {
       return { text:visible, suffix:'', block:'', found:false, malformed:true };
     }
-    return { text:visible, suffix:src.slice(visible.length), block:src.slice(start, end + endMarker.length), found:true, malformed:false };
+    return { text:visible, suffix:src.slice(visible.length), block:src.slice(blockStart ?? start, end), found:true, malformed:false };
   }
 
   function rpcmResponseIsGenerating(message){
@@ -18662,13 +19625,14 @@ ${dialogueText}`;
       if (!currentScope() || !fresh || messageRoleOf(fresh) !== 'assistant') throw stale();
       rpcmAssertReviewedResponseIdle(fresh,chatId);
       const parts = splitReviewedResponse(messageTextOf(fresh));
-      if (parts.malformed) throw new Error('숨김 주입 블록이 완전하지 않습니다. 주입 재검증 후 다시 검수해 주세요.');
+      if (parts.malformed) throw new Error('숨김 주입 블록 표식이 둘 이상이거나 글 끝에 없습니다. 남은 블록 줄을 정리해 주세요.');
       if (parts.text !== String(original)) throw stale();
       const next = String(corrected);
-      if (splitReviewedResponse(next).found || /RP_CONTEXT_MANAGER_(?:START|END)|<\/?rp_context_manager\b/.test(next)) {
+      if (rpcmHasInsertedBlock(next)) {
         throw new Error('교정본에는 숨김 주입 블록을 넣을 수 없습니다. 응답 본문만 수정해 주세요.');
       }
-      const nextRaw = next + parts.suffix;
+      const nextRaw = rpcmReattachSuffix(next, parts);
+      const canonBlock = rpcmSetBlockClose(parts.block, '');
       timing.sourceReadMs=Date.now()-sourceStarted;
       assertCarrierRequestWithinLimits(room, nextRaw, '교정 후 응답 총 길이');
       // Uses the same queue as injection sync, carrier movement and release.
@@ -18699,12 +19663,12 @@ ${dialogueText}`;
       if (parts.found && String(pending?.messageId) === String(messageId)) {
         const metrics = carrierRequestMetrics(nextRaw);
         pending.originalText = next; pending.originalChars = next.length;
-        pending.contextBlock = parts.block; pending.injectedChars = parts.block.length;
+        pending.contextBlock = canonBlock; pending.injectedChars = canonBlock.length;
         pending.carrierChars = nextRaw.length; pending.serverChars = nextRaw.length;
         pending.carrierMessageBytes = writeReceipt?.carrierMessageBytes ?? metrics.messageBytes; pending.carrierPayloadBytes = writeReceipt?.carrierPayloadBytes ?? metrics.payloadBytes;
         pending.carrierEncoding = writeReceipt?.carrierEncoding || '';
         pending.verified = true; pending.verifiedAt = Date.now();
-        stampVerifiedPendingSnapshot(pending, activePendingItems(pending), parts.block);
+        stampVerifiedPendingSnapshot(pending, activePendingItems(pending), canonBlock);
         savePendingBackup(room.chatId, pending);
         // T28: 응답 교정만 deferSave로 부르고 방 저장은 applyCorrection이 처리기록과 함께 한 번에 한다. 기본 수정창 등 다른 호출자는 기존대로 여기서 저장.
         if (options.deferSave !== true) { try { await saveRoom(room, 'responseRefiner'); } catch (error) { pendingSaveError = String(error.message || error); } }
@@ -18719,7 +19683,7 @@ ${dialogueText}`;
   function buildInjectedMessage(original, contextBlock) {
     const stripped = stripOurContextBlock(String(original || ''));
     const cleanOriginal = String(stripped.text || original || '').replace(/\s+$/, '');
-    return `${cleanOriginal}\n\n${contextBlock}`;
+    return rpcmReattachBlock(cleanOriginal, contextBlock);
   }
 
 
@@ -19938,7 +20902,7 @@ ${dialogueText}`;
         <div class="rpcm-lib-dialog-actions rpcm-preview-actions"><button type="button" class="rpcm-btn secondary rpcm-preview-raw-toggle">${rpcmUiIcon('eye')} 전체 원문</button><button type="button" class="rpcm-btn secondary rpcm-preview-close" aria-label="닫기" data-rpcm-close="text">닫기</button></div>
       </div>`;
     document.body.appendChild(backdrop);
-    backdrop.querySelector('.rpcm-preview-raw textarea').value = contextBlock;
+    backdrop.querySelector('.rpcm-preview-raw textarea').value = contextBlock.replace(/\u23CE/g, '\n');
     const close = () => { backdrop.remove(); if (previousFocus?.isConnected) previousFocus.focus(); };
     backdrop._rpcmClose = close;
     backdrop.querySelector('.rpcm-lib-close').onclick = close;
@@ -20080,6 +21044,8 @@ ${dialogueText}`;
   }
 
   async function saveRestoredRoom(room,expectedStored=undefined,onCommitted=null) {
+    // 옛 백업의 큰 초안·되돌리기·분기 기록은 저장 전에 줄인다(저장 뒤 동일성 검사를 위해 같은 객체에 적용). 줄이기 전 값은 복원 원본에 남는다.
+    rpcmCleanupRoomApply(room,rpcmCleanupRoomChanges(room));
     await saveRoom(room,'backup-restore',expectedStored===undefined?null:(_candidate,stored)=>{if(wrpmFullBackupV2.signature(stored||null)!==wrpmFullBackupV2.signature(expectedStored))throw new Error('복원 직전 방 자료가 바뀌어 덮어쓰기를 중단했습니다.');},onCommitted);
     const stored=await readManualStoredRoom(room);
     if(!stored||JSON.stringify(stored)!==JSON.stringify(room))throw new Error('백업 복원 저장 후 실제 IndexedDB 값 확인에 실패했습니다. 복원 완료로 표시하지 않았습니다.');
@@ -20240,6 +21206,8 @@ ${dialogueText}`;
     if (state.fullBackupRestoreBusy||state.fullBackupRestoreNeedsReload||wrpmFullBackupV2.isBusy()) throw new Error('다른 백업·복원 작업이 끝난 뒤 복사해 주세요.');
     state.fullBackupRestoreBusy=true;
     try {
+    // 현재 방을 덮어쓰기 전에 직전 사본을 남긴다. 실패하면 아무것도 쓰지 않고 멈춘다.
+    await rpcmRoomBackupRefresh('before-clone',{ids:[String(room.chatId)]});
     const appliedLibraries=[];
     try {
       if (Array.isArray(data.characterLibraries)) {
@@ -20265,7 +21233,7 @@ ${dialogueText}`;
     return true;
   }
 
-  function rpcmShowImportResult(payload,choice) {
+  function rpcmShowImportResult(payload,choice,result) {
     if(!choice.migrationReview)return;
     const box=rpcmBackupDialogShell('rpcm-import-result','가져오기 완료 · 남은 확인 사항','선택한 기억·설정의 가져오기를 완료했습니다. 아래 원문 연결 상태는 기억 복원 성공과 별도로 관리합니다.');
     const body=box.querySelector('[data-dialog-content]');
@@ -20275,6 +21243,7 @@ ${dialogueText}`;
       preview.type='button';preview.className='rpcm-btn secondary';preview.textContent='가져온 백업 내용 보기';preview.onclick=()=>rpcmOpenBackupRoomPreview(payload.rooms.find(source=>String(source.chatId)===row.sourceRoomId));body.append(title,text,preview);
     }
     const next=document.createElement('p');next.textContent='처리 위치가 미해결이면 자동 기억정리의 일부 영역이 보류될 수 있습니다. 기억의 누락·중복·현재 RP와 다른 내용이 발견되면 원문 확보 후 ‘전체 기억 재구축’을 시행해 보시길 권장합니다. 원문을 확보할 수 없다면 가져온 기억을 확인·편집하며 사용할 수 있습니다.';body.append(next);
+    if(result?.skippedRoomRescues>0){const skipped=document.createElement('p');skipped.textContent='방 비상본 '+result.skippedRoomRescues+'개는 복원하지 않았습니다. 방 복구 사본은 사이트 복구 백업이 대신 보관합니다.';body.append(skipped);}
   }
 
   function rpcmRenderImportReviewNotice(overlay,room) {
@@ -20290,10 +21259,10 @@ ${dialogueText}`;
   }
 
   function rpcmImportActionGate(input) {
-    const {mode,count,optionsSelected,selectedRoomCount,restoreBlocked,tabsClosed,currentPending,restoreOnly,sameRoomSelected=false,cloneOnly=false,carrierLocked=false}=input,reasons=[];
+    const {mode,count,optionsSelected,policySelected=false,selectedRoomCount,restoreBlocked,tabsClosed,currentPending,restoreOnly,sameRoomSelected=false,cloneOnly=false,carrierLocked=false}=input,reasons=[];
     let disabled=false;
     if(mode==='restore-original'){
-      disabled=cloneOnly||(count===0&&!optionsSelected);
+      disabled=cloneOnly||(count===0&&!optionsSelected&&!policySelected);
       if(cloneOnly)reasons.push('이 창은 다른 방 자료를 현재 방에 복사하는 용도입니다. 원래 방 복원은 ‘백업 불러오기’나 ‘저장소 점검·복구’를 사용하세요.');
       else if(disabled)reasons.push('복원 대상을 선택해 주세요.');
       if(restoreBlocked&&!cloneOnly)reasons.push('복원 대상 방의 현재 주입을 먼저 해제하세요.');
@@ -20322,6 +21291,7 @@ ${dialogueText}`;
       const extraLibraries = libraries.filter(lib => Array.isArray(lib?.extras) && lib.extras.length);
       const emptyLibraries=libraries.filter(lib=>!(Array.isArray(lib.characters)&&lib.characters.length)&&!(Array.isArray(lib.extras)&&lib.extras.length));
       const hasGlobalOptions=!!data.storageSnapshot&&data.backupMode!=='storage-recovery'&&wrpmFullBackupV2.hasGlobalOptions(data);
+      const hasPolicy=!!data.storageSnapshot&&data.backupMode!=='storage-recovery'&&wrpmFullBackupV2.hasLegacyPolicy(data);
       const restoreOnly=options.restoreOnly===true,cloneOnly=options.cloneOnly===true;
       const routeText=cloneOnly?{title:'다른 방에서 가져오기',desc:'다른 방의 RP Manager 자료(기억·자료집·인물 등) 하나를 지금 열어 둔 방으로 통째로 복사합니다. 원본 방은 바뀌지 않습니다.'}
         :restoreOnly?{title:'복구 자료 선택',desc:'선택한 복구 사본을 원래 방·설정집 ID로 복원합니다. 다른 방 자료를 현재 방에 복사하려면 자료 이동·보관의 ‘다른 방에서 가져오기’를 사용하세요.'}
@@ -20351,6 +21321,7 @@ ${dialogueText}`;
             ${emptyLibraries.map(lib=>`<label class="rpcm-import-row"><input type="checkbox" data-library-id="${esc(lib.scopeId)}"><span><strong>${esc(libraryDisplayName(lib)||lib.scopeId)}</strong><small>항목 없음 · 이름과 설정을 함께 복원합니다.</small></span></label>`).join('')}
           </div>
           ${hasGlobalOptions?'<label class="rpcm-import-note"><input type="checkbox" data-full-backup-options checked> 전역 설정 복원 (원래 방 복원에만 적용) · 자료 미선택 시 설정만 복원 (API 키 제외 · 새로고침 후 적용)</label>':''}
+          ${hasPolicy?`<label class="rpcm-import-note"><input type="checkbox" data-full-backup-policy> 이전 방별 AI 기억·알림 정책 복원 (기본 해제 · 선택하면 방을 열 때 방별 AI 기억·알림 설정을 백업 당시 값으로 덮어씁니다 · API 키 제외)</label>`:''}
           <label class="rpcm-import-note"${cloneOnly?' hidden':''}><input type="checkbox" data-restore-tabs> 원래 방에 복원할 때만: 다른 RP매니저 탭을 닫았습니다. 구버전 탭은 새 보호에 참여하지 않습니다.</label>
           <div class="rpcm-import-note">${cloneOnly?'‘현재 방에 복사’는 지금 열어 둔 방의 RP Manager 데이터를 덮어쓰며, 복사 전 전체 퇴피 파일을 내려받습니다. 설정집은 방마다 복사하지 않고 같은 설정집을 함께 씁니다. 활성 주입 상태·AI 맥락 검토 결과·원본 방의 API 비용은 복사하지 않습니다.'
             :'같은 방/설정집 ID에는 선택한 저장본을 덮어쓰므로 복원 자체로 항목이 늘어나지 않습니다. 내용이 다른 사본을 자동 합치거나 삭제하지 않습니다.'+(restoreOnly?'':' ‘현재 방에 복사’는 지금 열어 둔 방의 RP Manager 데이터를 덮어씁니다. 활성 주입 상태·AI 맥락 검토 결과·원본 방의 API 비용은 복사하지 않습니다.')}</div>
@@ -20368,13 +21339,13 @@ ${dialogueText}`;
         const count = new Set(boxes().filter(box => box.checked).map(box=>box.dataset.roomId?'room:'+box.dataset.roomId:'library:'+box.dataset.libraryId)).size;
         const selectedRoomCount = boxes().filter(box => box.checked && box.dataset.roomId).length;
         const restoreBlocked = boxes().some(box => box.checked && box.dataset.roomId && box.dataset.restoreBlocked === '1');
-        const optionsSelected=hasGlobalOptions&&!!backdrop.querySelector('[data-full-backup-options]')?.checked,tabsClosed=backdrop.querySelector('[data-restore-tabs]').checked;
+        const optionsSelected=hasGlobalOptions&&!!backdrop.querySelector('[data-full-backup-options]')?.checked,policySelected=hasPolicy&&!!backdrop.querySelector('[data-full-backup-policy]')?.checked,tabsClosed=backdrop.querySelector('[data-restore-tabs]').checked;
         const sameRoomSelected=boxes().some(box=>box.checked&&box.dataset.roomId===String(state.currentChatId));
-        const gateInput={count,optionsSelected,selectedRoomCount,restoreBlocked,tabsClosed,currentPending:!!state.currentRoom?.pending,restoreOnly,sameRoomSelected,cloneOnly,carrierLocked:!!rpcmCarrierRestoreLock(state.currentRoom)};
+        const gateInput={count,optionsSelected,policySelected,selectedRoomCount,restoreBlocked,tabsClosed,currentPending:!!state.currentRoom?.pending,restoreOnly,sameRoomSelected,cloneOnly,carrierLocked:!!rpcmCarrierRestoreLock(state.currentRoom)};
         const restoreGate=rpcmImportActionGate({...gateInput,mode:'restore-original'}),cloneGate=rpcmImportActionGate({...gateInput,mode:'clone-current'});
         backdrop.querySelector('.rpcm-lib-selected').textContent = `${count}개 선택`;
         const apply=backdrop.querySelector('.rpcm-import-apply'),clone=backdrop.querySelector('.rpcm-import-clone');
-        apply.disabled=restoreGate.disabled;apply.textContent=count===0&&optionsSelected?'전역 설정만 복원':'원래 방에 복원';apply.title=restoreGate.reasons.join(' ');
+        apply.disabled=restoreGate.disabled;apply.textContent=count===0&&optionsSelected?'전역 설정만 복원':count===0&&policySelected?'정책만 복원':'원래 방에 복원';apply.title=restoreGate.reasons.join(' ');
         clone.disabled=cloneGate.disabled;clone.title=cloneGate.reasons.join(' ');
         if(optionBox){optionBox.title='전역 설정은 원래 방 복원에만 적용됩니다. 현재 방 복사에는 적용되지 않습니다.';}
         const currentSelected=boxes().some(box=>box.checked&&box.dataset.roomId===String(state.currentChatId));
@@ -20396,13 +21367,13 @@ ${dialogueText}`;
       backdrop.querySelector('[data-select-none]').onclick = () => { boxes().forEach(box => { box.checked = false; }); update(); };
       boxes().forEach(box => box.onchange = ()=>{if(box.dataset.libraryId)boxes().filter(other=>other.dataset.libraryId===box.dataset.libraryId).forEach(other=>other.checked=box.checked);update();});
       backdrop.querySelector('[data-restore-tabs]').onchange=update;
-      const optionBox=backdrop.querySelector('[data-full-backup-options]');if(optionBox)optionBox.onchange=update;
+      const optionBox=backdrop.querySelector('[data-full-backup-options]');if(optionBox)optionBox.onchange=update;const policyBox=backdrop.querySelector('[data-full-backup-policy]');if(policyBox)policyBox.onchange=update;
       const submit=async mode=>{
         if(submitting)return;
         const button=backdrop.querySelector(mode==='clone-current'?'.rpcm-import-clone':'.rpcm-import-apply');if(button.disabled)return;
         const selected=boxes().filter(box=>box.checked),count=new Set(selected.map(box=>box.dataset.roomId?'room:'+box.dataset.roomId:'library:'+box.dataset.libraryId)).size;
-        const optionsSelected=hasGlobalOptions&&!!backdrop.querySelector('[data-full-backup-options]')?.checked,tabsBox=backdrop.querySelector('[data-restore-tabs]');
-        const gate=rpcmImportActionGate({mode,count,optionsSelected,selectedRoomCount:selected.filter(box=>box.dataset.roomId).length,restoreBlocked:selected.some(box=>box.dataset.roomId&&box.dataset.restoreBlocked==='1'),tabsClosed:tabsBox.checked,currentPending:!!state.currentRoom?.pending,restoreOnly,sameRoomSelected:selected.some(box=>box.dataset.roomId===String(state.currentChatId)),cloneOnly,carrierLocked:!!rpcmCarrierRestoreLock(state.currentRoom)});
+        const optionsSelected=hasGlobalOptions&&!!backdrop.querySelector('[data-full-backup-options]')?.checked,policySelected=hasPolicy&&!!backdrop.querySelector('[data-full-backup-policy]')?.checked,tabsBox=backdrop.querySelector('[data-restore-tabs]');
+        const gate=rpcmImportActionGate({mode,count,optionsSelected,policySelected,selectedRoomCount:selected.filter(box=>box.dataset.roomId).length,restoreBlocked:selected.some(box=>box.dataset.roomId&&box.dataset.restoreBlocked==='1'),tabsClosed:tabsBox.checked,currentPending:!!state.currentRoom?.pending,restoreOnly,sameRoomSelected:selected.some(box=>box.dataset.roomId===String(state.currentChatId)),cloneOnly,carrierLocked:!!rpcmCarrierRestoreLock(state.currentRoom)});
         if(gate.reasons.length){
           backdrop.querySelector('[data-import-action-status]').textContent='가져오기 확인 필요: '+gate.reasons.join(' ');
           if(mode==='restore-original'&&!tabsBox.checked){tabsBox.focus();tabsBox.closest('label')?.scrollIntoView({block:'nearest'});}return;
@@ -20410,7 +21381,7 @@ ${dialogueText}`;
         submitting=true;
         try{
           if(state.currentRoom!==importRoom||state.routeEpoch!==importEpoch)throw new Error('백업 선택 중 현재 방이 바뀌었습니다. 대상 방에서 백업을 다시 선택해 주세요.');
-          const choice={mode,includeOptions:mode==='restore-original'&&optionsSelected,otherTabsClosed:tabsBox.checked,
+          const choice={mode,includeOptions:mode==='restore-original'&&optionsSelected,restorePolicy:mode==='restore-original'&&policySelected,otherTabsClosed:tabsBox.checked,
             roomIds:selected.filter(box=>box.dataset.roomId).map(box=>box.dataset.roomId),
             libraryIds:[...new Set(selected.filter(box=>box.dataset.libraryId).map(box=>box.dataset.libraryId))]};
           const migrationReview=await rpcmReviewBackupImport(data,choice);
@@ -20473,6 +21444,30 @@ ${dialogueText}`;
     return {source,sourceId,originUserMessageId,carrierId:String(pending.messageId)};
   }
 
+  // 블록을 붙일 답변: 최신 답변을 부른 USER 입력보다 앞의 AI 답변. recent는 최신→오래된 순.
+  // reason이 'previous'가 아니면 carrier는 최신 답변이다.
+  function rpcmCarrierChoice(recent,{limit=50,fits=null}={}){
+    const list=Array.isArray(recent)?recent:[],latestMessage=list.find(m=>messageRoleOf(m)==='assistant')||null,latestId=String(messageIdOf(latestMessage)||'');
+    const done=(carrierMessage,reason)=>({carrierMessage,carrierId:String(messageIdOf(carrierMessage)||''),latestMessage,latestId,reason});
+    if(!latestId)return done(null,'no-latest');
+    // 같은 턴의 다른 버전·갈라진 가지는 뺀다(rpcmSelectSourcePath는 오래된→최신 순서를 받는다).
+    const path=rpcmSelectSourcePath([...list].reverse()).reverse();
+    const at=path.findIndex(m=>String(messageIdOf(m)||'')===latestId),userAt=path.findIndex((m,i)=>i>at&&messageRoleOf(m)==='user');
+    // 후보는 USER 입력 바로 앞 답변 하나뿐이다(더 오래된 답변은 AI가 못 읽을 수 있다).
+    const prev=userAt<0?null:path.find((m,i)=>i>userAt&&messageRoleOf(m)==='assistant');
+    const usable=m=>{
+      if(!m||!messageIdOf(m)||!messageTextOf(m)||rpcmResponseIsGenerating(m))return false;
+      // 정상 블록이 붙어 있는 답변은 후보다. 블록을 떼고도 흔적이 남는 것만 손상으로 본다.
+      const parts=stripOurContextBlock(messageTextOf(m));return !rpcmHasContextTrace(parts.found?parts.text:messageTextOf(m));
+    };
+    const found=usable(prev)?prev:null;
+    if(!found)return done(latestMessage,'no-candidate');
+    // 창이 안 찼는데 가장 오래된 답변이면 첫 턴의 인사말이다.
+    if(found===list.at(-1)&&list.length<limit)return done(latestMessage,'greeting');
+    if(fits&&!fits(found))return done(latestMessage,'too-long');
+    return done(found,'previous');
+  }
+
   async function prepareEarlierRerollCarrierNow(room,earlier){
     const p=room.pending,epoch=state.routeEpoch,before=rpcmRoomClone(p);let expectedTarget=rpcmCarrierTargetSignature(p);
     const assertCurrent=()=>{if(!rpcmCarrierScopeCurrent(room,epoch)||rpcmCarrierTargetSignature(room.pending)!==expectedTarget)throw rpcmHistoryStale('리롤 준비 중 방이나 주입 대상이 바뀌었습니다.');};
@@ -20483,7 +21478,7 @@ ${dialogueText}`;
     if(!source||messageRoleOf(source)!=='assistant'||String(messageIdOf(source))!==earlier.sourceId)throw new Error('리롤 대상 AI 답변을 서버에서 확인하지 못했습니다.');
     if(rpcmResponseIsGenerating(source))throw new Error('리롤 대상 답변이 아직 생성 중입니다.');
     const sourceRaw=messageTextOf(source),sourceParts=stripOurContextBlock(sourceRaw);
-    if(!sourceParts.found&&(sourceRaw.includes(APP.markerStart)||sourceRaw.includes(APP.legacyMarkerStart)))throw new Error('리롤 대상의 숨김 주입 구획이 손상되어 원문을 보존했습니다.');
+    if(!sourceParts.found&&rpcmHasContextTrace(sourceRaw))throw new Error('리롤 대상의 숨김 주입 구획이 손상되어 원문을 보존했습니다.');
     const sourceOriginal=sourceParts.found?sourceParts.text:sourceRaw;
     const live=await carrierOriginalFromServer(room,p);assertCurrent();
     if(!live.currentText)throw new Error('리롤에 사용할 이전 AI 답변 원문을 확인하지 못했습니다.');
@@ -20512,7 +21507,7 @@ ${dialogueText}`;
       const next={...p,originalText:live.original,contextBlock:block,items:clonePendingItems(active),injectedChars:block.length,
         originalChars:live.original.length,carrierChars:injected.length,carrierMessageBytes:metrics.messageBytes,carrierPayloadBytes:metrics.payloadBytes,carrierEncoding:storedEncoding,
         baselineAssistantId:earlier.sourceId,armedAt:Date.now(),carrierArmedAt:Date.now(),verified:false,verifiedAt:null,
-        reroll:{sourceMessageId:earlier.sourceId,sourceOriginalText:sourceOriginal,originUserMessageId:earlier.originUserMessageId,bridgeMessageId:earlier.carrierId,startedAt:Date.now()}};
+        reroll:{sourceMessageId:earlier.sourceId,sourceOriginalText:sourceOriginal,originUserMessageId:earlier.originUserMessageId,bridgeMessageId:earlier.carrierId,sourceTurnId:String(source.turnId||''),startedAt:Date.now()}};
       const verification=await verifyInjectedCarrier(room,next,injected);assertCurrent();
       if(!verification.verified)throw new Error('이전 AI 답변의 리롤용 주입을 서버에서 확인하지 못했습니다.');
       // A failed/empty source contains no context and is never overwritten.
@@ -20608,6 +21603,8 @@ ${dialogueText}`;
       if (!room.pending.reroll && String(room.pending.messageId || '') === String(latestId)) {
         return { active:true, messageId:String(latestId) };
       }
+      // 이동이 블록을 USER 앞 답변에 놓았으면 바로 리롤을 이어 간다.
+      if(!room.pending.reroll&&rpcmRerollEarlierCarrier(recent,room.pending))return {active:true,messageId:String(room.pending.messageId),earlierCarrier:true};
       await sleep(350);
     }
     throw new Error(`이전 리롤의 주입 이동이 아직 끝나지 않았습니다.${lastError?.message ? ` · ${lastError.message}` : ''}`);
@@ -20654,7 +21651,7 @@ ${dialogueText}`;
       const raw = messageTextOf(candidate);
       if (!raw) continue;
       const candidateContext=stripOurContextBlock(raw);
-      if(!candidateContext.found&&(raw.includes(APP.markerStart)||raw.includes(APP.legacyMarkerStart)))continue;
+      if(!candidateContext.found&&rpcmHasContextTrace(raw))continue;
       const clean=candidateContext.text||raw;
       const items = activeItemsFittedForCarrier(room, p, clean);
       const block = buildContextBlockFromItems(items);
@@ -20709,6 +21706,7 @@ ${dialogueText}`;
           sourceOriginalText: sourceOriginal,
           originUserMessageId,
           bridgeMessageId: String(bridgeId),
+          sourceTurnId: String(recent.find(message => String(messageIdOf(message)) === String(p.messageId))?.turnId || ''),
           startedAt: Date.now(),
         },
       };
@@ -20838,7 +21836,7 @@ ${dialogueText}`;
       if (!current) continue;
       const text = messageTextOf(current);
       lastText = text;
-      const hasMarkers = text.includes(APP.markerStart) && text.includes(APP.markerEnd);
+      const hasMarkers = (text.includes(APP.markerStart) && text.includes(APP.markerEnd)) || rpcmFindContextBlocks(text).length > 0;
       const stripped = stripOurContextBlock(text);
       const originalMatches = stripped.found && normalizeLineBreaks(stripped.text) === normalizeLineBreaks(String(pending.originalText || '').replace(/\s+$/, ''));
       const exactMatches = normalizeLineBreaks(text) === normalizeLineBreaks(expectedText);
@@ -20901,7 +21899,7 @@ ${dialogueText}`;
     if (!current) return { found: false, original: '', currentText: '' };
     const currentText = messageTextOf(current);
     const stripped = stripOurContextBlock(currentText);
-    if(!stripped.found&&(currentText.includes(APP.markerStart)||currentText.includes(APP.legacyMarkerStart)))throw new Error('숨김 컨텍스트 구획이 손상되었습니다. 복구 정보를 보존하고 원문 자동 덮어쓰기를 보류했습니다.');
+    if(!stripped.found&&rpcmHasContextTrace(currentText))throw new Error('숨김 컨텍스트 구획이 손상되었습니다. 복구 정보를 보존하고 원문 자동 덮어쓰기를 보류했습니다.');
     if (stripped.found) {
       // Refiner가 주입 중인 메시지의 가시 본문을 교정했을 수 있습니다.
       // 세션 시작 때 저장한 p.originalText보다 서버의 최신 가시 본문을 우선합니다.
@@ -21094,7 +22092,7 @@ ${dialogueText}`;
       const id=String(messageIdOf(message)||''),text=messageTextOf(message);
       if(!id||id===live||listed.has(id)||messageRoleOf(message)!=='assistant')continue;
       if(stripOurContextBlock(text).found){(room.carrierCleanup||=[]).push({messageId:id});listed.add(id);}
-      else if(text.includes(APP.markerStart)||text.includes(APP.legacyMarkerStart))rpcmCarrierIssue(room,'stray-damaged',new Error('이전 AI 답변의 숨김 컨텍스트 구획이 손상되어 자동 정리하지 않았습니다.'),id);
+      else if(rpcmHasContextTrace(text))rpcmCarrierIssue(room,'stray-damaged',new Error('이전 AI 답변의 숨김 컨텍스트 구획이 손상되어 자동 정리하지 않았습니다.'),id);
     }
   }
   async function rpcmSaveCarrierState(room) {
@@ -21125,11 +22123,12 @@ ${dialogueText}`;
     await rpcmSaveCarrierState(room);
     return {remaining:(room.carrierCleanup||[]).length,error:failure};
   }
-  async function rpcmAssertLatestCarrier(room,messageId,revision=rpcmCarrierRevision(room),epoch=state.routeEpoch) {
+  // headId: 지금 최신이어야 하는 AI 답변(블록 답변과 다를 수 있다).
+  async function rpcmAssertLatestCarrier(room,messageId,revision=rpcmCarrierRevision(room),epoch=state.routeEpoch,headId=messageId) {
     const assertCurrent=()=>{if(rpcmCarrierStopped(room)||revision!==rpcmCarrierRevision(room)||!rpcmCarrierScopeCurrent(room,epoch))throw rpcmHistoryStale('주입 작업이 해제되거나 새 작업으로 바뀌었습니다.');};
     assertCurrent();const recent=await fetchRecentMessages(apiChatIdOf(room),50,{untilAssistant:true,check:assertCurrent});assertCurrent();
     const latest=recent.find(m=>messageRoleOf(m)==='assistant');
-    if(!latest||String(messageIdOf(latest))!==String(messageId)||!messageTextOf(latest)||rpcmResponseIsGenerating(latest)){
+    if(!latest||![].concat(headId).map(String).includes(String(messageIdOf(latest)))||!messageTextOf(latest)||rpcmResponseIsGenerating(latest)){
       const error=new Error('마지막 AI가 삭제·변경되었거나 생성 중입니다. 현재 대화 기준으로 다시 확인합니다.');error.code='RPCM_CARRIER_TARGET_CHANGED';error.rpcmCarrierNeedsRollback=false;scheduleRecovery(APP.activePollMs);throw error;
     }
     return latest;
@@ -21190,21 +22189,22 @@ ${dialogueText}`;
     const p = room.pending;
     const recallBefore=clonePendingItems(p?.lastVerifiedItems||p?.items||[]);
     if (!p) return { active: 0, cleared: false };
-    const latestCarrier=await rpcmAssertLatestCarrier(room,p.messageId);
+    const headId=String(p.baselineAssistantId||p.messageId);
+    const latest=await rpcmAssertLatestCarrier(room,p.messageId,undefined,undefined,[headId,p.messageId]);
     ensureVerifiedPendingSnapshot(p);
     // 다른 편집기가 carrier의 가시 본문을 수정했다면 그 최신값을 기준으로
     // 숨김 블록을 다시 붙입니다. 과거 p.originalText로 교정 결과를 덮어쓰지 않습니다.
-    const live = await carrierOriginalFromServer(room, p, null, latestCarrier);
+    const live = await carrierOriginalFromServer(room, p, null, String(messageIdOf(latest))===String(p.messageId)?latest:null);
     if(!rpcmCarrierScopeCurrent(room,syncEpoch)||room.pending!==p)throw rpcmHistoryStale('원문 조회 중 방·분기 또는 주입 대상이 바뀌었습니다.');
     if(reason==='manual-recovery'&&!live.currentText)throw new Error('복구할 최신 AI 원문을 읽지 못했습니다.');
-    if(reason==='manual-recovery'&&!live.found&&[APP.markerStart,APP.markerEnd,APP.legacyMarkerStart,APP.legacyMarkerEnd].filter(Boolean).some(marker=>live.currentText.includes(marker)))throw new Error('숨김 컨텍스트 구획이 손상되어 수동 복구를 보류했습니다.');
+    if(reason==='manual-recovery'&&!live.found&&rpcmHasContextTrace(live.currentText,true))throw new Error('숨김 컨텍스트 구획이 손상되어 수동 복구를 보류했습니다.');
     if (live.currentText) p.originalText = live.original;
     ensureDirectReleasePendingItems(room, p);
     // 간편 주입 관리에서 끈 항목은 자동 최근로그 갱신이나 자동 고정 복구가 다시
     // 추가하더라도 현재 주입 세션이 끝날 때까지 제외 상태를 유지합니다.
     applyQuickItemSuppression(p);
     // The fresh head check above proved this is today's target; a failed deleted destination no longer blocks it.
-    if(p.reanchorRetry&&String(p.reanchorRetry.failedMessageId||'')!==String(p.messageId))delete p.reanchorRetry;
+    if(p.reanchorRetry&&String(p.reanchorRetry.failedMessageId||'')!==headId)delete p.reanchorRetry;
     let active = clonePendingItems(fitItemsToCarrierLimits(room, p.originalText, activePendingItems(p), true));
     const activeLogIds = new Set(active.filter(i => i.sourceSlotId === 'logSummary' || i.group === 'log-auto' || i.slotId === 'logSummary').map(i => i.slotId));
     const activeLoreIds = new Set(active.filter(i => i.group === 'lore').map(i => i.slotId));
@@ -21254,9 +22254,9 @@ ${dialogueText}`;
       failure.rpcmCarrierNeedsRollback=!rollbackVerified;
       throw failure;
     }
-    await rpcmAssertLatestCarrier(room,p.messageId);
+    await rpcmAssertLatestCarrier(room,p.messageId,undefined,undefined,[headId,p.messageId]);
     next.verified = true; next.verifiedAt = Date.now(); next.serverChars = verification.serverChars;
-    if(reason==='manual-recovery'){delete next.reanchorRetry;next.baselineAssistantId=next.messageId;}
+    if(reason==='manual-recovery'){delete next.reanchorRetry;next.baselineAssistantId=headId;}
     stampVerifiedPendingSnapshot(next, active, contextBlock);
     const needsResync=rpcmMergeVerifiedCarrierPending(room,p,pendingBeforeWrite,next,active,contextBlock);
     recordRecallSelectionAudit(room,recallBefore,active,room.autoRecallContextText||'',reason,true);
@@ -22082,7 +23082,7 @@ ${dialogueText}`;
     backdrop.querySelector('.rpcm-quick-shade').onclick = () => closeQuickInjectionPanel();
     backdrop.querySelector('.rpcm-quick-close').onclick = () => closeQuickInjectionPanel();
     backdrop.querySelector('.rpcm-quick-done').onclick = () => closeQuickInjectionPanel();
-    if (backdrop.querySelector('.rpcm-quick-arm')) backdrop.querySelector('.rpcm-quick-arm').onclick = async event => { event.currentTarget.disabled = true; try { await armInjection(room); renderQuickInjectionPanel(); updateFab(); } catch (error) { notify(`주입 시작 실패: ${error.message}`, 'error'); event.currentTarget.disabled = false; } };
+    if (backdrop.querySelector('.rpcm-quick-arm')) backdrop.querySelector('.rpcm-quick-arm').onclick = async event => { event.currentTarget.disabled = true; try { await armInjection(room); renderQuickInjectionPanel(); updateFab(); } catch (error) { notify(`주입 시작 실패: ${rpcmActionableError(error)}`, 'error'); event.currentTarget.disabled = false; } };
     if (backdrop.querySelector('.rpcm-quick-disarm')) backdrop.querySelector('.rpcm-quick-disarm').onclick = async event => {
       event.currentTarget.disabled = true;
       clearTimeout(state.quickApplyTimer); state.quickApplyTimer = null; state.quickDesired.clear();
@@ -23335,6 +24335,12 @@ ${dialogueText}`;
     };
   }
 
+  // 그 답변 뒤에 맞춘 블록이 비지 않고 요청 한도 안인지.
+  function rpcmCarrierFits(room,original,items){
+    const fitted=fitItemsToCarrierLimits(room,original,clonePendingItems(items),true),block=fitted.length?buildContextBlockFromItems(fitted):'';
+    return !!block&&carrierRequestWithinLimits(room,buildInjectedMessage(original,block));
+  }
+
   async function armInjectionNow(room) {
     const timingStarted=Date.now();
     const armEpoch=state.routeEpoch,armRevision=rpcmCarrierRevision(room);
@@ -23355,9 +24361,14 @@ ${dialogueText}`;
     if (!latestAssistant) throw new Error('컨텍스트를 붙일 AI 메시지가 없습니다.');
     if(rpcmResponseIsGenerating(latestAssistant))throw new Error('AI 생성이 끝난 뒤 주입을 시작해 주세요.');
 
-    const targetId = messageIdOf(latestAssistant);
-    if (!targetId) throw new Error('AI 메시지 ID를 찾지 못했습니다.');
-    const rawOriginal = messageTextOf(latestAssistant);
+    const headId = messageIdOf(latestAssistant);
+    if (!headId) throw new Error('AI 메시지 ID를 찾지 못했습니다.');
+    const carrier = rpcmCarrierChoice(recent,{limit:40,fits:message=>{
+      const raw=messageTextOf(message),parts=stripOurContextBlock(raw),original=parts.found?parts.text:raw;
+      return rpcmCarrierFits(room,original,snapshotSelectedItems(room,recallText,contextBudgetForCarrier(room,original.length)));
+    }}).carrierMessage;
+    const targetId = messageIdOf(carrier);
+    const rawOriginal = messageTextOf(carrier);
     if (!rawOriginal) throw new Error('최근 AI 메시지 원문을 읽지 못했습니다.');
     const cleanOriginal = stripOurContextBlock(rawOriginal).text || rawOriginal;
     const initialContextBudget = contextBudgetForCarrier(room, cleanOriginal.length);
@@ -23374,7 +24385,7 @@ ${dialogueText}`;
     const pending = {
       messageId: targetId,
       originalText: cleanOriginal,
-      baselineAssistantId: targetId,
+      baselineAssistantId: headId,
       sessionStartedAt: Date.now(), armedAt: Date.now(), carrierArmedAt: Date.now(),
       injectedChars: contextBlock.length, originalChars: cleanOriginal.length, carrierChars: injectedText.length,
       carrierMessageBytes:requestMetrics.messageBytes, carrierPayloadBytes:requestMetrics.payloadBytes,
@@ -23405,7 +24416,7 @@ ${dialogueText}`;
       }
       throw new Error('서버 재확인에서 숨김 컨텍스트를 확인하지 못해 AI 원문으로 안전 복원했습니다. 주입 해제 후 다시 주입해 주세요.');
     }
-    await rpcmAssertLatestCarrier(room,targetId,armRevision,armEpoch);
+    await rpcmAssertLatestCarrier(room,targetId,armRevision,armEpoch,headId);
     pending.lastObservedUserId=String(messageIdOf(recent.find(m=>messageRoleOf(m)==='user'))||'');
     pending.verified = true; pending.verifiedAt = Date.now(); pending.serverChars = verification.serverChars;
     stampVerifiedPendingSnapshot(pending, items, contextBlock);
@@ -23452,18 +24463,20 @@ ${dialogueText}`;
     if (!p) return;
     const countTurn = options.countTurn !== false;
     const rerollMove = options.reason === 'reroll';
-    const newId = messageIdOf(latestAssistant);
-    if (!newId || newId === p.messageId) return;
+    const headId = messageIdOf(latestAssistant), newId = String(options.carrier || headId || '');
+    if (!headId || !newId || (newId === String(p.messageId) && String(headId) === String(p.baselineAssistantId))) return;
+    // 블록이 이미 그 답변에 있으면 옮기지 않고 같은 메시지에서 다시 맞춰 쓴다.
+    const sameCarrier = newId === String(p.messageId);
     let phaseStarted=Date.now();await sleep(APP.reanchorDelayMs);if(queuePhase)queuePhase.delayMs=Date.now()-phaseStarted;
 
     // Check destination readiness before removing the only usable context.
     phaseStarted=Date.now();const destination=await fetchMessage(apiChatIdOf(room),newId);if(queuePhase)queuePhase.destinationReadMs=Date.now()-phaseStarted;
-    if(messageRoleOf(destination)!=='assistant'||!messageTextOf(destination)||rpcmResponseIsGenerating(destination)){
+    if(messageRoleOf(destination)!=='assistant'||!messageTextOf(destination)||rpcmResponseIsGenerating(destination)||!messageTextOf(latestAssistant)||rpcmResponseIsGenerating(latestAssistant)){
       const error=new Error('새 AI 답변이 비었거나 생성 중이어서 기존 주입 위치를 유지합니다.');error.code='RPCM_CARRIER_RESPONSE_NOT_READY';throw error;
     }
     if(options.reason==='manual-recovery'){
       const raw=messageTextOf(destination);
-      if(!stripOurContextBlock(raw).found&&[APP.markerStart,APP.markerEnd,APP.legacyMarkerStart,APP.legacyMarkerEnd].filter(Boolean).some(marker=>raw.includes(marker))){const error=new Error('새 AI 응답의 숨김 컨텍스트 구획이 손상되어 수동 복구를 보류했습니다.');error.code='RPCM_CARRIER_RESPONSE_NOT_READY';throw error;}
+      if(!stripOurContextBlock(raw).found&&rpcmHasContextTrace(raw,true)){const error=new Error('새 AI 응답의 숨김 컨텍스트 구획이 손상되어 수동 복구를 보류했습니다.');error.code='RPCM_CARRIER_RESPONSE_NOT_READY';throw error;}
     }
     // Keep the verified source until the current destination has been saved and verified.
     assertMoveCurrent();
@@ -23520,12 +24533,12 @@ ${dialogueText}`;
     }
 
     phaseStarted=Date.now();const fresh = await fetchMessage(apiChatIdOf(room), newId);if(queuePhase)queuePhase.freshReadMs=Date.now()-phaseStarted;
-    if(!fresh){await rpcmAssertLatestCarrier(room,newId,moveRevision,moveEpoch);throw new Error('새 주입 대상 원문을 확인하지 못했습니다.');}
+    if(!fresh){await rpcmAssertLatestCarrier(room,newId,moveRevision,moveEpoch,headId);throw new Error('새 주입 대상 원문을 확인하지 못했습니다.');}
     if (messageRoleOf(fresh) !== 'assistant') throw new Error('새 carrier가 AI 메시지가 아니어서 자동 유지를 중단합니다.');
     const newRaw = messageTextOf(fresh);
     if (!newRaw) throw new Error('새 AI 응답 원문을 읽지 못해 자동 유지를 중단합니다.');
     const stripped = stripOurContextBlock(newRaw);
-    if(options.reason==='manual-recovery'&&!stripped.found&&[APP.markerStart,APP.markerEnd,APP.legacyMarkerStart,APP.legacyMarkerEnd].filter(Boolean).some(marker=>newRaw.includes(marker))){const error=new Error('새 AI 응답의 숨김 컨텍스트 구획이 손상되어 수동 복구를 보류했습니다.');error.code='RPCM_CARRIER_RESPONSE_NOT_READY';throw error;}
+    if(options.reason==='manual-recovery'&&!stripped.found&&rpcmHasContextTrace(newRaw,true)){const error=new Error('새 AI 응답의 숨김 컨텍스트 구획이 손상되어 수동 복구를 보류했습니다.');error.code='RPCM_CARRIER_RESPONSE_NOT_READY';throw error;}
     const newOriginal = stripped.found ? stripped.text : newRaw;
     active = fitItemsToCarrierLimits(room, newOriginal, active, true);
     if (!active.length) {
@@ -23549,7 +24562,7 @@ ${dialogueText}`;
       throw new Error(`새 AI 응답 + 숨김 컨텍스트가 주입 안전선을 넘어 이번 carrier 이동을 보류했습니다. 설정과 계속 유지 항목은 보존하며 다음 답변에서 다시 시도합니다. ${formatCount(nextInjected.length)} / ${formatCount(maxChars)}자 · ${requestMetrics.encoding.toUpperCase()} 요청 ${formatCount(requestMetrics.payloadBytes)} / ${formatCount(APP.safeCarrierPayloadBytes)}바이트`);
     }
 
-    const nextPending = { ...p, messageId: newId, originalText: newOriginal, baselineAssistantId: newId,
+    const nextPending = { ...p, messageId: newId, originalText: newOriginal, baselineAssistantId: headId,
       armedAt: Date.now(), carrierArmedAt: Date.now(), originalChars: newOriginal.length, carrierChars: nextInjected.length,
       carrierMessageBytes:requestMetrics.messageBytes, carrierPayloadBytes:requestMetrics.payloadBytes,
       verified: false, verifiedAt: null, serverChars: 0, logRecallRevision: APP.logRecallRevision, contextBlock, injectedChars: contextBlock.length, items: p.items };
@@ -23562,6 +24575,8 @@ ${dialogueText}`;
     Object.assign(nextPending,{items:rpcmItemsAlignedToWritten(p.items,active),contextBlock,injectedChars:contextBlock.length,carrierChars:nextInjected.length,carrierMessageBytes:requestMetrics.messageBytes,carrierPayloadBytes:requestMetrics.payloadBytes,carrierEncoding:wire.writeReceipt?.carrierEncoding||''});stampVerifiedPendingSnapshot(nextPending,active,contextBlock);
     phaseStarted=Date.now();const verification = await verifyInjectedCarrier(room, nextPending, nextInjected,4,wire.writeReceipt);if(queuePhase)queuePhase.verifyMs=Date.now()-phaseStarted;
     if (!verification.verified) {
+      // 원래 블록이 있던 답변은 되돌리면 블록이 사라진다. 그대로 두고 재시도·무결성 확인에 맡긴다.
+      if (sameCarrier) throw new Error('carrier 서버 검증에 실패해 블록을 그대로 두고 자동으로 다시 시도합니다.');
       try {
         await restoreCarrierOnly(room, nextPending);
       } catch (rollbackError) {
@@ -23573,11 +24588,11 @@ ${dialogueText}`;
       }
       throw new Error('새 carrier 서버 검증에 실패해 새 AI 원문으로 안전 복원했습니다. 설정과 계속 유지 항목은 보존하며 자동으로 다시 시도합니다.');
     }
-    phaseStarted=Date.now();await rpcmAssertLatestCarrier(room,newId,moveRevision,moveEpoch);if(queuePhase)queuePhase.latestAssertMs=Date.now()-phaseStarted;
+    phaseStarted=Date.now();await rpcmAssertLatestCarrier(room,newId,moveRevision,moveEpoch,headId);if(queuePhase)queuePhase.latestAssertMs=Date.now()-phaseStarted;
     nextPending.lastObservedUserId=String(messageIdOf(recentForAuto.find(m=>messageRoleOf(m)==='user'))||'');
     nextPending.verified = true; nextPending.verifiedAt = Date.now(); nextPending.serverChars = verification.serverChars;
     stampVerifiedPendingSnapshot(nextPending, active, contextBlock);
-    rpcmRememberCarrierCleanup(room,p);
+    if(!sameCarrier)rpcmRememberCarrierCleanup(room,p);
     const needsResync=rpcmMergeVerifiedCarrierPending(room,p,pendingBeforeWrite,nextPending,active,contextBlock);
     rpcmDeferCarrierCleanup(room);rpcmStampCarrierTiming(room,'이관',timingStarted,preparedAt,wire.writeReceipt);
     recordRecallSelectionAudit(room,recallBefore,active,room.autoRecallContextText||'','완료 RP 이후 자동 주입 갱신',true);phaseStarted=Date.now();savePendingBackup(room.chatId,room.pending);await saveRoom(room);if(queuePhase)queuePhase.saveMs=Date.now()-phaseStarted;
@@ -23603,8 +24618,9 @@ ${dialogueText}`;
         let phaseStarted=Date.now();const recent=await fetchRecentMessages(apiChatIdOf(room),50,{untilAssistant:true,check:()=>{if(!rpcmCarrierScopeCurrent(room,readEpoch)||rpcmCarrierStopped(room)||rpcmCarrierTargetSignature(room?.pending)!==target)throw rpcmHistoryStale('주입 대상 조회 중 방·세션이 바뀌었습니다.');}});queuePhase.headReadMs=Date.now()-phaseStarted;const latest=recent.find(m=>messageRoleOf(m)==='assistant');
         if(!latest)throw new Error('현재 남아 있는 AI 답변이 없습니다.');
         if(Object.hasOwn(options,'expectedAssistantId')&&(String(messageIdOf(latest)||'')!==String(options.expectedAssistantId||'')||String(messageIdOf(recent.find(m=>messageRoleOf(m)==='user'))||'')!==String(options.expectedUserId||'')))throw rpcmHistoryStale('판정 대기 중 최신 USER·AI가 바뀌었습니다. 다음 확인에서 다시 판정합니다.');
-        if(String(room.pending?.messageId)===String(messageIdOf(latest))){phaseStarted=Date.now();const result=await syncPendingCarrierNow(room,'manual-recovery');queuePhase.lateResyncMs=Date.now()-phaseStarted;return result;}
-        return await reanchorAfterResponseNow(room,latest,{...options,queuePhase});
+        const carrierId=String(options.carrier||(room.pending?rpcmCarrierChoice(recent,{limit:50,fits:message=>{const raw=messageTextOf(message),parts=stripOurContextBlock(raw);return rpcmCarrierFits(room,parts.found?parts.text:raw,activePendingItems(room.pending));}}).carrierId:'')||messageIdOf(latest));
+        if(String(room.pending?.messageId)===carrierId&&String(room.pending?.baselineAssistantId)===String(messageIdOf(latest))){phaseStarted=Date.now();const result=await syncPendingCarrierNow(room,'manual-recovery');queuePhase.lateResyncMs=Date.now()-phaseStarted;return result;}
+        return await reanchorAfterResponseNow(room,latest,{...options,carrier:carrierId,queuePhase});
       }finally{queuePhase.reanchorTotalMs=Date.now()-queuePhaseStarted;queueDiag?.setDetail?.(queuePhase);}
     },{label:'주입 이관:'+String(options.reason||'auto')});
   }
@@ -23633,12 +24649,13 @@ ${dialogueText}`;
     const latestUserId=String(messageIdOf(recent.find(m=>messageRoleOf(m)==='user'))||'');
     const sameUser=p.lastObservedUserId!==undefined&&String(p.lastObservedUserId)===latestUserId;
     const expectedHead={expectedAssistantId:String(latestAssistantId),expectedUserId:latestUserId};let automaticMoveOptions={...expectedHead};
-    if(!manual&&!sameUser&&!retryingSameAssistant&&!recent.some(message=>String(messageIdOf(message)||'')===String(p.messageId))){
+    const baselineId=String(p.baselineAssistantId||p.messageId);
+    if(!manual&&!sameUser&&!retryingSameAssistant&&!recent.some(message=>String(messageIdOf(message)||'')===baselineId)){
       let previousCarrier=null,reason='history-uncertain';
-      const url=`https://crack-api.wrtn.ai/crack-gen/v3/chats/${encodeURIComponent(apiChatIdOf(room))}/messages/${encodeURIComponent(p.messageId)}`;
+      const url=`https://crack-api.wrtn.ai/crack-gen/v3/chats/${encodeURIComponent(apiChatIdOf(room))}/messages/${encodeURIComponent(baselineId)}`;
       try{const data=await rpcmApiRequestOnce('GET',url);previousCarrier=data?.data||data;}catch(error){if(rpcmNetStatus(error)===404)reason='history-rollback';else console.warn('[RP매니저] 이전 carrier 존재 확인 실패:',room.chatId,error);}
       if(state.routeEpoch!==checkEpoch||checkRevision!==rpcmCarrierRevision(room)||room.pending!==p||rpcmCarrierStopped(room))return;
-      if(!previousCarrier||String(messageIdOf(previousCarrier)||'')!==String(p.messageId))automaticMoveOptions={...expectedHead,countTurn:false,reason};
+      if(!previousCarrier||String(messageIdOf(previousCarrier)||'')!==baselineId)automaticMoveOptions={...expectedHead,countTurn:false,reason};
     }
     if (retryingSameAssistant && !manual) {
       if (recovery.holdUntilNextAssistant) return;
@@ -23667,6 +24684,7 @@ ${dialogueText}`;
       const latestRaw = messageTextOf(latestAssistant);
       const latestOriginal = stripOurContextBlock(latestRaw).text || latestRaw;
       const sourceUnchanged = String(latestAssistantId) === String(reroll.sourceMessageId)
+        && (!reroll.sourceTurnId || !latestAssistant.turnId || String(latestAssistant.turnId) === String(reroll.sourceTurnId))
         && normalizeLineBreaks(latestOriginal) === normalizeLineBreaks(String(reroll.sourceOriginalText || ''));
       if (sourceUnchanged && !timedOut) {if(manual)throw new Error('리롤 응답 안정화 확인 중입니다. 잠시 후 다시 시도해 주세요.');return;}
 
@@ -23681,6 +24699,35 @@ ${dialogueText}`;
         }
         scheduleRecovery(1200);
         if(manual)throw new Error('리롤 응답 안정화 확인 중입니다. 잠시 후 다시 시도해 주세요.');
+        return;
+      }
+
+      // 블록이 아직 같은 USER 입력보다 앞에 있으면 옮기지 않고 기준 답변만 바꾼다.
+      const latestIndex = recent.indexOf(latestAssistant);
+      const userIndex = recent.findIndex((message, index) => index > latestIndex && messageRoleOf(message) === 'user');
+      const carrierIndex = recent.findIndex(message => String(messageIdOf(message)) === String(p.messageId));
+      // 다리 경로가 인사말이나 더 오래된 답변에 둔 블록은 남기지 않고 다시 고른다.
+      const choice = rpcmCarrierChoice(recent, { limit: 20, fits: message => { const raw = messageTextOf(message), parts = stripOurContextBlock(raw); return rpcmCarrierFits(room, parts.found ? parts.text : raw, activePendingItems(p)); } });
+      if (p.verified && latestRaw && !rpcmResponseIsGenerating(latestAssistant) && userIndex >= 0 && carrierIndex > userIndex && choice.carrierId === String(p.messageId)
+        && String(messageIdOf(recent[userIndex]) || recent[userIndex].turnId || '') === String(reroll.originUserMessageId)) {
+        await queuePendingCarrierOperation(room, async () => {
+          if (state.routeEpoch !== checkEpoch || room.pending !== p || p.reroll !== reroll) return;
+          const before = { baselineAssistantId: p.baselineAssistantId, lastObservedUserId: p.lastObservedUserId };
+          p.baselineAssistantId = String(latestAssistantId);
+          p.lastObservedUserId = latestUserId;
+          delete p.reroll;
+          try {
+            savePendingBackup(room.chatId, p);
+            await saveRoom(room);
+          } catch (error) {
+            Object.assign(p, before, { reroll });
+            savePendingBackup(room.chatId, p);
+            throw error;
+          }
+          if (room.chatId === state.currentChatId) state.currentRoom = room;
+          notify(`리롤 컨텍스트 유지 완료 ✓ · ${activePendingItems(p).length}개 항목 유지 중`, 'context-move', 3200);
+          renderModalIfOpen();
+        });
         return;
       }
 
@@ -23716,14 +24763,19 @@ ${dialogueText}`;
       try {
         if(manual){
           assertManualCurrent();
+          // A deleted carrier cannot be rewritten in place; move the block as a new answer would.
+          if(!await fetchMessage(apiChatIdOf(room),p.messageId)){assertManualCurrent();await reanchorAfterResponse(room,latestAssistant,{countTurn:false,reason:'manual-recovery'});return;}
           const result=await syncPendingCarrier(room,'manual-recovery');
           if(result.needsResync)throw new Error('추가 편집 갱신을 기다리고 있습니다. 최신 상태 반영 후 다시 확인해 주세요.');
           return;
         }
+        let carrierMissing=false;
         await queuePendingCarrierOperation(room, async () => {
           if (room.pending !== p) return;
           const carrier = await fetchMessage(apiChatIdOf(room), p.messageId);
           if(state.routeEpoch!==checkEpoch)return;
+          // fetchMessage returns null only for 404; an existing answer with empty text is not a deletion.
+          if(!carrier){carrierMissing=true;return;}
           const carrierText = messageTextOf(carrier);
           const carrierHasContext = !!carrierText && stripOurContextBlock(carrierText).found;
           const verifiedBlock=String(p.lastVerifiedContextBlock||p.contextBlock||'');
@@ -23737,7 +24789,7 @@ ${dialogueText}`;
             savePendingBackup(room.chatId, p);
             await saveRoom(room);
           } else if (carrierText && !carrierHasContext) {
-            if(carrierText.includes(APP.markerStart)||carrierText.includes(APP.legacyMarkerStart))throw new Error('숨김 컨텍스트 구획이 손상되어 자동 재주입을 보류했습니다. 복구 정보를 보존했습니다.');
+            if(rpcmHasContextTrace(carrierText))throw new Error('숨김 컨텍스트 구획이 손상되어 자동 재주입을 보류했습니다. 복구 정보를 보존했습니다.');
             let active = fitItemsToCarrierLimits(room, carrierText, activePendingItems(p));
             const activeLogIds = new Set(active.filter(i => i.sourceSlotId === 'logSummary' || i.group === 'log-auto' || i.slotId === 'logSummary').map(i => i.slotId));
             p.items = (p.items || []).filter(i => !(i.sourceSlotId === 'logSummary' || i.group === 'log-auto' || i.slotId === 'logSummary') || activeLogIds.has(i.slotId));
@@ -23757,6 +24809,12 @@ ${dialogueText}`;
             }
           }
         },{label:'주입 무결성 확인'});
+        // The move queues its own operation, so it must start after the integrity check has left the queue.
+        if(carrierMissing&&state.routeEpoch===checkEpoch&&room.pending===p&&!rpcmCarrierStopped(room)){
+          try{await reanchorAfterResponse(room,latestAssistant,{...expectedHead,countTurn:false,reason:'carrier-missing'});}
+          // The block is on no message now, so the strip must not keep saying "주입 확인됨"; the next check retries.
+          catch(error){if(room.pending===p){p.verified=false;p.verifiedAt=null;savePendingBackup(room.chatId,p);renderModalIfOpen();}throw error;}
+        }
       } catch (e) { console.warn('[RP매니저] carrier verify/reapply failed:', room.chatId, e);if(manual)throw e; }
       return;
     }
@@ -23970,11 +25028,36 @@ function renderedContextScope(node) {
       acceptNode:node=>node.nodeType===Node.ELEMENT_NODE?(isManagerUiNode(node)?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_SKIP):NodeFilter.FILTER_ACCEPT
     });
   }
+  // 숨지 않고 글자로 나온 새 블록(안 닫힌 코드펜스 뒤 등)을 지운다. 마지막 표식과 글 끝이 같은 블록 요소일 때만 자른다
+  // (진짜 블록은 숨고 앞의 흉내만 글자로 보일 때 흉내 뒤 본문을 지우지 않기 위해).
+  function rpcmSanitizeContextDefinition(scope) {
+    const walker = renderedContextWalker(scope);
+    const parts = []; let joined = '', node;
+    while ((node = walker.nextNode())) {
+      if (node.nodeType !== Node.TEXT_NODE) continue;
+      parts.push({ node, start: joined.length, end: joined.length + node.nodeValue.length });
+      joined += node.nodeValue;
+    }
+    const start = joined.lastIndexOf(APP.contextMarker), shown = joined.trimEnd();
+    if (start < 0 || !shown.endsWith('"') || shown.length <= start + APP.contextMarker.length) return false;
+    const blockOf = offset => parts.find(part => offset < part.end)?.node.parentElement?.closest('p,pre,li,blockquote,td,th,h1,h2,h3,h4,h5,h6,div');
+    if (blockOf(start) !== blockOf(shown.length - 1)) return false;
+    // 표식 뒤에 줄바꿈 글자나 <br>이 있으면 정상 블록(한 줄)이 아니라 끊긴 흉내 뒤 대사 줄이다. 걸음꾼은 요소를 건너뛰므로 br은 따로 찾는다.
+    const firstNode = parts.find(part => start < part.end).node, lastNode = parts.find(part => shown.length - 1 < part.end).node;
+    if (joined.slice(start, shown.length).includes('\n')) return false;
+    if ([...scope.querySelectorAll('br')].some(br => (firstNode.compareDocumentPosition(br) & Node.DOCUMENT_POSITION_FOLLOWING) && (br.compareDocumentPosition(lastNode) & Node.DOCUMENT_POSITION_FOLLOWING))) return false;
+    for (const part of parts) {
+      if (part.end > start) part.node.nodeValue = part.node.nodeValue.slice(0, Math.max(0, start - part.start));
+    }
+    return true;
+  }
+
   function sanitizeRenderedContextBlocks(root = document.body) {
     if (!root || isManagerUiNode(root)) return;
     const walker = renderedContextWalker(root);
     const starts = [];
     const comments = [];
+    const scopes = new Set();
     let node;
     while ((node = walker.nextNode())) {
       const v = node.nodeValue || '';
@@ -23985,10 +25068,12 @@ function renderedContextScope(node) {
       }
       if (node.parentElement?.closest('#rpcm-overlay,#rpcm-toast-wrap,#rpcm-notice-popups,#rpcm-lib-dialog-backdrop')) continue;
       if (v.includes('RP_CONTEXT_MANAGER_START')) starts.push(node);
+      scopes.add(renderedContextScope(node));
     }
     // Markdown이 실제 HTML 주석으로 만든 경우에는 4만 자짜리 Comment 노드 자체를 제거합니다.
     comments.forEach(comment => comment.remove());
     for (const start of starts) sanitizeOneRenderedBlock(start);
+    for (const scope of scopes) rpcmSanitizeContextDefinition(scope);
   }
 
   function sanitizeRenderedContextSoon() {
@@ -24046,7 +25131,7 @@ function renderedContextScope(node) {
     if(!current()||!message||messageRoleOf(message)!=='assistant')throw new Error('방 또는 수정 대상이 바뀌었습니다.');
     rpcmAssertReviewedResponseIdle(message,chatId);
     const raw=messageTextOf(message),parts=splitReviewedResponse(raw);
-    if(parts.malformed||!parts.found)throw new Error('서버에서 완전한 주입 구간을 확인하지 못했습니다.');
+    if(parts.malformed||!parts.found){const error=new Error('서버에서 완전한 주입 구간을 확인하지 못했습니다.');error.code='RPCM_NATIVE_SOURCE_UNSPLIT';throw error;}
     return {chatId,messageId:String(messageId),original:parts.text,raw,suffix:parts.suffix,current};
   }
   // A verified server edit also updates Crack's current message store, so the
@@ -24093,12 +25178,14 @@ function renderedContextScope(node) {
   }
   // Native edit UI: edit verified server body only; preserve the hidden trailer on save.
   function createRpcmNativeContextMask({readSource=rpcmReadNativeEditorSource,saveBody=writeReviewedResponse,afterSave=(source,saved)=>{let refreshed=false;try{refreshed=rpcmRefreshCrackMessageView(source.chatId,source.messageId,saved.rawContent);}catch(error){console.warn('[RP Manager] 화면 저장소 갱신 실패',error);}notify(refreshed?'본문 저장 완료 · 화면에 반영했습니다.':'본문 저장 완료 · 화면이 이전 내용이면 새로고침해 주세요.','ok',7000);}}={}){
-    const sessions=new Map();let timer=null,observer=null,running=false;
+    const sessions=new Map(),released=new Set();let timer=null,observer=null,running=false;
     const properties=['height','min-height','max-height','overflow','display'];
     const showHint=(session,text)=>{if(session.hint.textContent!==text)session.hint.textContent=text;};
     const manager=el=>!!el?.closest?.('[id^="rpcm-"],[id^="wish-rpcore-"],#wish-rpcm-startup-status');
     const visible=el=>!!el?.getClientRects?.().length;
     const saveButton=el=>String(el?.closest?.('button,[role="button"]')?.textContent||'').replace(/\s/g,'')==='수정완료';
+    // 서버 원문을 나눌 수 없는 메시지는 원래 편집창을 되돌리고, 같은 방 진입 동안 다시 가리지 않는다(편집창 요소가 새로 생겨도 같다).
+    function releaseKey(editor){const host=editor.closest('[data-message-id],[data-message-group-id]');return `${host?.getAttribute('data-message-id')||host?.getAttribute('data-message-group-id')||''}|${state.routeEpoch}`;}
     function panelOf(editor){
       if(manager(editor)||editor.classList.contains('__chat_input_textarea'))return null;
       for(let p=editor.parentElement,depth=0;p&&depth<8;p=p.parentElement,depth++){
@@ -24110,12 +25197,20 @@ function renderedContextScope(node) {
     function projection(editor){
       const walker=document.createTreeWalker(editor,NodeFilter.SHOW_TEXT),parts=[];let node,text='';
       while((node=walker.nextNode())){parts.push({node,start:text.length,end:text.length+node.nodeValue.length});text+=node.nodeValue;}
-      const token='RP_CONTEXT_MANAGER_START',endToken='RP_CONTEXT_MANAGER_END';
-      const sMark=text.includes('<!--'+token)?'<!--'+token:token,eMark=text.includes(endToken+'-->')?endToken+'-->':endToken;
-      let start=text.indexOf(sMark);
-      const end=text.indexOf(eMark,start<0?0:start);if(start<0||end<start||text.indexOf(sMark,start+sMark.length)>=0||text.indexOf(eMark,end+eMark.length)>=0)return null;
-      const finish=end+eMark.length;
-      if(text.slice(finish).trim())return null;
+      // 블록 위치는 서버 원문 판정과 같은 분리기(splitReviewedResponse)로 찾는다. 분할 실패(없음·둘 이상·끝이 아님)는 투영 없음.
+      // 편집창 글은 문단 사이에 줄바꿈이 없으므로, 이어 붙인 글에서 못 찾으면 글 노드마다 줄을 바꾼 글로 다시 본다(k = 앞선 구분 줄바꿈 수).
+      let start=-1,block='';
+      for(const lined of parts.length>1?[false,true]:[false]){
+        const split=splitReviewedResponse(lined?parts.map(part=>part.node.nodeValue).join('\n'):text);
+        if(!split.found||split.malformed)continue;
+        // 닫는 줄은 블록과 한 덩어리로 숨긴다: 투영 경계를 닫는 줄 앞(본문 끝)에 둔다.
+        const lead=split.suffix.slice(0,split.suffix.indexOf(split.block)),closer=rpcmBlockClose(split.block);
+        const at=split.text.length+(closer&&lead.endsWith('\n'+closer+'\n\n')?0:split.suffix.length-split.suffix.replace(/^\s+/,'').length);let k=0;
+        if(lined)while(k+1<parts.length&&parts[k+1].start+k+1<=at)k++;
+        start=at-k;block=split.block;break;
+      }
+      if(start<0)return null;
+      if(block.startsWith(APP.contextMarker))return {start,text,tail:text.slice(start)};
       if(start>0&&text[start-1]==='\\')start--;
       let bodyEnd=start;while(bodyEnd>0&&/\s/.test(text[bodyEnd-1]))bodyEnd--;
       const point=(offset,next=false)=>{const part=parts.find(p=>next?offset<p.end:offset<=p.end);return part?{node:part.node,offset:Math.max(0,offset-part.start)}:{node:editor,offset:0};};
@@ -24154,7 +25249,7 @@ function renderedContextScope(node) {
     function beginBodyEdit(editor,panel){
       const hint=document.createElement('small');hint.id='rpcm-native-context-'+Math.random().toString(36).slice(2);hint.style.cssText='display:block;padding:4px 10px;color:inherit;font:12px/1.4 system-ui';hint.textContent='주입정보를 제외한 수정 본문을 확인하고 있습니다…';
       editor.parentElement.insertBefore(hint,editor);
-      const session={editor,panel,hint,source:null,proxy:null,busy:false,styles:Object.fromEntries(properties.map(prop=>[prop,{value:editor.style.getPropertyValue(prop),priority:editor.style.getPropertyPriority(prop)}])),listeners:[]};sessions.set(editor,session);
+      const session={editor,panel,hint,releaseKey:releaseKey(editor),source:null,proxy:null,busy:false,styles:Object.fromEntries(properties.map(prop=>[prop,{value:editor.style.getPropertyValue(prop),priority:editor.style.getPropertyPriority(prop)}])),listeners:[]};sessions.set(editor,session);
       // A separate button avoids native disabled/length validation state.
       // It keeps the site's cancel control and never invokes the native save handler.
       const nativeSave=[...panel.querySelectorAll('button,[role="button"]')].find(button=>visible(button)&&saveButton(button));
@@ -24205,7 +25300,7 @@ function renderedContextScope(node) {
           if(session.saveProxy)session.saveProxy.disabled=false;
           showHint(session,'주입정보 숨김 · 본문만 수정합니다. 수정 완료 시 주입정보를 보존해 저장합니다.');
           proxy.focus({preventScroll:true});
-        }catch(error){if(sessions.get(editor)===session){session.readError=String(error?.message||error);showHint(session,'원문 확인 실패: '+session.readError+' · 취소 후 다시 열어 주세요.');}}
+        }catch(error){if(sessions.get(editor)===session){if(error?.code==='RPCM_NATIVE_SOURCE_UNSPLIT'){released.add(session.releaseKey);restore(session);return;}session.readError=String(error?.message||error);showHint(session,'원문 확인 실패: '+session.readError+' · 취소 후 다시 열어 주세요.');}}
       })();
       return session;
     }
@@ -24217,7 +25312,7 @@ function renderedContextScope(node) {
         if(!visible(editor))continue;const panel=panelOf(editor);if(!panel)continue;
         const projected=projection(editor),raw=editor.textContent||'';
         const orphan=!raw.includes('RP_CONTEXT_MANAGER_START')&&raw.split('RP_CONTEXT_MANAGER_END').length===2&&!raw.slice(raw.indexOf('RP_CONTEXT_MANAGER_END')+'RP_CONTEXT_MANAGER_END'.length).replace(/^-->/,'').trim();
-        if(projected||orphan)beginBodyEdit(editor,panel);
+        if((projected||orphan)&&!released.has(releaseKey(editor)))beginBodyEdit(editor,panel);
       }
     }
     function queue(){if(running&&timer===null)timer=setTimeout(refresh,80);}
@@ -24411,8 +25506,10 @@ function renderedContextScope(node) {
   function openUnifiedApiSettingsDialog(room, mount = null) {
     return new Promise(resolve => {
       if (!mount) document.querySelector('#rpcm-api-settings-backdrop')?.remove();
-      let settings = loadAiSummarySettings();
+      let settings = aiFeatureSettings(loadAiSummarySettings(), 'summary');
       let provider = settings.provider;
+      let base=structuredClone(settings),modelDrafts={};
+      const useCommon=new Set();
       let semanticKeyDraft=readSemanticApiKey(),semanticResult=null,semanticBusy=false;
       let contextEnabledDraft=!!room.aiContextLogRerankEnabled,prefetchDraft=room.rpcmRecallPrefetchEnabled===true;
       let closed=false,testControl=null,testBusy=false;
@@ -24424,7 +25521,7 @@ function renderedContextScope(node) {
         const node=backdrop.querySelector('#rpcm-api-semantic-status');if(!node)return;
         node.dataset.state=kind;node.textContent=message;
       };
-      const draftSecrets = new Map(AI_SUMMARY_PROVIDERS.map(id => [id, readAiSecret(id)]));
+      const draftSecrets = new Map(AI_SUMMARY_PROVIDERS.map(id => [id, readAiSecret(id)])),initialSecrets=new Map(draftSecrets);
       const backdrop = mount || document.createElement('div');
       if (!mount) { backdrop.id = 'rpcm-api-settings-backdrop'; backdrop.className = 'rpcm-unified-api-backdrop'; document.body.appendChild(backdrop); }
       else mount.hidden=false;
@@ -24441,14 +25538,11 @@ function renderedContextScope(node) {
         const formProvider = provider;
         const secretEl = backdrop.querySelector('#rpcm-api-secret');
         if (secretEl) draftSecrets.set(formProvider, secretEl.value);
-        const featureModels = { ...(settings.featureModels || {}) };
         for (const feature of ['summary','timeline','context','itemFolder','utility']) {
           const control=backdrop.querySelector(`[data-api-feature-model="${feature}"]`);if(!control)continue;
-          const model = String(control.value || settings.models?.[formProvider] || AI_SUMMARY_PROVIDER_DEFAULTS[formProvider]?.model || '');
-          featureModels[feature] = { provider:formProvider, model };
+          const model=String(control.value||''),mine=modelDrafts[formProvider]||(modelDrafts[formProvider]={});
+          if(model&&model!==control.dataset.apiInitial)mine[feature]=model;else delete mine[feature];
         }
-        settings.featureModels = featureModels;
-        settings.models = { ...settings.models, [formProvider]:featureModels.summary?.model || settings.models?.[formProvider] || '' };
         const url = backdrop.querySelector('#rpcm-api-openai-url');
         const location = backdrop.querySelector('#rpcm-api-vertex-location');
         const project = backdrop.querySelector('#rpcm-api-vertex-project');
@@ -24468,13 +25562,12 @@ function renderedContextScope(node) {
         const beforeContext=room.aiContextLogRerankEnabled,beforePrefetch=room.rpcmRecallPrefetchEnabled;
         room.aiContextLogRerankEnabled=contextEnabledDraft;room.rpcmRecallPrefetchEnabled=prefetchDraft;
         try{
-          settings = saveAiSummarySettings(settings);
-          // 빈 draft 값 때문에 이미 저장된 인증정보가 삭제되지 않도록 보호합니다.
+          const patch=aiUnifiedSettingsPatch({base,provider,drafts:modelDrafts,common:useCommon,fields:settings});
+          if(Object.keys(patch).length)saveAiSummarySettings(patch);
           // 인증정보 삭제는 별도 UI가 생기기 전까지 자동으로 수행하지 않습니다.
-          for (const [id, value] of draftSecrets) {
-            if (String(value || '').trim()) writeAiSecretChecked(id, value);
-          }
-          await saveRoom(room);
+          aiSaveChangedSecrets(draftSecrets,initialSecrets);
+          settings=aiFeatureSettings(loadAiSummarySettings(),'summary');base=structuredClone(settings);provider=settings.provider;modelDrafts={};useCommon.clear();
+          if(beforeContext!==contextEnabledDraft||beforePrefetch!==prefetchDraft)await saveRoom(room);
         }catch(error){
           if(room.aiContextLogRerankEnabled===contextEnabledDraft)room.aiContextLogRerankEnabled=beforeContext;
           if(room.rpcmRecallPrefetchEnabled===prefetchDraft)room.rpcmRecallPrefetchEnabled=beforePrefetch;
@@ -24486,19 +25579,21 @@ function renderedContextScope(node) {
         const models = AI_SUMMARY_PROVIDER_MODELS[provider] || [];
         const modelOptions = selected => {
           const fallback = AI_SUMMARY_PROVIDER_DEFAULTS[provider]?.model || models[0]?.value || '';
-          const safeSelected = models.some(item => item.value === selected) ? selected : fallback;
-          return models.map(item => `<option value="${esc(item.value)}" ${item.value === safeSelected ? 'selected' : ''}>${esc(item.label)}</option>`).join('');
+          const safeSelected = selected || fallback;
+          const listed = models.some(item => item.value === safeSelected) ? models : [{ value:safeSelected, label:safeSelected }, ...models];
+          return listed.map(item => `<option value="${esc(item.value)}" ${item.value === safeSelected ? 'selected' : ''}>${esc(item.label)}</option>`).join('');
         };
         const featureRow = (feature, description) => {
-          const featureSetting = settings.featureModels?.[feature];
-          const selected = featureSetting?.provider === provider
-            ? String(featureSetting.model || '')
-            : String(settings.models?.[provider] || AI_SUMMARY_PROVIDER_DEFAULTS[provider]?.model || models[0]?.value || '');
+          const featureSetting = base.featureModels?.[feature];
+          const initial = aiUnifiedShownModel(base, provider, feature) || models[0]?.value || '';
+          const selected = modelDrafts[provider]?.[feature] ?? (useCommon.has(feature) ? (modelDrafts[provider]?.summary ?? aiUnifiedShownModel(base, provider, 'summary')) : initial);
+          const separate = provider === base.provider && !useCommon.has(feature) && !modelDrafts[provider]?.[feature] && featureSetting && featureSetting.provider !== provider;
+          const current = separate ? `<small>현재 연결 · ${esc(AI_SUMMARY_PROVIDER_DEFAULTS[featureSetting.provider]?.label || featureSetting.provider)} / ${esc(featureSetting.model)} <button type="button" class="rpcm-ai-btn" data-api-use-common="${feature}">공통 연결 사용</button></small>` : '';
           const status = aiFeatureCurrentStatus(settings, feature, provider, selected);
           const modelControl = provider === 'openai'
-            ? `<input data-api-feature-model="${feature}" list="rpcm-openai-model-list" value="${esc(selected)}" placeholder="모델 ID 직접 입력">`
-            : `<select data-api-feature-model="${feature}">${modelOptions(selected)}</select>`;
-          return `<div class="rpcm-api-feature-row"><div><strong>${esc(aiFeatureStatusLabel(feature))}</strong><small>${esc(description)}</small></div>${modelControl}<div class="rpcm-api-feature-status">${statusText(feature === 'context' && !contextEnabledDraft ? { state:'off' } : status)}<span data-rpcm-ai-wait="${feature}"></span></div></div>`;
+            ? `<input data-api-feature-model="${feature}" data-api-initial="${esc(initial)}" list="rpcm-openai-model-list" value="${esc(selected)}" placeholder="모델 ID 직접 입력">`
+            : `<select data-api-feature-model="${feature}" data-api-initial="${esc(initial)}">${modelOptions(selected)}</select>`;
+          return `<div class="rpcm-api-feature-row"><div><strong>${esc(aiFeatureStatusLabel(feature))}</strong><small>${esc(description)}</small>${current}</div>${modelControl}<div class="rpcm-api-feature-status">${statusText(feature === 'context' && !contextEnabledDraft ? { state:'off' } : status)}<span data-rpcm-ai-wait="${feature}"></span></div></div>`;
         };
         const refiner=responseRefinerConnectionInfo();
         const refinerStatus=settings.featureStatus?.responseRefiner;
@@ -24526,6 +25621,8 @@ function renderedContextScope(node) {
       const finish = value => {if(closed)return;closed=true;stopTest();if(mount){mount.replaceChildren();mount.hidden=true;}else backdrop.remove();resolve(value);};
       backdrop.addEventListener('click', async event => {
         if (event.target === backdrop) { finish(false); return; }
+        const common = event.target.closest('[data-api-use-common]')?.dataset.apiUseCommon;
+        if (common) { if(testBusy)return; rememberForm(); delete modelDrafts[provider]?.[common]; useCommon.add(common); render(); return; }
         const action = event.target.closest('[data-api-act]')?.dataset.apiAct;
         if (!action) return;
         if (action === 'close') { finish(false); return; }
@@ -24602,8 +25699,9 @@ function renderedContextScope(node) {
 
   function openAiSummaryDialog(room) {
     document.querySelector('#rpcm-ai-backdrop')?.remove();
-    const settings = loadAiSummarySettings();
-    const draftSecrets = new Map(AI_SUMMARY_PROVIDERS.map(id => [id, readAiSecret(id)]));
+    const settings = aiFeatureSettings(loadAiSummarySettings(), 'summary');
+    const draftSecrets = new Map(AI_SUMMARY_PROVIDERS.map(id => [id, readAiSecret(id)])),initialSecrets=new Map(draftSecrets);
+    let openedConnection=structuredClone(settings);
     let currentProvider = settings.provider;
     const savedDraft = room.aiSummaryDraft && typeof room.aiSummaryDraft === 'object' ? room.aiSummaryDraft : null;
     let generatedDraft = savedDraft && (String(savedDraft.logSummary || '') || String(savedDraft.currentState || '')) ? {
@@ -25098,12 +26196,10 @@ function renderedContextScope(node) {
       settings.preferUnprocessed = $('#rpcm-ai-new-only').checked;
       settings.targets = { logSummary:$('#rpcm-ai-target-log').checked, currentState:$('#rpcm-ai-target-state').checked };
       if (persist) {
-        settings.featureModels = { ...(loadAiSummarySettings().featureModels || {}), summary:{ provider:settings.provider, model:String(settings.models?.[settings.provider] || '') } };
-        saveAiSummarySettings(settings);
+        saveAiSummarySettings(aiChangedDialogFields(openedConnection, settings, 'summary', ['turnCount','preferUnprocessed','targets']));
+        openedConnection=structuredClone(settings);
         // AI 요약 창도 빈 캐시값으로 기존 인증정보를 지우지 않습니다.
-        for (const [id, value] of draftSecrets) {
-          if (String(value || '').trim()) writeAiSecretChecked(id, value);
-        }
+        aiSaveChangedSecrets(draftSecrets,initialSecrets);
       }
       return settings;
     };
@@ -25415,7 +26511,7 @@ function renderedContextScope(node) {
         setTurnCount(0);
         settings.turnCount = 0;
         settings.targets = { logSummary:!!$('#rpcm-ai-target-log').checked, currentState:!!$('#rpcm-ai-target-state').checked };
-        saveAiSummarySettings(settings);
+        saveAiSummarySettings({ turnCount:settings.turnCount, preferUnprocessed:settings.preferUnprocessed, targets:settings.targets });
         inputPreviewTurns = null;
         refreshResumeInfo();
         await refreshResumeProgress();
@@ -25561,7 +26657,7 @@ function renderedContextScope(node) {
           settings.turnCount = 0;
           settings.preferUnprocessed = true;
           $('#rpcm-ai-new-only').checked = true;
-          saveAiSummarySettings(settings);
+          saveAiSummarySettings({ turnCount:settings.turnCount, preferUnprocessed:settings.preferUnprocessed, targets:settings.targets });
         }
         await persistGeneratedDraft();
         draftDurablySaved = true;
@@ -30383,6 +31479,78 @@ Existing REF must come from this packet. NEW REF are temporary, and a NEW_P pack
     return serializeStoryTimelineRefMaster(timelineRun.masterSnapshot, timelineRun, true);
   }
 
+  // DELTA 패킷 전용: 같은 key의 인지 카드를 knowledgeGroup 한 줄로 묶는다(입력 줄이기). 방 데이터는 읽지도 바꾸지도 않는다.
+  // shortcut: 내보내기 행은 9개 공통 필드(knownPart 포함)를 가진다고 본다. knownPart 유무가 카드마다 섞인 key는 묶지 않는다. 형식이 바뀌면 함께 고친다.
+  function personPacketExistingText(existingText) {
+    const COMMON = ['knownPart', 'fact', 'actualFact', 'evidence', 'hiddenFrom', 'concealmentNote', 'concealments', 'category', 'inject'];
+    const lines = String(existingText).split('\n');
+    const rows = lines.map(line => {
+      if (!line.startsWith('{')) return null;
+      let row;
+      try { row = JSON.parse(line); } catch (_) { return null; }
+      return row && row.type === 'knowledge' && KNOWLEDGE_STATUSES.includes(row.status) && String(row.key || '') !== '' && String(row.id || '') !== '' ? row : null;
+    });
+    const byKey = new Map();
+    rows.forEach((row, i) => { if (row) { const k = String(row.key); if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(i); } });
+    const name = value => String(value || '').trim().toLocaleLowerCase('ko-KR');
+    const sig = row => JSON.stringify(COMMON.map(k => row[k]));
+    const out = lines.slice(), drop = new Set();
+    for (const idx of byKey.values()) {
+      if (idx.length < 2) continue;
+      const persons = idx.map(i => name(rows[i].person));
+      if (new Set(persons).size !== persons.length) continue;
+      if (new Set(idx.map(i => 'knownPart' in rows[i])).size > 1) continue;
+      const baseIdx = idx.find(i => rows[i].status !== 'mistaken' && !rows[i].knownPart);
+      if (baseIdx === undefined) continue;
+      const base = rows[baseIdx], baseSig = sig(base), status = Object.create(null), exceptions = [];
+      for (const i of idx) {
+        const r = rows[i];
+        if (r.status === 'mistaken' || sig(r) !== baseSig) {
+          const ex = { id: r.id, person: r.person, status: r.status };
+          for (const k of COMMON) if (JSON.stringify(r[k]) !== JSON.stringify(base[k])) ex[k] = r[k];
+          exceptions.push(ex);
+        } else (status[r.status] || (status[r.status] = Object.create(null)))[r.person] = r.id;
+      }
+      const group = { type: 'knowledgeGroup', key: base.key };
+      for (const k of COMMON) group[k] = base[k];
+      group.status = status;
+      if (exceptions.length) group.exceptions = exceptions;
+      out[idx[0]] = JSON.stringify(group);
+      idx.slice(1).forEach(i => drop.add(i));
+    }
+    return out.filter((_, i) => !drop.has(i)).join('\n');
+  }
+
+  function personPacketOmitEmpty(existingText) {
+    // 빈 문자열·빈 목록 칸만 뺀다. 가져오기 검사가 요구하는 필수 칸과 식별 칸은 비어도 남긴다.
+    const KEEP = ['op', 'type', 'id', 'person', 'target'], REQ = PERSON_DELTA_REQUIRED_FIELDS;
+    const strip = (value, required) => {
+      if (Array.isArray(value)) return value.map(item => strip(item, required));
+      if (!value || typeof value !== 'object') return value;
+      const out = {};
+      for (const [key, item] of Object.entries(value)) {
+        if ((item === '' || (Array.isArray(item) && item.length === 0)) && !KEEP.includes(key) && !required.includes(key)) continue;
+        // 묶음 예외는 기준과 다른 칸만 담으므로 빈 값도 "다름"이다. 빼면 기준 값을 물려받은 것으로 읽힌다.
+        out[key] = key === 'exceptions' ? item : strip(item, []);
+      }
+      return out;
+    };
+    const requiredOf = row => !row.type ? [] : row.type === 'knowledge' || row.type === 'knowledgeGroup' ? REQ.knowledge : row.type === 'speech' ? REQ.speech : REQ.other;
+    return String(existingText).split('\n').map(line => {
+      if (!line.startsWith('{')) return line;
+      let row;
+      try { row = JSON.parse(line); } catch (_) { return line; }
+      return row && typeof row === 'object' && !Array.isArray(row) ? JSON.stringify(strip(row, requiredOf(row))) : line;
+    }).join('\n');
+  }
+
+  function personPacketCardIndexText(rows) {
+    // 거의 모든 행이 같은 기본값이라 기본값 칸은 빼고, 빠진 칸이 무엇인지 한 줄로 알린다.
+    const DEFAULTS = {target:'',lifecycle:'active',locked:false,inject:true,hiddenInView:false,deletedPerson:false};
+    const slim = rows.map(row => Object.fromEntries(Object.entries(row).filter(([key, value]) => !(key in DEFAULTS) || value !== DEFAULTS[key])));
+    return '생략한 칸은 기본값입니다: target 빈 문자열, lifecycle active, locked false, inject true, hiddenInView false, deletedPerson false.\n' + JSON.stringify(slim);
+  }
+
 function rpcmUnknownKnowledgeMatches(room,raw){
   if(!room||!raw||raw.type!=='knowledge'||raw.op!=='upsert'||KNOWLEDGE_STATUSES.includes(raw.status))return false;
   const same=(a,b)=>{if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;const keys=Object.keys(a).sort(),other=Object.keys(b).sort();return keys.length===other.length&&keys.every((key,i)=>key===other[i]&&same(a[key],b[key]));};
@@ -30390,9 +31558,10 @@ function rpcmUnknownKnowledgeMatches(room,raw){
   return exported.some(row=>!KNOWLEDGE_STATUSES.includes(row.status)&&same(row,raw));
 }
 function rpcmAssertPreservedUnknown(room,entry){if(!rpcmUnknownKnowledgeMatches(room,entry.preservedUnknownRow))throw new Error('미지원 인지 상태는 기존 카드와 완전히 같은 내보내기 행으로만 보존할 수 있습니다. 변경된 카드는 유지했습니다.');}
-function rpcmRestorePendingBranchItems(candidate,entry){
+function rpcmRestorePendingBranchItems(candidate,entry,room){
   if(!candidate.pending||!rpcmBranchAreas(entry.scope).some(area=>['importantItems','currentState'].includes(area)))return;
-  const before=new Set(entry.before.slots.map(row=>String(row.slot.id))),removed=new Set(entry.after.slots.filter(row=>!before.has(String(row.slot.id))).map(row=>String(row.slot.id)));
+  // 복원 가능한 상태에서는 현재 방의 해당 영역이 적용 후와 같다. candidate는 이미 되돌려져 있어 room에서 읽는다.
+  const before=new Set(entry.before.slots.map(row=>String(row.slot.id))),removed=new Set(rpcmBranchPayload(room,entry.scope).slots.filter(row=>!before.has(String(row.slot.id))).map(row=>String(row.slot.id)));
   if(!removed.size)return;
   const pending=candidate.pending;
   // Preserve the verified server snapshot/context until guarded sync succeeds.
@@ -30580,7 +31749,11 @@ function rpcmBranchPayloadValid(scope,payload){
   const allowed=['cursor','baseline','appliedAt','lastAppliedStart','lastAppliedEnd','lastAttemptKey','lastCheckedStart','lastCheckedEnd','checkedAt','checkedSourceHash','checkedResultHash','lastCheckNoChange'];
   return payload.ai&&typeof payload.ai==='object'&&!Array.isArray(payload.ai)&&Object.entries(payload.ai).every(([area,row])=>rpcmBranchAreas(scope).includes(area)&&row&&row.values&&Object.keys(row.values).every(key=>allowed.includes(key)))&&(payload.checkpoint===null||payload.checkpoint&&typeof payload.checkpoint==='object'&&!Array.isArray(payload.checkpoint));
 }
-function rpcmBranchEntryValid(entry){return entry&&entry.version===1&&/^BR_[a-z0-9_]+$/i.test(String(entry.id||''))&&entry.basis&&Number.isInteger(entry.basis.turnCount)&&entry.basis.turnCount>0&&typeof entry.basis.firstKey==='string'&&typeof entry.basis.lastKey==='string'&&/^[a-f0-9]{64}$/.test(String(entry.basis.sha256||''))&&rpcmBranchPayloadValid(entry.scope,entry.before)&&rpcmBranchPayloadValid(entry.scope,entry.after);}
+function rpcmBranchEntryValid(entry){return entry&&entry.version===1&&/^BR_[a-z0-9_]+$/i.test(String(entry.id||''))&&entry.basis&&Number.isInteger(entry.basis.turnCount)&&entry.basis.turnCount>0&&typeof entry.basis.firstKey==='string'&&typeof entry.basis.lastKey==='string'&&/^[a-f0-9]{64}$/.test(String(entry.basis.sha256||''))&&rpcmBranchPayloadValid(entry.scope,entry.before)&&(typeof entry.afterHash==='string'?/^[a-f0-9]{64}$/.test(entry.afterHash):rpcmBranchPayloadValid(entry.scope,entry.after));}
+async function rpcmAfterMatches(currentText,entry){
+  // 새 기록은 적용 후 영역의 지문만 갖고, 옛 기록은 전체 사본을 갖는다. 둘 다 읽는다.
+  return typeof entry.afterHash==='string'?await fullRebuildSha256(currentText)===entry.afterHash:currentText===JSON.stringify(entry.after);
+}
 function rpcmBranchPayload(room,scope){
   const fields={};
   for(const field of rpcmBranchScopeFields(scope))fields[field]={present:Object.prototype.hasOwnProperty.call(room,field),value:structuredClone(room[field])};
@@ -30596,14 +31769,14 @@ function rpcmRestoreBranchPayload(room,scope,payload){
   for(const [area,record] of Object.entries(payload.ai||{})){const row=aiMemoryConfig(room).areas[area];for(const key of ['cursor','baseline','appliedAt','lastAppliedStart','lastAppliedEnd','lastAttemptKey','lastCheckedStart','lastCheckedEnd','checkedAt','checkedSourceHash','checkedResultHash','lastCheckNoChange'])delete row[key];Object.assign(row,structuredClone(record.values),{draft:null,status:'분기 복원 · 원문 재검토 필요',error:''});room.aiMemorySourceAnchors||={};if(record.anchor)room.aiMemorySourceAnchors[area]=structuredClone(record.anchor);else delete room.aiMemorySourceAnchors[area];}
 }
 async function rpcmAttachBranchReceipt(candidate,room,scope,turns,kind){
-  const before=rpcmBranchPayload(room,scope),after=rpcmBranchPayload(candidate,scope);if(JSON.stringify(before)===JSON.stringify(after))return;
+  const before=rpcmBranchPayload(room,scope),afterText=JSON.stringify(rpcmBranchPayload(candidate,scope));if(JSON.stringify(before)===afterText)return;
   const source=(turns||[]).map(row=>Array.isArray(row)?[String(row[0]),String(row[1])]:[String(row.key),String(row.text)]);if(!source.length)return;
-  const entry={version:1,id:'BR_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2),scope,kind,at:nowIso(),roomId:String(room.chatId),chatId:String(apiChatIdOf(room)),timeline:activeLogTimelineLabel(room),basis:{firstKey:source[0][0],lastKey:source.at(-1)[0],turnCount:source.length,sha256:await fullRebuildSha256(JSON.stringify(source))},before,after};
-  let records=[...(candidate.chimeraBranchReceiptsV1||[]),entry].slice(-12);
+  const entry={version:1,id:'BR_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2),scope,kind,at:nowIso(),roomId:String(room.chatId),chatId:String(apiChatIdOf(room)),timeline:activeLogTimelineLabel(room),basis:{firstKey:source[0][0],lastKey:source.at(-1)[0],turnCount:source.length,sha256:await fullRebuildSha256(JSON.stringify(source))},before,afterHash:await fullRebuildSha256(afterText)};
+  let records=rpcmBranchReceiptsTrim([...(candidate.chimeraBranchReceiptsV1||[]),entry]);
   // Bounded recovery copies only. No canonical fact/card is pruned.
-  while(records.length&&utf8ByteLength(JSON.stringify(records))>8*1024*1024)records.shift();
+  while(records.length&&utf8ByteLength(JSON.stringify(records))>RPCM_BRANCH_RECEIPT_MAX_BYTES)records.shift();
   candidate.chimeraBranchReceiptsV1=records;
-  if(!records.some(row=>row.id===entry.id))candidate.chimeraBranchReceiptNotice='적용 자료가 커서 8MiB 복원 사본 범위를 넘었습니다. 적용 전 백업을 사용하세요.';
+  if(!records.some(row=>row.id===entry.id))candidate.chimeraBranchReceiptNotice='적용 자료가 커서 3MiB 복원 사본 범위를 넘었습니다. 적용 전 백업을 사용하세요.';
 }
 async function rpcmBranchCandidates(room,turns){
   const rows=turns.map(turn=>[String(turn.key),String(turn.text)]),positions=new Map(rows.map((row,index)=>[row[0],index])),result=[];
@@ -30613,11 +31786,15 @@ async function rpcmBranchCandidates(room,turns){
     const first=positions.get(entry.basis.firstKey),last=positions.get(entry.basis.lastKey),slice=first!==undefined&&last!==undefined&&last>=first?rows.slice(first,last+1):[];
     const sourceChanged=slice.length!==entry.basis.turnCount||await fullRebuildSha256(JSON.stringify(slice))!==entry.basis.sha256;
     const overlapping=(room.chimeraBranchReceiptsV1||[]).filter(row=>rpcmBranchEntryValid(row)&&row.roomId===entry.roomId&&row.chatId===entry.chatId&&row.timeline===entry.timeline&&rpcmBranchAreas(row.scope).some(area=>rpcmBranchAreas(entry.scope).includes(area)));
-    const latest=overlapping.at(-1)?.id===entry.id,unchanged=JSON.stringify(rpcmBranchPayload(room,entry.scope))===JSON.stringify(entry.after),sameTimeline=activeLogTimelineLabel(room)===entry.timeline;
+    const latest=overlapping.at(-1)?.id===entry.id,unchanged=await rpcmAfterMatches(JSON.stringify(rpcmBranchPayload(room,entry.scope)),entry),sameTimeline=activeLogTimelineLabel(room)===entry.timeline;
     const busy=rpcmBranchAreas(entry.scope).some(area=>room.aiMemoryAutomation?.areas?.[area]?.draft)||['waiting-result','verifying'].includes(room.manualPendingJobs?.[rpcmBranchTask(entry.scope)]?.status);
-    result.push({entry,sourceChanged,canRestore:sourceChanged&&latest&&unchanged&&sameTimeline&&!busy,reason:!sourceChanged?'근거 유지':!latest?'더 최근 적용 기록이 있음':!unchanged?'적용 후 편집·잠금·삭제·기준점 변경 보존':!sameTimeline?'다른 시간선':busy?'검토 작업 진행 중':'원문 변경 · 복원 후보'});
+    result.push({entry,sourceChanged,unchanged,canRestore:sourceChanged&&latest&&unchanged&&sameTimeline&&!busy,reason:!sourceChanged?'근거 유지':!latest?'더 최근 적용 기록이 있음':!unchanged?'적용 후 편집·잠금·삭제·기준점 변경 보존':!sameTimeline?'다른 시간선':busy?'검토 작업 진행 중':'원문 변경 · 복원 후보'});
   }
   return result.reverse();
+}
+function rpcmBranchAppliedView(room,row){
+  if(typeof row.entry.afterHash!=='string')return {value:row.entry.after,label:'현재 적용본'};
+  return {value:rpcmBranchPayload(room,row.entry.scope),label:row.unchanged?'현재 적용본':'현재(수동 변경 포함)'};
 }
 async function rpcmRestoreBranchCandidate(room,id,control=null){
   if(state.currentRoom!==room||state.saveStatus==='saving'||state.saveStatus==='error')throw new Error('현재 방의 저장 완료 후 복원해 주세요.');
@@ -30626,7 +31803,7 @@ async function rpcmRestoreBranchCandidate(room,id,control=null){
   if(state.currentRoom!==room||state.routeEpoch!==epoch||JSON.stringify(room)!==base)throw new Error('후보 확인 중 수동 변경이 있어 복원하지 않았습니다.');
   if(!choice?.canRestore)throw new Error(choice?.reason||'복원 후보가 바뀌었습니다.');
   const stored=await readManualStoredRoom(room);if(JSON.stringify(room)!==base||JSON.stringify(stored)!==base)throw new Error('저장본이 바뀌었습니다. 다시 검토해 주세요.');
-  const candidate=JSON.parse(base),entry=structuredClone(choice.entry);rpcmRestoreBranchPayload(candidate,entry.scope,entry.before);rpcmRestorePendingBranchItems(candidate,entry);
+  const candidate=JSON.parse(base),entry=structuredClone(choice.entry);rpcmRestoreBranchPayload(candidate,entry.scope,entry.before);rpcmRestorePendingBranchItems(candidate,entry,room);
   candidate.chimeraBranchReceiptsV1=(candidate.chimeraBranchReceiptsV1||[]).filter(row=>!row||row.id!==id);
   candidate.chimeraBranchLastRestore={id,scope:entry.scope,at:nowIso(),requiresReview:true};candidate.updatedAt=nowIso();
   const task=rpcmBranchTask(entry.scope);await stampVerifiedResult(candidate,task,'branch-restore');
@@ -30653,7 +31830,7 @@ async function rpcmOpenBranchReview(room){
   const {panel,backdrop}=rpcmFeatureDialog('분기 영향·복원 후보'),status=document.createElement('p');status.textContent='현재 원문을 확인하는 중…';panel.appendChild(status);
   const control=rpcmCreateHistoryControl(),close=()=>{control.cancel();backdrop.remove();};panel.querySelector('button').onclick=close;backdrop.onclick=event=>{if(event.target===backdrop)close();};backdrop.addEventListener('keydown',event=>{if(event.key==='Escape')close();});
   try{const turns=await loadManualCompletedTurns(room,{finalFresh:true,control,onProgress:p=>{if(backdrop.isConnected)status.textContent='원문 '+Number(p.messages||0).toLocaleString('ko-KR')+'개 · '+Number(p.pages||0)+'페이지 확인 중…';}});if(!backdrop.isConnected||state.currentRoom!==room)return;const candidates=await rpcmBranchCandidates(room,turns);status.textContent=candidates.length?'근거 변경과 이후 편집을 구별했습니다. 복원 후에는 원문을 다시 검토하세요.':'이 버전에서 적용하며 기록한 복원 사본이 없습니다. 옛 기억은 추정으로 되돌리지 않습니다.';
-    for(const row of candidates){const item=document.createElement('details'),summary=document.createElement('summary');summary.textContent=row.entry.scope+' · '+row.entry.at+' · '+row.reason;item.appendChild(summary);const details=document.createElement('pre');details.style.cssText='white-space:pre-wrap;max-height:36vh;overflow:auto';details.textContent='현재 적용본\n'+JSON.stringify(row.entry.after,null,2)+'\n\n복원 후보\n'+JSON.stringify(row.entry.before,null,2);item.appendChild(details);const button=document.createElement('button');button.textContent='이 영역의 직전 상태 복원';button.disabled=!row.canRestore;button.onclick=async()=>{button.disabled=true;try{await rpcmRestoreBranchCandidate(room,row.entry.id,control);backdrop.remove();notify('선택 영역 복원 완료 · 원문 재검토 필요','success');}catch(error){status.textContent=error.message;}};item.appendChild(button);panel.appendChild(item);}
+    for(const row of candidates){const item=document.createElement('details'),summary=document.createElement('summary');summary.textContent=row.entry.scope+' · '+row.entry.at+' · '+row.reason;item.appendChild(summary);const details=document.createElement('pre');details.style.cssText='white-space:pre-wrap;max-height:36vh;overflow:auto';const applied=rpcmBranchAppliedView(room,row);details.textContent=applied.label+'\n'+JSON.stringify(applied.value,null,2)+'\n\n복원 후보\n'+JSON.stringify(row.entry.before,null,2);item.appendChild(details);const button=document.createElement('button');button.textContent='이 영역의 직전 상태 복원';button.disabled=!row.canRestore;button.onclick=async()=>{button.disabled=true;try{await rpcmRestoreBranchCandidate(room,row.entry.id,control);backdrop.remove();notify('선택 영역 복원 완료 · 원문 재검토 필요','success');}catch(error){status.textContent=error.message;}};item.appendChild(button);panel.appendChild(item);}
   }catch(error){status.textContent='원문 확인 실패: '+error.message;}
 }
 function rpcmRenderContinuityTools(overlay,room){
@@ -30664,7 +31841,7 @@ function rpcmRenderContinuityTools(overlay,room){
     const line=document.createElement('label');line.style.cssText='display:block;padding:6px';const input=document.createElement('input');input.type='checkbox';input.checked=config[key];line.append(input,document.createTextNode(' '+label));card.appendChild(line);input.onchange=async()=>{const existed=Object.prototype.hasOwnProperty.call(room.chimeraFeaturesV1||{},key),previous=room.chimeraFeaturesV1?.[key],chosen=input.checked;room.chimeraFeaturesV1={...(room.chimeraFeaturesV1||{}),[key]:chosen};input.disabled=true;try{if(state.currentRoom!==room)throw new Error('현재 방이 바뀌었습니다.');await saveRoom(room);}catch(error){if(room.chimeraFeaturesV1?.[key]===chosen){if(existed)room.chimeraFeaturesV1[key]=previous;else delete room.chimeraFeaturesV1[key];}input.checked=!chosen;notify(error.message,'error');}finally{input.disabled=false;}};
   }
   for(const [label,action] of [['분기 영향·복원 후보 확인',()=>rpcmOpenBranchReview(room)],['타임라인 차트 열기',()=>rpcmOpenTimelineChart(room)],['회상 비교 결과 보기',()=>{const row=rpcmRecallComparisons.get(room),dialog=rpcmFeatureDialog('회상 비교 · 선택에는 미반영'),text=document.createElement('pre');text.style.whiteSpace='pre-wrap';text.textContent=row?'추가 후보\n'+row.added.map(item=>item.title).join('\n')+'\n\n빠지는 후보\n'+row.removed.map(item=>item.title).join('\n'):'비교 기록이 없습니다. 비교 설정을 켠 뒤 다음 회상 계산에서 기록합니다.';dialog.panel.appendChild(text);}]]){const button=document.createElement('button');button.type='button';button.textContent=label;button.onclick=action;card.appendChild(button);}
-  const note=document.createElement('p');note.textContent='RP 메모는 남는 전송 공간에만 붙습니다. 복원 사본은 최대 12개·8MiB이며 기억 원본은 정리하지 않습니다.';card.appendChild(note);host.appendChild(card);
+  const note=document.createElement('p');note.textContent='RP 메모는 남는 전송 공간에만 붙습니다. 복원 사본은 영역·시간선마다 최근 '+RPCM_BRANCH_RECEIPT_KEEP_PER_SCOPE+'개, 방마다 최대 6개·3MiB이며 기억 원본은 정리하지 않습니다.';card.appendChild(note);host.appendChild(card);
   const timeline=overlay.querySelector('#rpcm-section-timeline');if(timeline){const button=document.createElement('button');button.type='button';button.textContent='타임라인 차트';button.onclick=()=>rpcmOpenTimelineChart(room);timeline.prepend(button);}
 }
 
@@ -30703,6 +31880,9 @@ function rpcmRenderContinuityTools(overlay,room){
     return 'DELTA';
   }
 
+  // 증분 upsert 가져오기 검사와 패킷의 빈 칸 생략이 같은 필수 칸 목록을 쓴다.
+  const PERSON_DELTA_REQUIRED_FIELDS = {knowledge:['status','fact','actualFact','hiddenFrom','concealmentNote','concealments','category'],speech:['address','tone','context'],other:['official','stance','conflict','trajectory','graph']};
+
   function manualValidatePersonDelta(room,draft,raw,parsed) {
     if(draft.personOutputMode!=='DELTA')return;
     if(!manualPersonStableIndex(room))throw new Error('증분 갱신의 기존 카드 ID가 비어 있거나 중복됐습니다.');
@@ -30711,8 +31891,7 @@ function rpcmRenderContinuityTools(overlay,room){
     for(let i=0;i<parsed.records.length;i++){
       const entry=parsed.records[i],source=JSON.parse(lines[i]);
       if(entry.op!=='upsert')continue;
-      const required=entry.type==='knowledge'?['status','fact','actualFact','hiddenFrom','concealmentNote','concealments','category']
-        :entry.type==='speech'?['address','tone','context']:['official','stance','conflict','trajectory','graph'];
+      const required=entry.type==='knowledge'?PERSON_DELTA_REQUIRED_FIELDS.knowledge:entry.type==='speech'?PERSON_DELTA_REQUIRED_FIELDS.speech:PERSON_DELTA_REQUIRED_FIELDS.other;
       if(required.some(key=>!Object.hasOwn(source,key)))throw manualPersonRecordError(entry,`${entry.person}: 증분 upsert에는 ${required.join(', ')} 전체 필드가 필요합니다. 일부 필드만 보내면 기존 세부정보를 잃을 수 있습니다.`);
     }
   }
@@ -30749,8 +31928,8 @@ function rpcmRenderContinuityTools(overlay,room){
     return '[TIMELINE] 안에 기존 REF와 신규 REF=NEW를 포함한 전체 카드 배열을 출력합니다. 잠금 카드는 바꾸지 않습니다.';
   }
   function rpcmLegacyPersonOutputContract(task, personOutputMode = 'FULL') {
-    if (task === 'personInfo' && personOutputMode === 'DELTA') return 'PERSON_OUTPUT_MODE=DELTA. 인물정보 출력 범위만 이번 계약을 따릅니다. GUIDE의 사실·사건·표현·세부조건·강제도 보존 규칙은 그대로 적용합니다. GUIDE의 전체 카드 출력은 이번 갱신으로 영향받는 카드의 완성된 전체 필드 출력으로 한정하며, 전체 저장본은 기존 카드와 이번 결과를 병합해 유지합니다. [[WISH_PERSON_V1]] 표식 한 쌍 사이에 신규·실제 변경·근거가 확인된 종료 카드만 한 줄 JSONL로 출력합니다. 변경이 없으면 표식 사이를 비웁니다. 출력하지 않은 기존 카드는 삭제·종료·변경 대상이 아닙니다. PERSON_CARD_INDEX는 식별용이며 EXISTING_RESULT와 REFERENCE_DATA의 전체 사실을 함께 참조합니다. 기존 카드는 정확한 id/type/person/target을 유지하고 신규 카드는 id를 생략합니다. upsert는 부분 필드 패치가 아닌 완성된 카드입니다: knowledge는 status,fact,actualFact,hiddenFrom,concealmentNote,concealments,category; speech는 address,tone,context; relationship은 official,stance,conflict,trajectory,graph 전체 필드를 포함합니다. 공통 person/key/target/evidence도 유형에 맞게 유지합니다. category 허용값 auto,relationship,secret,item,event,place,body,etc; 기존 수동 고정 category는 바꾸지 않습니다. 잠금 카드·삭제 인물·사용자 제외 인물은 임의로 변경·복원하지 않습니다. 이미 종료된 카드는 end를 반복하지 않으며 증분 upsert로 재활성화하지 않습니다. 종료·보관 카드의 복원은 전체 결과 모드에서 별도로 검토합니다. 복원은 사용자 확인을 거칩니다.';
-    if (task === 'personInfo') return '[[WISH_PERSON_V1]] 표식 한 쌍 사이에 현재 유효한 모든 카드를 한 줄 JSONL로 출력하고, 이번에 근거가 확인된 종료만 op=end로 넣습니다. 인지카드에는 확인 가능한 경우 선택적 category를 사용합니다. 허용값: auto,relationship,secret,item,event,place,body,etc. 확인할 근거가 없으면 auto. 기존 수동 고정 category는 임의로 바꾸지 않습니다.';
+    if (task === 'personInfo' && personOutputMode === 'DELTA') return 'PERSON_OUTPUT_MODE=DELTA. 인물정보 출력 범위만 이번 계약을 따릅니다. GUIDE의 사실·사건·표현·세부조건·강제도 보존 규칙은 그대로 적용합니다. GUIDE의 전체 카드 출력은 이번 갱신으로 영향받는 카드의 완성된 전체 필드 출력으로 한정하며, 전체 저장본은 기존 카드와 이번 결과를 병합해 유지합니다. [[WISH_PERSON_V1]] 표식 한 쌍 사이에 신규·실제 변경·근거가 확인된 종료 카드만 한 줄 JSONL로 출력합니다. 변경이 없으면 표식 사이를 비웁니다. 출력하지 않은 기존 카드는 삭제·종료·변경 대상이 아닙니다. PERSON_CARD_INDEX는 식별용이며 EXISTING_RESULT와 REFERENCE_DATA의 전체 사실을 함께 참조합니다. 기존 카드는 정확한 id/type/person/target을 유지하고 신규 카드는 id를 생략합니다. upsert는 부분 필드 패치가 아닌 완성된 카드입니다: knowledge는 status,fact,actualFact,hiddenFrom,concealmentNote,concealments,category; speech는 address,tone,context; relationship은 official,stance,conflict,trajectory,graph 전체 필드를 포함합니다. 공통 person/key/target/evidence도 유형에 맞게 유지합니다. category 허용값 auto,relationship,secret,item,event,place,body,etc; 기존 수동 고정 category는 바꾸지 않습니다. 잠금 카드·삭제 인물·사용자 제외 인물은 임의로 변경·복원하지 않습니다. 이미 종료된 카드는 end를 반복하지 않으며 증분 upsert로 재활성화하지 않습니다. 종료·보관 카드의 복원은 전체 결과 모드에서 별도로 검토합니다. 복원은 사용자 확인을 거칩니다. EXISTING_RESULT의 type=knowledgeGroup 줄은 입력을 줄이려고 묶은 표기입니다. status의 {이름:id}마다 저장된 인지 카드가 하나씩 있고, 그 카드의 knownPart·fact·actualFact·evidence·hiddenFrom·concealmentNote·concealments·category·inject는 묶음 줄의 값과 같습니다. exceptions에 있는 인물은 그 항목에 적힌 값이 우선합니다. 출력에는 knowledgeGroup을 쓰지 않습니다. 바뀐 카드만 지금처럼 인물별 한 줄 upsert로, 묶음에서 찾은 id와 전체 필드를 넣어 출력합니다. 묶음에 이름이 함께 있다고 새 장면도 함께 들었다고 추정하지 않습니다. 같은 자리에 있었다는 것만으로 청취를 추정하지 않으며, 카드가 없는 인물은 모름이 아니라 확인 안 됨입니다.';
+    if (task === 'personInfo') return '[[WISH_PERSON_V1]] 표식 한 쌍 사이에 현재 유효한 모든 카드를 한 줄 JSONL로 출력하고, 이번에 근거가 확인된 종료만 op=end로 넣습니다. 인지카드에는 확인 가능한 경우 선택적 category를 사용합니다. 허용값: auto,relationship,secret,item,event,place,body,etc. 확인할 근거가 없으면 auto. 기존 수동 고정 category는 임의로 바꾸지 않습니다. 칸을 비우려면 빈 문자열을 적고, 생략한 칸은 기존 값이 유지됩니다.';
     return '[TIMELINE] 안에 기존 REF와 신규 REF=NEW를 포함한 전체 카드 배열을 출력합니다. 잠금 카드는 바꾸지 않습니다.';
   }
 
@@ -31526,6 +32705,7 @@ function rpcmRenderContinuityTools(overlay,room){
     areaResetAssertIdle(room);
     if(!preview.backupReady)throw new Error('먼저 초기화 전 백업을 받아 주세요.');
     if(JSON.stringify(room)!==preview.baseSnapshot||JSON.stringify(await readManualStoredRoom(room))!==preview.storedSnapshot)throw new Error('미리보기 이후 데이터가 바뀌었습니다. 다시 확인해 주세요.');
+    await rpcmRoomBackupRefresh('before-reset',{ids:[String(room.chatId)]});
     areaResetAssertIdle(room);
     areaResetRuntime.active=true;
     const key=String(room.chatId);let release;
@@ -32012,7 +33192,9 @@ function rpcmRenderContinuityTools(overlay,room){
     const logFocus=selection.aiMemoryFocus&&task==='logSummary'?aiMemoryLogFocus(snapshotRoom,fresh):null;
     const sourceStart = String(fresh[0].key), sourceEnd = String(fresh.at(-1).key);
     const sourceManifest = fresh.map(turn => ({ messageId:String(turn.key), contentHash:simpleHash(turn.text) }));
-    const packetBase = `[RP_MANAGER_TASK]\nTASK=${task}\nMODE=${mode}\nPACKET_MODE=${packetMode}\nSOURCE_RANGE=${rangeMode}\nSOURCE_START=${sourceStart}\nSOURCE_END=${sourceEnd}\nTURN_COUNT=${fresh.length}\nFULL_OUTPUT=${task==='personInfo'&&personOutputMode==='DELTA'?'NO':info.fullOutput?'YES':'NO'}${task==='personInfo'?`\nPERSON_OUTPUT_MODE=${personOutputMode}`:''}\nFACT_SOURCE=THIS_PACKET_ONLY\nROOM_SCOPE=${String(room.chatId || '')}${task === 'timeline' || task === 'logSummary' ? `\nACTIVE_TIMELINE=${activeLogTimelineLabel(snapshotRoom)}` : ''}\nGUIDE_NAME=${guideMeta.name}\nGUIDE_VERSION=${guideMeta.version}\nGUIDE_HASH=${guideMeta.hash}\nGUIDE_SOURCE=${guideMeta.source}\n[/RP_MANAGER_TASK]${guideBlock}${memoBlock ? `\n\n${memoBlock}` : ''}\n\n[EXISTING_RESULT]\n${logFocus?logFocus.existing:personFocus?personFocus.existing:existing}\n[/EXISTING_RESULT]${task==='personInfo'?`\n\n[PERSON_CARD_INDEX]\n${JSON.stringify(personFocus?personFocus.index:personCardIndex)}\n[/PERSON_CARD_INDEX]`:''}${personFocus?.omitted.length?`\n\n[PERSON_NOT_IN_THIS_PACKET]\n이번 RP에 이름이 나오지 않아 기존 카드를 생략한 인물입니다. 카드는 그대로 유지되니 이 인물의 카드는 출력하지 마세요.\n${personFocus.omitted.join(', ')}\n[/PERSON_NOT_IN_THIS_PACKET]`:''}${personFocus?.newNames?.length?`\n\n[PERSON_NEW_IN_THIS_RP]\n이번 RP에 새로 등장한 것으로 확인된 인물입니다. 기존 카드가 없으면 지침에 따라 새 인물 카드를 추가하세요.\n${personFocus.newNames.join(', ')}\n[/PERSON_NEW_IN_THIS_RP]`:''}${logFocus?.omitted.length?`\n\n[LOG_DATES_NOT_IN_THIS_PACKET]\n기존 기록이 있지만 본문을 보내지 않은 날짜입니다. 기록은 그대로 유지되니 이 날짜의 블록은 출력하지 마세요.\n${logFocus.omitted.join(', ')}\n[/LOG_DATES_NOT_IN_THIS_PACKET]`:''}\n\n[REFERENCE_DATA]\n${manualReferenceData(snapshotRoom, task)}\n[/REFERENCE_DATA]\n\n[SOURCE_MANIFEST]\n${JSON.stringify(sourceManifest, null, 2)}\n[/SOURCE_MANIFEST]\n\n[NEW_RP]\n${formatAiDialogueTurns(fresh)}\n[/NEW_RP]\n\n[OUTPUT_CONTRACT]\n${manualOutputContract(task,personOutputMode)}\n[/OUTPUT_CONTRACT]`;
+    // DELTA 인물정보 패킷의 기존 결과만 묶어 입력을 줄인다. draft.existing(기준본)은 그대로 둔다.
+    const packetPerson = text => task === 'personInfo' && personOutputMode === 'DELTA' ? personPacketOmitEmpty(personPacketExistingText(text)) : text;
+    const packetBase = `[RP_MANAGER_TASK]\nTASK=${task}\nMODE=${mode}\nPACKET_MODE=${packetMode}\nSOURCE_RANGE=${rangeMode}\nSOURCE_START=${sourceStart}\nSOURCE_END=${sourceEnd}\nTURN_COUNT=${fresh.length}\nFULL_OUTPUT=${task==='personInfo'&&personOutputMode==='DELTA'?'NO':info.fullOutput?'YES':'NO'}${task==='personInfo'?`\nPERSON_OUTPUT_MODE=${personOutputMode}`:''}\nFACT_SOURCE=THIS_PACKET_ONLY\nROOM_SCOPE=${String(room.chatId || '')}${task === 'timeline' || task === 'logSummary' ? `\nACTIVE_TIMELINE=${activeLogTimelineLabel(snapshotRoom)}` : ''}\nGUIDE_NAME=${guideMeta.name}\nGUIDE_VERSION=${guideMeta.version}\nGUIDE_HASH=${guideMeta.hash}\nGUIDE_SOURCE=${guideMeta.source}\n[/RP_MANAGER_TASK]${guideBlock}${memoBlock ? `\n\n${memoBlock}` : ''}\n\n[EXISTING_RESULT]\n${logFocus?logFocus.existing:personFocus?packetPerson(personFocus.existing):packetPerson(existing)}\n[/EXISTING_RESULT]${task==='personInfo'?`\n\n[PERSON_CARD_INDEX]\n${personPacketCardIndexText(personFocus?personFocus.index:personCardIndex)}\n[/PERSON_CARD_INDEX]`:''}${personFocus?.omitted.length?`\n\n[PERSON_NOT_IN_THIS_PACKET]\n이번 RP에 이름이 나오지 않아 기존 카드를 생략한 인물입니다. 카드는 그대로 유지되니 이 인물의 카드는 출력하지 마세요.\n${personFocus.omitted.join(', ')}\n[/PERSON_NOT_IN_THIS_PACKET]`:''}${personFocus?.newNames?.length?`\n\n[PERSON_NEW_IN_THIS_RP]\n이번 RP에 새로 등장한 것으로 확인된 인물입니다. 기존 카드가 없으면 지침에 따라 새 인물 카드를 추가하세요.\n${personFocus.newNames.join(', ')}\n[/PERSON_NEW_IN_THIS_RP]`:''}${logFocus?.omitted.length?`\n\n[LOG_DATES_NOT_IN_THIS_PACKET]\n기존 기록이 있지만 본문을 보내지 않은 날짜입니다. 기록은 그대로 유지되니 이 날짜의 블록은 출력하지 마세요.\n${logFocus.omitted.join(', ')}\n[/LOG_DATES_NOT_IN_THIS_PACKET]`:''}\n\n[REFERENCE_DATA]\n${manualReferenceData(snapshotRoom, task)}\n[/REFERENCE_DATA]\n\n[SOURCE_MANIFEST]\n${JSON.stringify(sourceManifest, null, 2)}\n[/SOURCE_MANIFEST]\n\n[NEW_RP]\n${formatAiDialogueTurns(fresh)}\n[/NEW_RP]\n\n[OUTPUT_CONTRACT]\n${manualOutputContract(task,personOutputMode)}\n[/OUTPUT_CONTRACT]`;
     const packetBody = withManualFullBuildNotice(packetBase.replace('[/RP_MANAGER_TASK]',`[/RP_MANAGER_TASK]\n\n${aiMemoryHistoryForPacket(room,task,startIndex,endIndex,turns)}`), selection.fullBuild);
     const packet = packetBody+rpcmDateHintBlock(room,fresh,Math.max(0,(selection.dryRun?112000:585000)-packetBody.length));
     if (selection.packetLimit ? packet.length > selection.packetLimit : packet.length > 600000 && !selection.fileExport) throw manualPacketSizeError(packet.length, rangeMode === 'full');
@@ -32343,7 +33525,7 @@ function rpcmRenderContinuityTools(overlay,room){
         }
         const fields = entry.type === 'knowledge'
           ? { key:entry.key || old?.key || '', person:entry.person, status:entry.status, ...(entry.knownPartPresent?{knownPart:entry.knownPart}:old?.knownPart!==undefined?{knownPart:old.knownPart}:{}), fact:entry.fact, actualFact:entry.actualFact, hiddenFrom:entry.hiddenFromPresent?entry.hiddenFrom:structuredClone(old?.hiddenFrom||[]), concealmentNote:entry.concealmentNotePresent?entry.concealmentNote:String(old?.concealmentNote||''), concealments:entry.concealmentsPresent?entry.concealments:structuredClone(old?.concealments||[]), evidence:entry.evidence, category:old?.category && old.category!=='auto' ? old.category : (entry.categoryPresent ? entry.category : (old?.category||'auto')), archived:false }
-          : { type:entry.type, key:entry.key || old?.key || '', person:entry.person, target:entry.target, address:entry.address, tone:entry.tone, context:entry.context, official:entry.official, stance:entry.stance, conflict:entry.conflict, graph:entry.graphPresent?entry.graph:old?.graph, trajectory:entry.type === 'relationship' ? (entry.trajectoryPresent ? entry.trajectory : String(old?.trajectory || '')) : '', evidence:entry.evidence, active:true };
+          : { type:entry.type, key:entry.key || old?.key || '', person:entry.person, target:entry.target, address:personKeptField(entry,old,'address'), tone:personKeptField(entry,old,'tone'), context:personKeptField(entry,old,'context'), official:personKeptField(entry,old,'official'), stance:personKeptField(entry,old,'stance'), conflict:personKeptField(entry,old,'conflict'), graph:entry.graphPresent?entry.graph:old?.graph, trajectory:entry.type === 'relationship' ? (entry.trajectoryPresent ? entry.trajectory : String(old?.trajectory || '')) : '', evidence:entry.evidence, active:true };
         if (old) { Object.assign(old, fields); changed++; }
         else if (entry.type === 'knowledge') { candidate.knowledgeCards.push({ id:'kc_' + Date.now().toString(36) + Math.random().toString(36).slice(2,9), ...fields, inject:entry.status !== 'unconfirmed', updatedAt:nowIso() }); added++; }
         else { candidate.personStateRecords.push({ id:'ps_' + Date.now().toString(36) + Math.random().toString(36).slice(2,9), ...fields, inject:true }); added++; }
@@ -32412,6 +33594,9 @@ function rpcmRenderContinuityTools(overlay,room){
     if(row&&!Array.isArray(row)&&typeof row.key==='string'&&typeof row.text==='string')return {key:row.key,text:row.text,aliases:Array.isArray(row.aliases)?row.aliases.filter(key=>typeof key==='string'):[]};
     throw manualSourceError('snapshot','작업자료의 원문 검증 정보가 불완전합니다. 작업자료를 다시 만들어 주세요.');
   }
+  function manualFingerprintTurns(turns) {
+    return turns.map(turn=>{const row=manualSourceRow(turn);return {key:row.key,text:manualTurnFingerprint(row.text),aliases:row.aliases};});
+  }
   function manualAssertSourceSnapshot(current,expected,allowAppended=false) {
     if(!Array.isArray(current)||!Array.isArray(expected)||!expected.length)throw manualSourceError('snapshot','작업자료의 원문 검증 정보가 불완전합니다. 작업자료를 다시 만들어 주세요.');
     const rows=current.map(manualSourceRow),snapshot=expected.map(manualSourceRow),indexById=new Map(),expectedIds=new Set();
@@ -32445,9 +33630,10 @@ function rpcmRenderContinuityTools(overlay,room){
     }
     if(draft.rangeMode==='full'||draft.rangeMode==='custom') {
       const turns=await loadManualCompletedTurns(room,{finalFresh:true});
-      const source=manualAssertSourceSnapshot(turns,draft.historyTurns,options.allowAppended===true);
+      const fingerprint=draft.historyFingerprint===true;
+      const source=manualAssertSourceSnapshot(fingerprint?manualFingerprintTurns(turns):turns,draft.historyTurns,options.allowAppended===true);
       manualAssertSourceSnapshot(turns.slice(draft.startIndex,draft.endIndex+1),draft.sourceTurns);
-      return source;
+      return fingerprint?{...source,historyTurns:turns.slice(0,draft.historyTurns.length).map(turn=>[String(turn.key),String(turn.text)])}:source;
     }
     const turns=await loadRpcmCompletedRange(room,draft.checkpoint.endMessageId?[draft.checkpoint.endMessageId]:[]);
     const index=draft.checkpoint.endMessageId?rpcmFindTurnIndex(turns,draft.checkpoint.endMessageId):-1;
@@ -32603,7 +33789,7 @@ function rpcmRenderContinuityTools(overlay,room){
     if (JSON.stringify(room) !== prepared.baseSnapshot) prepared=await rebaseManualReviewedResult(room,task,draft,prepared,values);
     assertManualJobCurrent(room,task,draft,values);
     onProgress('원문 확인 중…');
-    await assertManualUpdateSourceCurrent(room, task, draft, prepared?.sourceOptions||{});
+    const sourceCheck = await assertManualUpdateSourceCurrent(room, task, draft, prepared?.sourceOptions||{});
     if(prepared.approvedContextHash&&manualExternalCurrentContextHash(room,task)!==prepared.approvedContextHash)throw new Error('저장 확인 후 사용자 메모 또는 지침이 다시 변경되었습니다. 현재 상태로 다시 Diff를 확인해 주세요.');
     if (JSON.stringify(room) !== prepared.baseSnapshot) prepared=await rebaseManualReviewedResult(room,task,draft,prepared,values);
     if (!draft.recovery&&manualUpdateRuntime.packets.get(key) !== draft) throw new Error('작업자료가 새로 만들어졌습니다. 결과를 다시 검토해 주세요.');
@@ -32621,7 +33807,7 @@ function rpcmRenderContinuityTools(overlay,room){
     }};
     if((!draft.recovery||draft.recoveryJobId)&&prepared.candidate.manualPendingJobs?.[task])
       prepared.candidate.manualPendingJobs[task]={...prepared.candidate.manualPendingJobs[task],status:'verifying',resultInputs:structuredClone(values),draft};
-    await rpcmAttachBranchReceipt(prepared.candidate,room,task,draft.historyTurns||draft.sourceTurns,'manual');
+    await rpcmAttachBranchReceipt(prepared.candidate,room,task,sourceCheck?.historyTurns||draft.historyTurns||draft.sourceTurns,'manual');
     let releaseLock;
     const lock = new Promise(resolve => { releaseLock = resolve; });
     manualUpdateRuntime.commits.add(roomKey);
@@ -35096,7 +36282,7 @@ RP 원문과 사용자 확정 메모를 사실 근거로 삼는다. Crack의 미
   function longTermAutoGuard(room,lane,revision,connection) {
     const config=longTermState(room)[lane];
     if(state.currentRoom!==room||!(lane==='firstStage'?config.autoEnabled:config.enabled)||!config.autoApply
-       ||config.modeRevision!==revision||JSON.stringify(longTermAiSettings().settings)!==connection
+       ||config.modeRevision!==revision||AI_CONNECTION_STAMP(longTermAiSettings().settings)!==connection
        ||longTermManualWaiting(room)||aiMemoryEditingNow())throw new Error('자동 반영 보류 · 설정 전환 또는 수동 작업 중입니다. 저장된 결과를 검토해 주세요.');
   }
   function longTermRange(room, turns, mode, startIndex, endIndex) {
@@ -35834,10 +37020,10 @@ RP 원문과 사용자 확정 메모를 사실 근거로 삼는다. Crack의 미
       await longTermWithLock(room,'native-scope',()=>longTermStartNativeScope(room));
       return;
     }
-    const revision=native.modeRevision,connection=JSON.stringify(longTermAiSettings().settings);
-    const guard=()=>{if(force&&!native.enabled){if(state.currentRoom!==room||native.modeRevision!==revision||JSON.stringify(longTermAiSettings().settings)!==connection||longTermManualWaiting(room))throw new Error('수동 실행 중 방·설정·작업 상태가 바뀌었습니다.');}else longTermAutoGuard(room,'nativeAuto',revision,connection);};
+    const revision=native.modeRevision,connection=AI_CONNECTION_STAMP(longTermAiSettings().settings);
+    const guard=()=>{if(force&&!native.enabled){if(state.currentRoom!==room||native.modeRevision!==revision||AI_CONNECTION_STAMP(longTermAiSettings().settings)!==connection||longTermManualWaiting(room))throw new Error('수동 실행 중 방·설정·작업 상태가 바뀌었습니다.');}else longTermAutoGuard(room,'nativeAuto',revision,connection);};
     await longTermWithLock(room,'native-auto',async()=>{
-      if(native.pendingApply){if(native.autoApply&&native.pendingApply.autoApplyEligible!==false&&native.pendingApply.modeRevision===revision&&native.pendingApply.connectionStamp===connection){guard();await longTermApplyNative(room,native.pendingApply,guard);}else native.status='계획 검토 대기';return;}
+      if(native.pendingApply){if(native.autoApply&&native.pendingApply.autoApplyEligible!==false&&native.pendingApply.modeRevision===revision&&rpcmConnectionMatches(native.pendingApply.connectionStamp,connection)){guard();await longTermApplyNative(room,native.pendingApply,guard);}else native.status='계획 검토 대기';return;}
       const inventory=await longTermFetch(room),allNative=inventory.filter(item=>longTermNative(item,room));
       let metadataChanged=false;
       const presentIds=new Set(inventory.map(longTermId));
@@ -36446,7 +37632,7 @@ RP 원문과 사용자 확정 메모를 사실 근거로 삼는다. Crack의 미
     const on=config.enabled&&row.enabled;
     if(count==null)return `${on?'수집 확인 중':'자동 OFF'} · 주기 ${row.interval}턴`;
     const ready=aiMemoryRuntime.lastCounts.get(String(room.chatId))?.ready?.[area]??count;
-    return `${row.draft?.invalid?AI_MEMORY_INVALID_LABEL:row.draft?'검토 대기':row.error?'확인 필요':on?'수집 중':'자동 OFF · 호출 중지'} · 수집 ${ready} / ${row.interval}턴${count>ready?` · 미처리 ${count}턴`:""} · 다음 생성까지 ${Math.max(0,row.interval-ready)}턴`;
+    return `${row.draft?.invalid?AI_MEMORY_INVALID_LABEL:row.draft?'검토 대기':row.error?'확인 필요':on?'자동 대기':'자동 OFF · 호출 중지'} · 수집 ${ready} / ${row.interval}턴${count>ready?` · 미처리 ${count}턴`:""} · 다음 생성까지 ${Math.max(0,row.interval-ready)}턴`;
   }
   async function aiMemorySetEnabled(room,area,enabled,control){
     const config=aiMemoryConfig(room),row=config.areas[area],oldEnabled=row.enabled,oldGlobal=config.enabled,oldBaseline=row.baseline;
@@ -39439,7 +40625,22 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     lore:{label:'자료집',manual:'lore',interval:10},
     timeline:{label:'타임라인',manual:'timeline',interval:10},
   });
-  const aiMemoryRuntime = {busy:false,verifyBusy:false,commitBusy:0,roomId:'',lastPoll:new Map(),lastCounts:new Map(),verifyResults:new Map(),polling:new Set()};
+  const aiMemoryRuntime = {busy:false,areas:[],verifyBusy:false,commitBusy:0,roomId:'',lastPoll:new Map(),lastCounts:new Map(),verifyResults:new Map(),polling:new Set()};
+  // 같은 방의 AI 기억 작업이 두 탭에서 겹쳐 유료 호출이 두 번 나가지 않게 한다(장기기억 잠금과 같은 행 형식·45초 만료·15초 갱신).
+  // shortcut: 읽기와 쓰기 사이에 틈이 있어 완전한 상호 배제는 아니다, 두 탭이 같은 순간에 시작하는 문제가 실제로 보이면 쓴 뒤 다시 읽어 확인한다.
+  aiMemoryRuntime.tabLock = {
+    owner: `rpcm-ai-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    key(room) { return `rpcm_ai_memory_lock_v1:${apiChatIdOf(room)}`; },
+    read(room) { try { return JSON.parse(localStorage.getItem(this.key(room)) || 'null'); } catch (_) { return null; } },
+    blocked(room) { const row = this.read(room); return !!row && row.owner !== this.owner && Number(row.expiresAt) > Date.now(); },
+    acquire(room, task) {
+      const key = this.key(room), mine = () => this.read(room)?.owner === this.owner;
+      const write = () => { try { localStorage.setItem(key, JSON.stringify({ owner: this.owner, task, expiresAt: Date.now() + 45000 })); } catch (_) {} };
+      write();
+      const timer = setInterval(() => { if (mine()) write(); }, 15000);
+      return () => { clearInterval(timer); try { if (mine()) localStorage.removeItem(key); } catch (_) {} };
+    },
+  };
   // 임시18: 사용자 작업 정책만 전역화. 방별 기준점/초안/원문/Undo는 전역 저장 금지.
   function restoreTemp48RoomPolicy(room){
     if(!room||room.rpcmTemp48PolicyRestore)return false;
@@ -39553,9 +40754,14 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     if(index<0)index=(manualUpdateRuntime.counts.get(String(room.chatId||''))?.turnUserKeys||[]).indexOf(String(key));
     return index>=0?`완료 RP ${index+1}턴`:'기준점 저장됨';
   }
+  function aiMemoryPaintRunButtons(room,overlay) {
+    const busy=aiMemoryRuntime.busy,own=aiMemoryRuntime.roomId===String(room.chatId);
+    overlay.querySelectorAll('[data-ai-memory-run]').forEach(button=>{button.disabled=busy;button.textContent=!busy?'바로 실행':own&&aiMemoryRuntime.areas.includes(button.dataset.aiMemoryRun)?'생성 중':'다른 작업 중';});
+    overlay.querySelectorAll('[data-ai-bundle-run]').forEach(button=>{button.disabled=busy||button.getAttribute('aria-busy')==='true';});
+  }
   function aiMemoryRefreshStatusUi(room) {
     const overlay=state.modal;
-    if(!overlay||state.currentRoom!==room)return;
+    if(!overlay||!room||state.currentRoom!==room)return;
     const config=aiMemoryConfig(room),counts=aiMemoryRuntime.lastCounts.get(String(room.chatId))||{};
     for(const [area,row] of Object.entries(config.areas)){
       const node=overlay.querySelector(`[data-ai-memory-area="${area}"]`);
@@ -39565,7 +40771,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       if(resume)resume.hidden=!waits.length;
       if(waitNote){waitNote.hidden=!waits.length;waitNote.textContent=waits.length?`대기 중: ${waits.map(wait=>wait.label).join(' · ')} · 수동 결과 적용 또는 백업 후 대기 해제 필요`:'';}
       const count=counts[area];
-      const label=`${aiMemoryProgressLabel(room,area)} · 마지막 AI 적용 ${aiMemoryTurnLabel(room,row.cursor)} · ${row.status} · ${row.autoApply?'자동 반영 ON':'검토 후 적용'}${row.autoApplyError?` · 보류 이유 ${row.autoApplyError.slice(0,90)}`:''}${row.draft?` · 검토 대기 ${row.draft.turnCount}턴`:''}${row.draft?.sharedCallId?' · 현재상태·물품 공유 호출 1회':''}${aiMemoryVerifyText(room,area)}${row.plannedStart?` · 예정 범위 ${aiMemoryTurnLabel(room,row.plannedStart)}~${aiMemoryTurnLabel(room,row.plannedEnd)}`:''}${row.error?` · ${row.status==='기준점 확인 필요'?'확인 필요':'실패'} ${row.error.slice(0,90)}`:''}`;
+      const label=`${aiMemoryProgressLabel(room,area)} · 마지막 AI 적용 ${aiMemoryTurnLabel(room,row.cursor)}${row.status==='대기'?'':` · ${row.status}`} · ${row.autoApply?'자동 반영 ON':'검토 후 적용'}${row.autoApplyError?` · 보류 이유 ${row.autoApplyError.slice(0,90)}`:''}${row.draft?` · 검토 대기 ${row.draft.turnCount}턴`:''}${row.draft?.sharedCallId?' · 현재상태·물품 공유 호출 1회':''}${aiMemoryVerifyText(room,area)}${row.plannedStart?` · 예정 범위 ${aiMemoryTurnLabel(room,row.plannedStart)}~${aiMemoryTurnLabel(room,row.plannedEnd)}`:''}${row.error?` · ${row.status==='기준점 확인 필요'?'확인 필요':'실패'} ${row.error.slice(0,90)}`:''}`;
       const small=node.querySelector('small');if(small)small.textContent=label;
       const button=node.querySelector('[data-ai-memory-review]');if(button){button.disabled=!row.draft;button.classList.toggle('primary',!!row.draft);button.classList.toggle('secondary',!row.draft);}
       const applyToggle=node.querySelector('[data-ai-memory-auto-apply]');if(applyToggle)applyToggle.checked=row.autoApply;
@@ -39577,6 +40783,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       }else if(!hasUndo&&undo)undo.remove();
     }
     overlay.querySelectorAll('[data-ai-bundle-row]').forEach(row=>{const small=row.querySelector('span small');if(small)small.textContent=aiMemoryBundleRowNote(room,row.dataset.aiBundleRow);});
+    aiMemoryPaintRunButtons(room,overlay);
     const shortcut=overlay.querySelector('.rpcm-ai-memory-shortcut span');
     if(shortcut)shortcut.textContent=`${config.enabled?'자동 생성 ON':'자동 생성 OFF'} · 검토 대기 ${Object.values(config.areas).filter(row=>row.draft).length}개`;
     const overview=overlay.querySelector('.rpcm-ai-memory-overview');
@@ -39587,7 +40794,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     const config=aiMemoryConfig(room), counts=aiMemoryRuntime.lastCounts.get(String(room.chatId))||{};
     return `<article class="rpcm-pref-card rpcm-ai-memory-settings"><header><h3>AI 기억정리 ${rpcmHelpButton('ai')}</h3><span class="rpcm-pref-scope">현재 방 · 방별 설정</span></header><p>완료된 USER+AI 턴을 항목별 주기에 따라 분석합니다. 기본은 초안 검토 후 적용입니다. 항목별 자동 반영을 켜면 원문·형식·저장본 검증을 통과한 새 결과를 바로 저장합니다. 충돌 시 초안으로 보류합니다.</p>
       <label class="rpcm-pref-row"><span>자동 생성 전체 사용<small>OFF면 자동 검사·오류 알림 중지 · 기존 자료·초안 유지</small></span><input type="checkbox" data-ai-memory-global ${config.enabled?'checked':''}></label><label class="rpcm-pref-row"><span>호출 합치기(묶음 요청)<small>같은 모델을 쓰는 항목을 AI 호출 1회로 묶어 생성 · 적용은 항목별 · 모든 방 공통 · 기본 OFF</small></span><input type="checkbox" data-ai-memory-bundle ${loadAiSummarySettings().aiBundle?'checked':''}></label>
-      ${aiMemoryBundleControls(room)}${Object.entries(AI_MEMORY_AREAS).map(([key,meta])=>{aiMemoryClearManualPause(room,key);const row=config.areas[key],count=counts[key],waits=aiMemoryManualWaits(room,key);const draft=row.draft;return `<div class="rpcm-ai-memory-row" data-ai-memory-area="${key}"><label><input type="checkbox" data-ai-memory-enable="${key}" ${row.enabled?'checked':''}><strong>${meta.label}</strong></label><label><input type="checkbox" data-ai-memory-auto-apply="${key}" ${row.autoApply?'checked':''}> 자동 반영</label><label>주기 <input type="number" min="1" max="100" step="1" data-ai-memory-interval="${key}" value="${row.interval}"> 턴</label><small>${esc(aiMemoryProgressLabel(room,key))} · 마지막 적용 ${esc(aiMemoryTurnLabel(room,row.cursor))}${row.baseline?` · 시작점 ${esc(aiMemoryTurnLabel(room,row.baseline))}`:''}${draft?` · 검토 대기 ${draft.turnCount}턴`:''}${draft?.sharedCallId?' · 현재상태·물품 공유 호출 1회':''}${esc(aiMemoryVerifyText(room,key))} · ${esc(row.status)} · ${row.autoApply?'자동 반영 ON':'검토 후 적용'}${row.autoApplyError?` · 보류 이유 ${esc(row.autoApplyError.slice(0,150))}`:''}${row.plannedStart?` · 예정 ${esc(aiMemoryTurnLabel(room,row.plannedStart))}~${esc(aiMemoryTurnLabel(room,row.plannedEnd))}`:''}${row.lastUsage?` · 최근 입력 ${formatCount(row.lastUsage.inputTokens||0)} / 출력 ${formatCount(row.lastUsage.outputTokens||0)} tokens`:''}${row.error?` · 실패 ${esc(row.error.slice(0,90))}`:''}</small><small data-ai-memory-manual-wait ${waits.length?'':'hidden'}>대기 중: ${esc(waits.map(wait=>wait.label).join(' · '))} · 수동 결과 적용 또는 백업 후 대기 해제 필요</small><div><button type="button" class="rpcm-btn secondary" data-ai-memory-resume="${key}" ${waits.length?'':'hidden'}>백업 후 수동 대기 해제</button><button type="button" class="rpcm-btn secondary" data-ai-memory-run="${key}">바로 실행</button><button type="button" class="rpcm-btn ${draft?'primary':'secondary'}" data-ai-memory-review="${key}" ${draft?'':'disabled'}>초안 검토</button><button type="button" class="rpcm-btn secondary" data-ai-memory-baseline="${key}">시작점</button><button type="button" class="rpcm-btn secondary" data-ai-memory-now="${key}">지금부터</button>${config.undo.some(entry=>entry.area===key)?`<button type="button" class="rpcm-btn secondary" data-ai-memory-undo="${key}">직전 적용 되돌리기</button>`:''}</div></div>`;}).join('')}
+      ${aiMemoryBundleControls(room)}${Object.entries(AI_MEMORY_AREAS).map(([key,meta])=>{aiMemoryClearManualPause(room,key);const row=config.areas[key],count=counts[key],waits=aiMemoryManualWaits(room,key);const draft=row.draft;return `<div class="rpcm-ai-memory-row" data-ai-memory-area="${key}"><label><input type="checkbox" data-ai-memory-enable="${key}" ${row.enabled?'checked':''}><strong>${meta.label}</strong></label><label><input type="checkbox" data-ai-memory-auto-apply="${key}" ${row.autoApply?'checked':''}> 자동 반영</label><label>주기 <input type="number" min="1" max="100" step="1" data-ai-memory-interval="${key}" value="${row.interval}"> 턴</label><small>${esc(aiMemoryProgressLabel(room,key))} · 마지막 적용 ${esc(aiMemoryTurnLabel(room,row.cursor))}${row.baseline?` · 시작점 ${esc(aiMemoryTurnLabel(room,row.baseline))}`:''}${draft?` · 검토 대기 ${draft.turnCount}턴`:''}${draft?.sharedCallId?' · 현재상태·물품 공유 호출 1회':''}${esc(aiMemoryVerifyText(room,key))}${row.status==='대기'?'':` · ${esc(row.status)}`} · ${row.autoApply?'자동 반영 ON':'검토 후 적용'}${row.autoApplyError?` · 보류 이유 ${esc(row.autoApplyError.slice(0,150))}`:''}${row.plannedStart?` · 예정 ${esc(aiMemoryTurnLabel(room,row.plannedStart))}~${esc(aiMemoryTurnLabel(room,row.plannedEnd))}`:''}${row.lastUsage?` · 최근 입력 ${formatCount(row.lastUsage.inputTokens||0)} / 출력 ${formatCount(row.lastUsage.outputTokens||0)} tokens`:''}${row.error?` · 실패 ${esc(row.error.slice(0,90))}`:''}</small><small data-ai-memory-manual-wait ${waits.length?'':'hidden'}>대기 중: ${esc(waits.map(wait=>wait.label).join(' · '))} · 수동 결과 적용 또는 백업 후 대기 해제 필요</small><div><button type="button" class="rpcm-btn secondary" data-ai-memory-resume="${key}" ${waits.length?'':'hidden'}>백업 후 수동 대기 해제</button><button type="button" class="rpcm-btn secondary" data-ai-memory-run="${key}">바로 실행</button><button type="button" class="rpcm-btn ${draft?'primary':'secondary'}" data-ai-memory-review="${key}" ${draft?'':'disabled'}>초안 검토</button><button type="button" class="rpcm-btn secondary" data-ai-memory-baseline="${key}">시작점</button><button type="button" class="rpcm-btn secondary" data-ai-memory-now="${key}">지금부터</button>${config.undo.some(entry=>entry.area===key)?`<button type="button" class="rpcm-btn secondary" data-ai-memory-undo="${key}">직전 적용 되돌리기</button>`:''}</div></div>`;}).join('')}
       <p>자동·수동 전환은 기존 기억·초안·기준점을 유지합니다. 자동 작업은 수동으로 저장한 마지막 구간 다음부터 이어갑니다. 수동 범위 지정으로 이미 처리한 턴도 다시 검토할 수 있습니다. 자동 반영 OFF는 생성까지 끄지 않습니다. 검증된 변경 없는 결과는 자료를 바꾸지 않고 검토 완료로 처리합니다.</p></article>`;
   }
   // T27: 묶음 카드 (원작 0.17.97 묶음 카드·그룹 토글 UI 이식). 요청 합치기는 T11 엔진이 맡고, 여기는 그룹 단위 조작·표시와 force 실행만 한다.
@@ -39659,6 +40866,8 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     if(state.currentRoom!==room||state.autoSaveTimers?.has(String(room.chatId))||state.saveStatus==='saving'||state.saveStatus==='error'){notify('편집 내용 저장이 끝난 뒤(저장 오류가 있으면 해결한 뒤) 다시 눌러 주세요.','warn');return;}
     const config=aiMemoryConfig(room),id=String(room.chatId),done=new Set(),stats={requests:0},errors=[];
     const turns=await aiMemoryPlanningTurns(room,true),old=aiMemoryRuntime.lastCounts.get(id)||{},counts={...old,ready:{...old.ready},lastKey:String(turns.at(-1)?.key||'')};
+    // 준비 대기 중 다른 작업이 시작되면 묶음 생성이 건너뛰어져 '처리할 새 RP 없음'으로 잘못 안내되므로 여기서 다시 막는다.
+    if(aiMemoryRuntime.busy||aiMemoryRuntime.tabLock?.blocked(room)){notify('다른 AI 기억 작업이 진행 중입니다. 끝난 뒤 다시 눌러 주세요.','warn');return;}
     for(const area of areas){if(!config.areas[area].enabled)continue;try{counts[area]=aiMemoryPending(room,area,turns).count;counts.ready[area]=aiMemoryReadyCount(room,area,turns);}catch(_){counts[area]=null;counts.ready[area]=null;}}
     aiMemoryRuntime.lastCounts.set(id,counts);
     for(let size=-1;done.size>size;){
@@ -39710,6 +40919,18 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     return `[AI_MEMORY_HISTORY]\n${rows.join('\n')}\n이번 수동 범위 인덱스=${startIndex+1}..${endIndex+1}. 이전 AI 답변·미적용 초안은 사실 근거가 아닙니다. 근거는 이번 패킷의 RP 원문·사용자 메모·명시된 기존 저장본뿐입니다.\n[/AI_MEMORY_HISTORY]`;
   }
   function aiMemoryHistoryPrefix(turns,draft) {return turns.slice(0,draft.endIndex+1).map(turn=>[String(turn.key),String(turn.text)]);}
+  function aiMemoryCompactStoredDraft(draft) {
+    const prefix=Array.isArray(draft?.historyPrefix)&&!draft.historyFingerprint,packet=draft?.packetDraft,packetTurns=Array.isArray(packet?.historyTurns)&&!packet.historyFingerprint;
+    if(!prefix&&!packetTurns)return draft;
+    const next={...draft};
+    if(prefix){next.historyPrefix=aiMemoryFingerprintRows(draft.historyPrefix);next.historyFingerprint=true;}
+    if(packetTurns)next.packetDraft=aiMemoryCompactPacketDraft(packet);
+    return next;
+  }
+  function aiMemoryHistoryRows(turns,draft) {
+    const rows=aiMemoryHistoryPrefix(turns,draft);
+    return draft.historyFingerprint?aiMemoryFingerprintRows(rows):rows;
+  }
   async function aiMemoryAssertSource(room,draft,reviewed=false) {
     if(draft.stale&&!(reviewed&&draft.sourceMutation))throw new Error(draft.staleReason||'원문 변경으로 재검토가 필요합니다.');
     if(state.currentRoom!==room || String(room.chatId)!==draft.roomId)throw new Error('방이 바뀌었습니다.');
@@ -39717,7 +40938,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     const from=draft.historyStartKey?rpcmFindTurnIndex(loaded,draft.historyStartKey):0;
     if(from<0)throw new Error('초안 시작 원문이 사라졌습니다. 다시 생성해 주세요.');
     const turns=loaded.slice(from);
-    const prefix=aiMemoryHistoryPrefix(turns,draft);
+    const prefix=aiMemoryHistoryRows(turns,draft);
     const sameTurns=()=>prefix.every((row,index)=>row[0]===String(draft.historyPrefix?.[index]?.[0])&&(!draft.historyAssistantIds?.[index]||String(turns[index].assistantId||'')===draft.historyAssistantIds[index]));
     if(prefix.length!==draft.endIndex+1 || (JSON.stringify(prefix)!==JSON.stringify(draft.historyPrefix)&&!(reviewed&&sameTurns())))throw new Error('RP 원문·리롤·분기가 바뀌었습니다. 이 초안은 적용할 수 없습니다.');
     return turns;
@@ -39736,7 +40957,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
   }
   async function aiMemoryAssertDraft(room,area,draft,reviewed=false) {
     const turns=await aiMemoryAssertSource(room,draft,reviewed),warnings=[];
-    if(reviewed&&(draft.stale||JSON.stringify(aiMemoryHistoryPrefix(turns,draft))!==JSON.stringify(draft.historyPrefix)))warnings.push('RP 원문');
+    if(reviewed&&(draft.stale||JSON.stringify(aiMemoryHistoryRows(turns,draft))!==JSON.stringify(draft.historyPrefix)))warnings.push('RP 원문');
     warnings.push(...aiMemorySyncDriftWarnings(room,area,draft,reviewed));
     return {warnings,turns};
   }
@@ -39867,7 +41088,8 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
   }
   function aiMemoryBiggestBlock(draft){
     const size=value=>typeof value==='string'?value.length:JSON.stringify(value??'').length;
-    const blocks=[['기존 결과',size(draft.existing)],['지침',size(draft.guideText)],['새 RP 원문',(draft.sourceTurns||[]).reduce((sum,turn)=>sum+String(turn[1]).length,0)]];
+    const pk=typeof draft.packet==='string'?draft.packet:'',a=pk.indexOf('\n\n[EXISTING_RESULT]\n'),b=a<0?-1:pk.indexOf('\n[/EXISTING_RESULT]',a+20);
+    const blocks=[['기존 결과',b<0?size(draft.existing):b-(a+20)],['지침',size(draft.guideText)],['새 RP 원문',(draft.sourceTurns||[]).reduce((sum,turn)=>sum+String(turn[1]).length,0)]];
     const [name,length]=blocks.sort((a,b)=>b[1]-a[1])[0];
     return `${name} ${formatCount(length)}자`;
   }
@@ -39895,7 +41117,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     document.querySelector('#rpcm-person-select-dialog')?.remove();
     const match=String(message||'').match(/이번 범위 (\d+)턴 · 약 ([\d,]+)자/),scope=match?`범위 ${match[1]}턴, 약 ${match[2]}자. `:'';
     const backdrop=document.createElement('div');backdrop.id='rpcm-person-select-dialog';
-    backdrop.innerHTML=`<div class="rpcm-person-dialog-card m3-ui" role="dialog" aria-modal="true" aria-label="인물 골라서 정리"><div class="m3-sheet"><header><div class="m3-t"><b>인물 카드가 너무 커서 한 번에 보낼 수 없습니다</b><small>비용은 아직 들지 않았습니다.</small></div><button type="button" class="m3-btn" data-person-select-close aria-label="닫기" data-rpcm-close="icon">×</button></header><div class="m3-dialog-body"><p>${esc(scope)}API를 한 번 더 불러 이번 RP에서 실제로 행동·발화·인지 변화가 있었던 인물만 고른 뒤 그 인물 카드만 정리합니다. 고르지 않은 인물 카드는 그대로 유지됩니다. (이번 회차 호출 2회)</p></div><footer><button type="button" class="m3-btn" data-person-select-cancel title="아무것도 바꾸지 않고 닫습니다. 비용은 들지 않습니다.">취소</button><button type="button" class="m3-btn primary" data-person-select-confirm title="API를 2번 호출해 변화가 있는 인물만 정리합니다.">골라서 정리</button></footer></div></div>`;
+    backdrop.innerHTML=`<div class="rpcm-person-dialog-card m3-ui" role="dialog" aria-modal="true" aria-label="인물 골라서 정리"><div class="m3-sheet"><header><div class="m3-t"><b>인물 카드가 너무 커서 한 번에 보낼 수 없습니다</b><small>비용은 아직 들지 않았습니다.</small></div><button type="button" class="m3-btn" data-person-select-close aria-label="닫기" data-rpcm-close="icon">×</button></header><div class="m3-dialog-body"><p>${esc(scope)}API를 한 번 더 불러 이번 RP에서 실제로 행동·발화·인지 변화가 있었던 인물만 고른 뒤 그 인물 카드만 정리합니다. 고르지 않은 인물 카드는 그대로 유지됩니다. (호출 기본 2회, 출력이 끊기면 최대 6회)</p></div><footer><button type="button" class="m3-btn" data-person-select-cancel title="아무것도 바꾸지 않고 닫습니다. 비용은 들지 않습니다.">취소</button><button type="button" class="m3-btn primary" data-person-select-confirm title="API를 기본 2번(출력이 끊기면 최대 6번) 호출해 변화가 있는 인물만 정리합니다.">골라서 정리</button></footer></div></div>`;
     const close=()=>backdrop.remove();
     backdrop.querySelector('[data-person-select-close]').onclick=close;
     backdrop.querySelector('[data-person-select-cancel]').onclick=close;
@@ -39904,7 +41126,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     backdrop.querySelector('[data-person-select-confirm]').onclick=async()=>{
       close();
       if(state.currentRoom!==room)return;
-      notify('인물 선별을 시작합니다. API를 2번 호출합니다.','info');
+      notify('인물 선별을 시작합니다. API를 기본 2번, 출력이 끊기면 최대 6번 호출합니다.','info');
       try{await aiMemoryGenerateSplit(room,'personInfo',{force:true,personSelect:true});}
       catch(error){notify(`AI 기억정리 실패: ${error.message}`,'error',6500);}
     };
@@ -40309,6 +41531,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     if(areaResetPaused(room))throw new Error('영역 초기화 창을 닫은 뒤 다시 시도해 주세요.');
     if(!AI_MEMORY_AREAS[area])throw new Error('알 수 없는 기억 항목입니다.');
     if(aiMemoryRuntime.busy)throw new Error('다른 AI 기억 작업이 진행 중입니다.');
+    if(aiMemoryRuntime.tabLock?.blocked(room))throw new Error('다른 탭에서 AI 기억 작업 중입니다.');
     if(state.currentRoom!==room)throw new Error('방이 바뀌었습니다.');
     if(state.autoSaveTimers.has(String(room.chatId))||state.saveStatus==='saving'||state.saveStatus==='error')throw new Error('편집 내용의 로컬 저장이 끝난 뒤 AI 초안을 만들어 주세요.');
     const row=aiMemoryConfig(room).areas[area];
@@ -40319,11 +41542,13 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     const settings=aiFeatureSettings(loadAiSummarySettings(),area==='timeline'?'timeline':'summary');
     const provider=settings.provider,secret=readAiSecret(provider),model=settings.models?.[provider]||'';
     if(!secret){row.status='인증 필요';row.error='API 인증 정보가 없습니다. AI · API 설정에서 연결해 주세요.';row.failedEnd=String((aiMemoryRuntime.lastCounts.get(String(room.chatId))||{}).lastKey||'');await saveRoom(room).catch(()=>{});aiMemoryRefreshStatusUi(room);throw new Error(row.error);}
-    aiMemoryRuntime.busy=true;aiMemoryRuntime.roomId=String(room.chatId);
+    aiMemoryRuntime.areas=[area];aiMemoryRuntime.busy=true;aiMemoryRuntime.roomId=String(room.chatId);
     row.status='원문 확인 중';row.error='';
-    const policy=Object.fromEntries(Object.keys(AI_MEMORY_AREAS).map(key=>{const config=aiMemoryConfig(room),target=config.areas[key];return [key,{globalPolicyRevision:0,autoApplyEligible:config.enabled&&target.enabled&&target.autoApply,applyRevision:target.applyRevision,globalApplyRevision:config.applyRevision,connectionStamp:JSON.stringify(aiFeatureSettings(loadAiSummarySettings(),key==='timeline'?'timeline':'summary'))}];}));
-    let pairedArea='',pairedRow=null;
+    const policy=Object.fromEntries(Object.keys(AI_MEMORY_AREAS).map(key=>{const config=aiMemoryConfig(room),target=config.areas[key];return [key,{globalPolicyRevision:0,autoApplyEligible:config.enabled&&target.enabled&&target.autoApply,applyRevision:target.applyRevision,globalApplyRevision:config.applyRevision,connectionStamp:AI_CONNECTION_STAMP(aiFeatureSettings(loadAiSummarySettings(),key==='timeline'?'timeline':'summary'))}];}));
+    let pairedArea='',pairedRow=null,releaseTabLock;
     try{
+      releaseTabLock=aiMemoryRuntime.tabLock?.acquire(room,'generate');
+      aiMemoryRefreshStatusUi(room);
       const allTurns=await aiMemoryScopedTurns(room,[area,options.pairArea].filter(key=>AI_MEMORY_AREAS[key]));
       if(!aiMemoryAnchorReadyForAutomation(room,area)){
         const error=aiMemoryAnchorBlockError(room,area);
@@ -40356,8 +41581,8 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       row.plannedStart=aiMemoryStableTurnKey(turns[startIndex]);row.plannedEnd=aiMemoryStableTurnKey(turns[endIndex]);
       if(pairedRow){pairedRow.plannedStart=row.plannedStart;pairedRow.plannedEnd=row.plannedEnd;pairedRow.status='API 생성 중';pairedRow.error='';}
       const task=AI_MEMORY_AREAS[area].manual,guideMeta=manualGuideMetadata(room,task,bundle.guide);
-      const historyPrefix=turns.slice(0,endIndex+1).map(turn=>[String(turn.key),String(turn.text)]);
-      const targets=pairedArea?[area,pairedArea]:[area];
+      const history=aiMemoryHistoryFingerprint(turns,endIndex);
+      const targets=pairedArea?[area,pairedArea]:[area];aiMemoryRuntime.areas=targets;
       const snapshots=Object.fromEntries(targets.map(key=>[key,aiMemoryAreaSnapshot(room,key)]));
       const sharedSlots=pairedArea?structuredClone((room.slots||[]).filter(slot=>slot.id==='currentState'||slot.group==='item')):null;
       const memoHash=simpleHash(userCanonMemoBlock(room));
@@ -40395,7 +41620,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       const accepted=[],rejected=[];
       for(const key of broken?[area]:targets){
         const target=aiMemoryConfig(room).areas[key];
-        const draft={...policy[key],roomId:String(room.chatId),area:key,startKey:aiMemoryStableTurnKey(turns[startIndex]),endKey:aiMemoryStableTurnKey(turns[endIndex]),startIndex,endIndex,turnCount:endIndex-startIndex+1,historyPrefix,historyAssistantIds:turns.slice(0,endIndex+1).map(turn=>String(turn.assistantId||'')),historyStartKey:String(turns[0].key),endAnchorEvidence:aiMemoryAnchorEvidenceRecord(room,key,turns[endIndex],true),sourceHash:simpleHash(JSON.stringify(historyPrefix)),areaSnapshot:snapshots[key],memoHash,guideHash:guideMeta.hash,guideVersion:guideMeta.version,createdAt:nowIso(),packetDraft:structuredClone(bundle.draft),output:combined?combined[key]:String(result.text||''),provider,model:result.model||model,usage:result.usage||null};
+        const draft={...policy[key],roomId:String(room.chatId),area:key,startKey:aiMemoryStableTurnKey(turns[startIndex]),endKey:aiMemoryStableTurnKey(turns[endIndex]),startIndex,endIndex,turnCount:endIndex-startIndex+1,historyPrefix:history.historyPrefix,historyAssistantIds:history.historyAssistantIds,historyFingerprint:true,historyStartKey:String(turns[0].key),endAnchorEvidence:aiMemoryAnchorEvidenceRecord(room,key,turns[endIndex],true),sourceHash:history.sourceHash,areaSnapshot:snapshots[key],memoHash,guideHash:guideMeta.hash,guideVersion:guideMeta.version,createdAt:nowIso(),packetDraft:aiMemoryCompactPacketDraft(bundle.draft),output:combined?combined[key]:String(result.text||''),provider,model:result.model||model,usage:result.usage||null};
         if(combined){draft.sharedCurrentItems=true;draft.sharedCallId=sharedCallId;draft.sharedOtherOutput=combined[key==='currentState'?'importantItems':'currentState'];draft.sharedCurrentItemsSlots=structuredClone(sharedSlots);}
         try{
           if(typeof draft.output!=='string')throw new Error(`${AI_MEMORY_AREAS[key].label} 결과가 응답에 없습니다.`);
@@ -40422,7 +41647,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     }catch(error){const current=aiMemoryConfig(room).areas[area];if(!current.draft&&error?.code!=='RPCM_AI_OUTPUT_SPLIT'){if(error?.code==='RPCM_AI_ANCHOR_UNVERIFIED'){
         current.status='기준점 확인 필요';current.error=String(error.message||error);
       }else{current.status='실패';current.error=String(error.message||error);current.failedEnd=String((aiMemoryRuntime.lastCounts.get(String(room.chatId))||{}).lastKey||current.failedEnd||'');}}if(pairedRow&&!pairedRow.draft&&pairedRow.status!=='실패'){pairedRow.status='대기';pairedRow.plannedStart='';pairedRow.plannedEnd='';}try{if(state.currentRoom===room)await saveRoom(room);}catch(_){}aiMemoryRefreshStatusUi(room);throw error;}
-    finally{aiMemoryRuntime.busy=false;aiMemoryRuntime.roomId='';}
+    finally{releaseTabLock?.();aiMemoryRuntime.busy=false;aiMemoryRuntime.roomId='';aiMemoryRuntime.areas=[];aiMemoryRefreshStatusUi(state.currentRoom);}
   }
 
   // T32: 전체 원문 읽기가 30초를 넘으면 다음 폴이 새 전체 읽기를 겹쳐 시작했다. 방마다 한 번에 하나만 돈다.
@@ -40474,6 +41699,33 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
   }
   // T11: AI 기억 묶음 요청 (원작 묶음 엔진의 요청·응답 방식만 이식). 저장·적용은 기존 항목별 경로(aiMemoryTryAutoApply)를 그대로 쓴다.
   // shortcut: 각 task에 키메라 패킷(draft.packet)을 통째로 싣는다 — RP 원문이 항목 수만큼 중복되지만 항목별 초안 검증·지침을 그대로 보존한다. 토큰 절감이 필요하면 원문 공유(원작 source_turns)로 업그레이드.
+  // shortcut: 지문은 길이+32비트 해시라 길이가 같은 다른 본문이 우연히 같은 해시를 낼 수 있다(드물다). 더 강한 검증이 필요하면 턴별 SHA-256으로 올린다(비동기 호출 사슬 변경 필요).
+  // 자동 반영 판정용 연결 지문. 호출 결과 기록(featureStatus)은 호출마다 바뀌므로 뺀다.
+  const AI_CONNECTION_STAMP = ({ provider, models, openaiBaseUrl, vertexLocation, vertexProjectId }) => JSON.stringify({ provider, model:String(models?.[provider] || ''), ...(provider === 'openai' ? { openaiBaseUrl:String(openaiBaseUrl || '') } : {}), ...(provider === 'vertex' ? { vertexLocation:String(vertexLocation || 'global'), vertexProjectId:String(vertexProjectId || '') } : {}) });
+  // 업데이트 전 설치본이 저장한 옛 지문(설정 전체 JSON, models 키 있음)은 새 식으로 다시 계산해 비교한다. 새 지문에는 models 키를 넣지 말 것.
+  function rpcmConnectionMatches(saved, current) {
+    try{
+      if(!JSON.parse(current).model)return false;
+      if(saved===current)return true;
+      const old=JSON.parse(saved);
+      return !!old&&typeof old.models==='object'&&typeof old.provider==='string'&&AI_CONNECTION_STAMP(old)===current;
+    }catch(_){return false;}
+  }
+  function manualTurnFingerprint(text) {
+    return String(text).length+':'+simpleHash(text);
+  }
+  function aiMemoryFingerprintRows(rows) {
+    return rows.map(row=>[String(row[0]),manualTurnFingerprint(row[1])]);
+  }
+  function aiMemoryHistoryFingerprint(turns,endIndex) {
+    const full=turns.slice(0,endIndex+1).map(turn=>[String(turn.key),String(turn.text)]);
+    return {historyPrefix:aiMemoryFingerprintRows(full),historyAssistantIds:turns.slice(0,endIndex+1).map(turn=>String(turn.assistantId||'')),historyFingerprint:true,sourceHash:simpleHash(JSON.stringify(full)),historyStartKey:String(turns[0].key)};
+  }
+  function aiMemoryCompactPacketDraft(packetDraft) {
+    const copy=structuredClone(packetDraft);
+    if(Array.isArray(copy?.historyTurns)&&!copy.historyFingerprint){copy.historyTurns=aiMemoryFingerprintRows(copy.historyTurns);copy.historyFingerprint=true;}
+    return copy;
+  }
   const AI_BUNDLE_LIMIT=120000;
   function aiBundleParse(raw,areas) {
     let object=null;
@@ -40484,7 +41736,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       if(object)break;
     }
     const results=object?.results;
-    if(object?.version!=='WISH_AI_BUNDLE_V1'||!results||Array.isArray(results)||typeof results!=='object'||Object.keys(results).length!==areas.length||Object.keys(results).some(key=>!areas.includes(key))||areas.some(key=>typeof results[key]!=='string'))throw new Error('묶음 결과에 요청한 항목의 전체 본문 문자열이 모두 필요합니다.');
+    if(object?.version!=='WISH_AI_BUNDLE_V1'||!results||Array.isArray(results)||typeof results!=='object'||Object.keys(results).some(key=>!areas.includes(key)))throw new Error('묶음 결과 형식(version·results)이 아니거나 요청하지 않은 항목이 들어 있습니다.');
     return results;
   }
   function aiBundleStop(message) {const error=new Error(message);error.code='RPCM_AI_STOPPED';return error;}
@@ -40495,24 +41747,26 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     return {instruction,prompt:JSON.stringify({version:'WISH_AI_BUNDLE_V1',packets,tasks})};
   }
   async function aiMemoryGenerateBundle(room,counts,options={}) {
-    if(aiMemoryRuntime.busy||state.currentRoom!==room||state.autoSaveTimers.has(String(room.chatId))||state.saveStatus==='saving'||state.saveStatus==='error')return;
+    if(aiMemoryRuntime.busy||aiMemoryRuntime.tabLock?.blocked(room)||state.currentRoom!==room||state.autoSaveTimers.has(String(room.chatId))||state.saveStatus==='saving'||state.saveStatus==='error')return;
     const feature=area=>area==='timeline'?'timeline':'summary',connection=area=>aiFeatureSettings(loadAiSummarySettings(),feature(area));
     // force(수동 묶음 정리)는 주기·직전 실패·전체 자동 스위치를 건너뛰되, 초안·수동 대기·기준점·범위(scope)·이미 처리한 영역(done) 조건은 그대로 지킨다.
     const force=options.force===true,inScope=area=>!force||((options.scope||[]).includes(area)&&!options.done?.has(area));
     const eligible=area=>{const row=aiMemoryConfig(room).areas[area];return inScope(area)&&row.enabled&&!row.draft&&!aiMemoryManualWaiting(room,area)&&aiMemoryAnchorReadyForAutomation(room,area)&&counts[area]!=null&&(force?counts[area]>0:(row.failedEnd!==counts.lastKey&&counts.ready?.[area]>=row.interval));};
     const first=Object.keys(AI_MEMORY_AREAS).find(eligible);
     if(!first)return;
-    const settings=connection(first),stamp=JSON.stringify(settings),provider=settings.provider,secret=readAiSecret(provider);
-    const areas=Object.keys(AI_MEMORY_AREAS).filter(area=>eligible(area)&&JSON.stringify(connection(area))===stamp);
+    const settings=connection(first),stamp=AI_CONNECTION_STAMP(settings),provider=settings.provider,secret=readAiSecret(provider);
+    const areas=Object.keys(AI_MEMORY_AREAS).filter(area=>eligible(area)&&AI_CONNECTION_STAMP(connection(area))===stamp);
     if(force)for(const area of areas)options.done?.add(area);
     if(!secret){
       for(const area of areas){const row=aiMemoryConfig(room).areas[area];row.status='인증 필요';row.error='API 인증 정보가 없습니다. AI · API 설정에서 연결해 주세요.';row.failedEnd=counts.lastKey;}
       await saveRoom(room).catch(()=>{});aiMemoryRefreshStatusUi(room);return;
     }
-    aiMemoryRuntime.busy=true;aiMemoryRuntime.roomId=String(room.chatId);
-    let handedOff=false,attemptSnap=null;
+    aiMemoryRuntime.areas=areas;aiMemoryRuntime.busy=true;aiMemoryRuntime.roomId=String(room.chatId);
+    let handedOff=false,attemptSnap=null,releaseTabLock;
     const entries=[],failedAreas=new Map(),anchorError=error=>{error.code='RPCM_AI_ANCHOR_UNVERIFIED';return error;};
     try{
+      releaseTabLock=aiMemoryRuntime.tabLock?.acquire(room,'bundle');
+      aiMemoryRefreshStatusUi(room);
       // 기준점 미확인 항목은 계획·요청에 넣지 않는다(생성 시점 차단).
       for(const area of areas){
         try{
@@ -40549,53 +41803,72 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
           const row=config.areas[area];
           if(row.draft)throw new Error('API 요청 전 검토 대기 초안이 생겼습니다. 기존 초안을 보존합니다.');
           if(!aiMemoryAnchorReadyForAutomation(room,area))throw anchorError(aiMemoryAnchorBlockError(room,area));
-          if((!config.enabled&&!force)||!row.enabled||aiMemoryManualWaiting(room,area)||JSON.stringify(connection(area))!==stamp)throw new Error('자동 생성 설정·기준점이 바뀌었습니다. 다음 수집 주기에 다시 확인합니다.');
+          if((!config.enabled&&!force)||!row.enabled||aiMemoryManualWaiting(room,area)||AI_CONNECTION_STAMP(connection(area))!==stamp)throw new Error('자동 생성 설정·기준점이 바뀌었습니다. 다음 수집 주기에 다시 확인합니다.');
           if(!force&&readyAtPlan.get(area)<row.interval)throw aiBundleStop('자동 생성 주기가 바뀌었습니다. 다음 수집 주기에 다시 확인합니다.');
         }
       };
       const bundleId=`bundle_${Date.now()}_${Math.random().toString(36).slice(2)}`,config0=aiMemoryConfig(room);
       const policies={},snapshots={},metas={},memoHash=simpleHash(userCanonMemoBlock(room)),sharedSlots=structuredClone((room.slots||[]).filter(slot=>slot.id==='currentState'||slot.group==='item'));
-      for(const {area,bundle} of entries){const row=config0.areas[area];policies[area]={globalPolicyRevision:0,autoApplyEligible:config0.enabled&&row.enabled&&row.autoApply,applyRevision:row.applyRevision,globalApplyRevision:config0.applyRevision,connectionStamp:JSON.stringify(connection(area))};snapshots[area]=aiMemoryAreaSnapshot(room,area);metas[area]=manualGuideMetadata(room,AI_MEMORY_AREAS[area].manual,bundle.guide);}
+      for(const {area,bundle} of entries){const row=config0.areas[area];policies[area]={globalPolicyRevision:0,autoApplyEligible:config0.enabled&&row.enabled&&row.autoApply,applyRevision:row.applyRevision,globalApplyRevision:config0.applyRevision,connectionStamp:AI_CONNECTION_STAMP(connection(area))};snapshots[area]=aiMemoryAreaSnapshot(room,area);metas[area]=manualGuideMetadata(room,AI_MEMORY_AREAS[area].manual,bundle.guide);}
       checkAttemptPolicy();
       attemptSnap=new Map(entries.map(({area})=>{const row=aiMemoryConfig(room).areas[area];return [area,{lastAttemptKey:row.lastAttemptKey,plannedStart:row.plannedStart,plannedEnd:row.plannedEnd}];}));
       for(const {area,turns,startIndex,endIndex} of entries){const row=aiMemoryConfig(room).areas[area];row.plannedStart=aiMemoryStableTurnKey(turns[startIndex]);row.plannedEnd=aiMemoryStableTurnKey(turns[endIndex]);row.lastAttemptKey=aiMemoryStableTurnKey(turns.at(-1));row.status='API 생성 중';row.error='';}
       await saveRoom(room);
       checkAttemptPolicy();
+      aiMemoryRuntime.areas=entries.map(entry=>entry.area);
       aiMemoryRefreshStatusUi(room);
-      const q=aiBundleRequest(entries),names=entries.map(entry=>entry.area);
-      let result=null,parsed=null,error='',truncated='',stopped=null;
-      for(let attempt=0;attempt<2;attempt++){
-        // 보정 요청 전에도 설정을 다시 확인한다. 어긋나면 보정 호출을 통째로 멈춘다(받은 첫 응답 원문은 아래에서 보관).
-        if(attempt){try{checkAttemptPolicy();}catch(e){stopped=e?.code==='RPCM_AI_STOPPED'?e:aiBundleStop(String(e?.message||e));break;}}
-        // 제공자가 일시 오류 재시도를 맡고, 형식이 틀린 응답만 한 번 보정 요청한다.
-        const correction=attempt?(' 이전 응답의 형식 검증에 실패했습니다. results 키와 각 항목의 전체 형식을 확인하세요. 오류: '+error.slice(0,600)).slice(0,Math.max(0,AI_BUNDLE_LIMIT-q.prompt.length-q.instruction.length)):'';
-        try{if(options.stats)options.stats.requests++;result=await callAiSummaryProvider(provider,settings,secret,q.instruction+correction,q.prompt,entries.length>1?32768:16384,message=>{for(const area of names)aiMemoryConfig(room).areas[area].status=message;},{feature:names.length===1?feature(names[0]):'summary',room,allowEmptyText:false});}
-        catch(failure){if(!result)throw failure;error='보정 요청 실패 · 받은 원문 보관: '+String(failure.message||failure);break;}
-        if(state.currentRoom!==room)throw new Error('생성 중 방이 바뀌었습니다. 결과를 저장하지 않았습니다.');
-        error='';parsed=null;truncated=AI_OUTPUT_TRUNCATED_RE.test(String(result.finishReason||''))?'AI 출력이 출력 한도에서 끊겼습니다. 뒷부분이 없습니다.':'';
-        try{if(truncated)throw new Error(truncated);parsed=aiBundleParse(result.text,names);}catch(e){error=String(e.message||e);}
-        if(!error)break;
-      }
       const draftFor=(entry,raw)=>{
-        const {area,turns,startIndex,endIndex,bundle}=entry,historyPrefix=turns.slice(0,endIndex+1).map(turn=>[String(turn.key),String(turn.text)]);
-        const draft={...policies[area],roomId:String(room.chatId),area,bundleId,startKey:aiMemoryStableTurnKey(turns[startIndex]),endKey:aiMemoryStableTurnKey(turns[endIndex]),startIndex,endIndex,turnCount:endIndex-startIndex+1,historyPrefix,historyAssistantIds:turns.slice(0,endIndex+1).map(turn=>String(turn.assistantId||'')),historyStartKey:String(turns[0].key),endAnchorEvidence:aiMemoryAnchorEvidenceRecord(room,area,turns[endIndex],true),sourceHash:simpleHash(JSON.stringify(historyPrefix)),areaSnapshot:snapshots[area],memoHash,guideHash:metas[area].hash,guideVersion:metas[area].version,createdAt:nowIso(),packetDraft:structuredClone(bundle.draft),output:raw,provider,model:result?.model||settings.models?.[provider]||'',usage:result?.usage||null};
-        const mate=parsed&&pairOf(entry);
-        if(mate){draft.sharedCurrentItems=true;draft.sharedCallId=bundleId+'_pair';draft.sharedCurrentItemsSlots=structuredClone(sharedSlots);draft.sharedOtherOutput=String(parsed[mate.area]);}
+        const {area,turns,startIndex,endIndex,bundle}=entry,history=aiMemoryHistoryFingerprint(turns,endIndex);
+        const got=outputs.get(area)?.result||result;
+        const draft={...policies[area],roomId:String(room.chatId),area,bundleId,startKey:aiMemoryStableTurnKey(turns[startIndex]),endKey:aiMemoryStableTurnKey(turns[endIndex]),startIndex,endIndex,turnCount:endIndex-startIndex+1,historyPrefix:history.historyPrefix,historyAssistantIds:history.historyAssistantIds,historyFingerprint:true,historyStartKey:String(turns[0].key),endAnchorEvidence:aiMemoryAnchorEvidenceRecord(room,area,turns[endIndex],true),sourceHash:history.sourceHash,areaSnapshot:snapshots[area],memoHash,guideHash:metas[area].hash,guideVersion:metas[area].version,createdAt:nowIso(),packetDraft:aiMemoryCompactPacketDraft(bundle.draft),output:raw,provider,model:got?.model||settings.models?.[provider]||'',usage:got?.usage||null};
+        const pair=pairOf(entry),mate=pair&&outputs.has(pair.area)?pair:null;
+        if(mate){draft.sharedCurrentItems=true;draft.sharedCallId=bundleId+'_pair';draft.sharedCurrentItemsSlots=structuredClone(sharedSlots);draft.sharedOtherOutput=outputs.get(mate.area).raw;}
         return draft;
       };
+      const q=aiBundleRequest(entries);
+      // 항목별 결과: outputs는 받은 본문 문자열(마지막 것), errors는 아직 통과하지 못한 항목의 사유다.
+      const outputs=new Map(),errors=new Map();
+      let result=null,stopped=null,pending=entries;
+      for(let attempt=0;attempt<2&&pending.length;attempt++){
+        // 보정 요청 전에도 설정을 다시 확인한다. 어긋나면 보정 호출을 통째로 멈춘다(받은 첫 응답 원문은 아래에서 보관).
+        if(attempt){try{checkAttemptPolicy();}catch(e){stopped=e?.code==='RPCM_AI_STOPPED'?e:aiBundleStop(String(e?.message||e));break;}}
+        // 제공자가 일시 오류 재시도를 맡고, 통과하지 못한 항목만 한 번 보정 요청한다.
+        const request=attempt?aiBundleRequest(pending):q,asked=pending.map(entry=>entry.area);
+        const correction=attempt?(' 이전 응답의 형식 검증에 실패했습니다. results 키와 각 항목의 전체 형식을 확인하세요. 오류: '+asked.map(area=>area+': '+errors.get(area).error).join(' / ').slice(0,600)).slice(0,Math.max(0,AI_BUNDLE_LIMIT-request.prompt.length-request.instruction.length)):'';
+        let response;
+        try{if(options.stats)options.stats.requests++;response=await callAiSummaryProvider(provider,settings,secret,request.instruction+correction,request.prompt,asked.length>1?32768:16384,message=>{for(const area of asked)aiMemoryConfig(room).areas[area].status=message;},{feature:asked.length===1?feature(asked[0]):'summary',room,allowEmptyText:false});}
+        catch(failure){if(!result)throw failure;for(const area of asked)errors.set(area,{...errors.get(area),error:'보정 요청 실패 · 받은 원문 보관: '+String(failure.message||failure)});break;}
+        result=response;
+        if(state.currentRoom!==room)throw new Error('생성 중 방이 바뀌었습니다. 결과를 저장하지 않았습니다.');
+        let parsed=null,error='';
+        const truncated=AI_OUTPUT_TRUNCATED_RE.test(String(response.finishReason||''));
+        try{if(truncated)throw new Error('AI 출력이 출력 한도에서 끊겼습니다. 뒷부분이 없습니다.');parsed=aiBundleParse(response.text,asked);}catch(e){error=String(e.message||e);}
+        for(const area of asked){
+          if(parsed&&typeof parsed[area]==='string'){outputs.set(area,{raw:parsed[area],result:response});errors.delete(area);}
+          else errors.set(area,{error:error||'결과 본문 문자열이 없습니다',truncated,retry:true});
+        }
+        for(const entry of pending){
+          if(errors.has(entry.area))continue;
+          // 내용 검증 실패는 다시 요청하지 않고 원문을 보관한다(같은 이유로 또 실패할 유료 호출을 막음).
+          try{aiMemoryPrepare(room,entry.area,draftFor(entry,outputs.get(entry.area).raw),outputs.get(entry.area).raw);}catch(e){errors.set(entry.area,{error:String(e.message||e),retry:false});}
+        }
+        // 현재상태·중요 물품 쌍은 한쪽이 틀리면 같이 다시 받거나 같이 보관한다.
+        for(const entry of pending){const mate=pairOf(entry);if(mate&&!errors.has(entry.area)&&errors.has(mate.area))errors.set(entry.area,{error:AI_MEMORY_AREAS[mate.area].label+' 결과 확인 필요',retry:errors.get(mate.area).retry});}
+        pending=pending.filter(entry=>errors.get(entry.area)?.retry);
+      }
       // 묶음 전체를 못 읽으면 원문은 첫 항목에만 보관하고 나머지는 실패로 둔다(빈 본문이 적용되는 일을 막는다).
-      const accepted=[],stored=parsed?entries:entries.slice(0,1);
-      if(stopped)error+=' · 보정 중단: '+stopped.message;
-      for(const entry of entries.filter(item=>!stored.includes(item))){const row=aiMemoryConfig(room).areas[entry.area];if(stopped){row.status='중단';row.error=stopped.message;}else{row.status='실패';row.error=error;row.failedEnd=counts.lastKey;}}
+      const accepted=[],stored=outputs.size?entries.filter(entry=>outputs.has(entry.area)):entries.slice(0,1);
+      const reason=area=>(errors.get(area)?.error||'')+(stopped&&errors.has(area)?' · 보정 중단: '+stopped.message:'');
+      for(const entry of entries.filter(item=>!stored.includes(item))){const row=aiMemoryConfig(room).areas[entry.area];if(stopped){row.status='중단';row.error=stopped.message;}else{row.status='실패';row.error=reason(entry.area);row.failedEnd=counts.lastKey;}}
       for(const entry of stored){
-        const key=entry.area,target=aiMemoryConfig(room).areas[key],draft=draftFor(entry,parsed?parsed[key]:String(result?.text||''));
+        const key=entry.area,target=aiMemoryConfig(room).areas[key],draft=draftFor(entry,outputs.has(key)?outputs.get(key).raw:String(result?.text||''));
         try{
-          let invalid=parsed?'':error,changed='';
+          let invalid=reason(key),changed='';
           try{await aiMemoryAssertDraft(room,key,draft);}catch(e){changed=(await aiMemoryAssertDraft(room,key,draft,true)).warnings.join('·');}
-          if(parsed)try{aiMemoryPrepare(room,key,draft,draft.output);}catch(e){invalid=String(e.message||e);}
+          if(!invalid)try{aiMemoryPrepare(room,key,draft,draft.output);}catch(e){invalid=String(e.message||e);}
           if(state.currentRoom!==room)throw new Error('생성 중 방이 바뀌었습니다. 결과를 저장하지 않았습니다.');
           const drifted=!invalid&&!!changed;if(drifted)invalid=`작성 중 ${changed} 내용이 바뀌었습니다. 경고를 확인한 뒤 적용하거나 버려 주세요.`;
-          if(invalid){draft.invalid={error:invalid,truncated:!!truncated,changed:drifted,outputHash:simpleHash(draft.output.trim())};draft.autoApplyEligible=false;}
+          if(invalid){draft.invalid={error:invalid,truncated:!!errors.get(key)?.truncated,changed:drifted,outputHash:simpleHash(draft.output.trim())};draft.autoApplyEligible=false;}
           target.draft=draft;target.status=invalid?AI_MEMORY_INVALID_LABEL:'검토 대기';target.error='';target.autoApplyError='';target.failedEnd='';target.lastGeneratedAt=nowIso();target.lastUsage=draft.usage;
           if(!invalid)accepted.push(draft);
         }catch(e){target.status='실패';target.error=String(e.message||e);target.failedEnd=counts.lastKey;}
@@ -40610,7 +41883,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       if(handedOff)throw error;
       for(const {area} of entries){const row=aiMemoryConfig(room).areas[area];if(row.draft)continue;if(error?.code==='RPCM_AI_STOPPED'){row.status='중단';row.error=String(error.message||error);const snap=attemptSnap?.get(area);if(snap)Object.assign(row,snap);}else if(error?.code==='RPCM_AI_ANCHOR_UNVERIFIED'){row.status='기준점 확인 필요';row.error=String(error.message||error);}else{row.status='실패';row.error=String(error.message||error);row.failedEnd=counts.lastKey;}}
       try{if(state.currentRoom===room)await saveRoom(room);}catch(_){}aiMemoryRefreshStatusUi(room);throw error;
-    }finally{aiMemoryRuntime.busy=false;aiMemoryRuntime.roomId='';}
+    }finally{releaseTabLock?.();aiMemoryRuntime.busy=false;aiMemoryRuntime.roomId='';aiMemoryRuntime.areas=[];aiMemoryRefreshStatusUi(state.currentRoom);}
   }
   function aiMemoryChangeRows(room,area,prepared) {
     if(area==='lore')return (prepared.loreDiff||[]).filter(row=>!['unchanged','protected'].includes(row.status)).map(row=>({key:String(row.ref),label:String(row.label),kind:row.status}));
@@ -40840,7 +42113,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     return config.enabled&&row.enabled&&row.autoApply&&!aiMemoryManualWaiting(room,area)
       &&draft.autoApplyEligible===true&&draft.applyRevision===row.applyRevision
       &&draft.globalApplyRevision===config.applyRevision
-      &&draft.connectionStamp===JSON.stringify(aiFeatureSettings(loadAiSummarySettings(),area==='timeline'?'timeline':'summary'));
+      &&rpcmConnectionMatches(draft.connectionStamp,AI_CONNECTION_STAMP(aiFeatureSettings(loadAiSummarySettings(),area==='timeline'?'timeline':'summary')));
   }
   function aiMemoryAutoPermission(room,area,draft) {return !draft?.invalid&&!areaResetPaused(room)&&state.currentRoom===room&&aiMemoryPolicyMatches(room,area,draft); }
   function aiMemoryEditingNow() {
@@ -40901,7 +42174,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       const noChange=aiMemoryIsNoChange(room,area,prepared);
       if(noChangeAutomatic&&!noChange)throw new Error('실제 변경이 있는 초안은 변경 없음으로 자동 완료할 수 없습니다.');
       if(prepared.reviewSelection?.originalChanged&&prepared.reviewSelection.selected===0)throw new Error('실제 변경이 있는 초안에서 선택한 항목이 없습니다. 변경 없음으로 완료할 수 없습니다.');
-      if(!noChange){config.undo.push({area,at:nowIso(),previous:JSON.parse(aiMemoryAreaSnapshot(room,area)),after:JSON.parse(aiMemoryAreaSnapshot(candidate,area)),cursor:row.cursor,baseline:row.baseline,appliedAt:row.appliedAt,lastAppliedStart:row.lastAppliedStart||'',lastAppliedEnd:row.lastAppliedEnd||'',lastAttemptKey:row.lastAttemptKey||'',sourceAnchor:structuredClone(room.aiMemorySourceAnchors?.[area]||null)});config.undo=config.undo.filter((entry,index,all)=>all.slice(index+1).filter(next=>next.area===entry.area).length<3).slice(-18);}
+      if(!noChange){config.undo.push({area,at:nowIso(),previous:JSON.parse(aiMemoryAreaSnapshot(room,area)),afterHash:await fullRebuildSha256(aiMemoryAreaSnapshot(candidate,area)),cursor:row.cursor,baseline:row.baseline,appliedAt:row.appliedAt,lastAppliedStart:row.lastAppliedStart||'',lastAppliedEnd:row.lastAppliedEnd||'',lastAttemptKey:row.lastAttemptKey||'',sourceAnchor:structuredClone(room.aiMemorySourceAnchors?.[area]||null)});config.undo=rpcmUndoTrim(config);}
       if(noChange){if(room.pending)candidate.pending=structuredClone(room.pending);if(area==='personInfo')candidate.personLastImportSummary=room.personLastImportSummary;}
       target.checkedSourceHash=String(source.sourceHash||'');target.checkedResultHash=await longTermHash(aiMemoryAreaSnapshot(candidate,area));
       if(source.endAnchorEvidence){candidate.aiMemorySourceAnchors||={};candidate.aiMemorySourceAnchors[area]=structuredClone(source.endAnchorEvidence);}
@@ -41173,7 +42446,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     const config=aiMemoryConfig(room),index=config.undo.map(entry=>entry.area).lastIndexOf(area);
     if(index<0)throw new Error('이 항목에 되돌릴 AI 적용 기록이 없습니다.');
     const entry=config.undo[index];
-    if(aiMemoryAreaSnapshot(room,area)!==JSON.stringify(entry.after))throw new Error('AI apply was followed by a manual edit. Undo is blocked to protect it.');
+    if(!await rpcmAfterMatches(aiMemoryAreaSnapshot(room,area),entry))throw new Error('AI apply was followed by a manual edit. Undo is blocked to protect it.');
     if(!confirm(`${AI_MEMORY_AREAS[area].label}의 직전 AI 적용 내용과 AI 기준점을 되돌릴까요? 현재 저장본의 이후 수동 편집은 덮어쓸 수 있습니다.`))return;
     const undoBase=JSON.stringify(room);
     const stored=await readManualStoredRoom(room);
@@ -41200,6 +42473,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
 
   function bindAiMemoryPreferences(overlay,room) {
     const config=aiMemoryConfig(room);
+    aiMemoryPaintRunButtons(room,overlay);
     overlay.querySelectorAll('[data-ai-memory-resume]').forEach(button=>button.addEventListener('click',async()=>{
       button.disabled=true;
       try{const changed=await aiMemoryResumeAfterManual(room,button.dataset.aiMemoryResume);if(changed){renderModalIfOpen();notify('수동 대기를 백업 후 해제했습니다. 기존 자동 설정·주기에 따라 다시 확인합니다.','success');void aiMemoryPoll(room,true);}}
@@ -41257,7 +42531,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       try{await saveRoom(room);}
       catch(error){row.interval=previous;input.value=String(previous);notify('자동 정리 주기 저장 실패: '+error.message,'error');}
     })));
-    overlay.querySelectorAll('[data-ai-memory-run]').forEach(button=>button.addEventListener('click',async()=>{button.disabled=true;try{const area=button.dataset.aiMemoryRun,row=aiMemoryConfig(room).areas[area];if(row.draft&&!confirm('기존 미적용 초안을 버리고 새로 생성할까요?'))return;await aiMemoryGenerateSplit(room,area,{force:true,replaceDraft:true});}catch(error){if(error.code==='RPCM_PERSON_OVERFLOW'){openAiMemoryPersonSelectDialog(room,error.message);return;}notify(`AI 기억정리 실패: ${error.message}`,'error',6500);}finally{if(button.isConnected)button.disabled=false;}}));
+    overlay.querySelectorAll('[data-ai-memory-run]').forEach(button=>button.addEventListener('click',async()=>{try{const area=button.dataset.aiMemoryRun,row=aiMemoryConfig(room).areas[area];if(row.draft&&!confirm('기존 미적용 초안을 버리고 새로 생성할까요?'))return;await aiMemoryGenerateSplit(room,area,{force:true,replaceDraft:true});}catch(error){if(error.code==='RPCM_PERSON_OVERFLOW'){openAiMemoryPersonSelectDialog(room,error.message);return;}notify(`AI 기억정리 실패: ${error.message}`,'error',6500);}}));
     overlay.querySelectorAll('[data-ai-bundle-interval]').forEach(input=>input.addEventListener('change',()=>savePolicyControl(async()=>{
       const rows=AI_MEMORY_BUNDLE_GROUPS[input.dataset.aiBundleInterval].areas.map(area=>aiMemoryConfig(room).areas[area]),value=Number(input.value),previous=rows.map(row=>row.interval);
       if(!Number.isInteger(value)||value<1||value>100){notify('주기는 1~100 완료 턴으로 지정해 주세요.','warn');return;}
@@ -41265,7 +42539,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       try{await saveRoom(room);}
       catch(error){rows.forEach((row,index)=>row.interval=previous[index]);notify('자동 정리 주기 저장 실패: '+error.message,'error');}
     })));
-    overlay.querySelectorAll('[data-ai-bundle-run]').forEach(button=>button.addEventListener('click',async()=>{button.disabled=true;try{await aiMemoryBundleRun(room,button.dataset.aiBundleRun);}catch(error){notify(`묶음 정리 실패: ${error.message}`,'error',6500);}finally{if(button.isConnected)button.disabled=false;}}));
+    overlay.querySelectorAll('[data-ai-bundle-run]').forEach(button=>button.addEventListener('click',async()=>{button.disabled=true;button.setAttribute('aria-busy','true');try{await aiMemoryBundleRun(room,button.dataset.aiBundleRun);}catch(error){notify(`묶음 정리 실패: ${error.message}`,'error',6500);}finally{button.removeAttribute('aria-busy');aiMemoryRefreshStatusUi(state.currentRoom);}}));
     overlay.querySelectorAll('[data-ai-memory-review]').forEach(button=>button.addEventListener('click',()=>aiMemoryReviewDialog(room,button.dataset.aiMemoryReview)));
     overlay.querySelectorAll('[data-ai-memory-undo]').forEach(button=>button.addEventListener('click',async()=>{try{await aiMemoryUndo(room,button.dataset.aiMemoryUndo);renderModalIfOpen();notify('AI 적용 내용과 해당 항목 기준점을 함께 되돌렸습니다.','success');}catch(error){notify(`되돌리기 실패: ${error.message}`,'error');}}));
     overlay.querySelectorAll('[data-ai-memory-now]').forEach(button=>button.addEventListener('click',async()=>{
@@ -43908,7 +45182,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
         await saveRoom(room);
         await armInjection(room);
       } catch (e) {
-        notify(e.message, 'error', 6000);
+        notify(e, 'error', 6000);
         renderModalIfOpen();
       }
     };
@@ -44047,7 +45321,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
         if (!choice) return;assertImport();
         if(choice.mode!=='clone-current'){
           const result=await rpcmRestoreFullBackup(data,choice);await ensureCurrentRoom(getChatIdFromPath(),true);
-          notify(data.backupMode==='legacy-import'?'기존 백업 이사 완료 · 방 자료·설정집 복원 · 전역 설정은 현재 값 유지':'검증된 백업 복원 완료 · 주입 복구 정보는 비활성 보존 · 설정은 새로고침 후 적용','success',8000);renderModalIfOpen();rpcmShowImportResult(data,choice);return;
+          notify((data.backupMode==='legacy-import'?'기존 백업 이사 완료 · 방 자료·설정집 복원 · 전역 설정은 현재 값 유지':'검증된 백업 복원 완료 · 주입 복구 정보는 비활성 보존 · 설정은 새로고침 후 적용')+(result?.skippedRoomRescues>0?' · 방 비상본 '+result.skippedRoomRescues+'개는 복원하지 않았습니다':''),'success',8000);renderModalIfOpen();rpcmShowImportResult(data,choice,result);return;
         }
 
         await rpcmCloneIntoCurrentRoom(data,choice,room,existingLibraries);
@@ -44241,7 +45515,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       const current = await fetchMessage(apiChatIdOf(room), backup.messageId);
       if (!current) return;
       const currentText = messageTextOf(current);
-      if (!currentText.includes(APP.markerStart) && !currentText.includes(APP.legacyMarkerStart)) {
+      if (!rpcmHasContextTrace(currentText)) {
         const restoreLock=rpcmCarrierRestoreLock(room);
         if(restoreLock){
           if(String(restoreLock.messageId||'')!==String(backup.messageId||'')){await saveRoom(room);await rpcmDrainCarrierCleanup(room);return;}
@@ -44349,7 +45623,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       const provider=settings.provider,secret=readAiSecret(provider);
       if(provider!=='openai'&&!secret)throw new Error('RP Manager의 AI 탭에서 연결을 설정해 주세요.');
       const retryNotice=typeof options.onRetry==='function'?options.onRetry:()=>{};
-      const argon=/^gemini-4-(?:argon|carbon|hydrogen)$/.test(settings.models[provider]);
+      const argon=/^gemini-4-(?:argon|carbon|hydrogen|neon)$/.test(settings.models[provider]);
       let outputTokens=32768;
       if(options.test)outputTokens=options.responseRefiner&&argon?32768:2048;
       else if(options.responseRefiner)outputTokens=Math.max(16384,Math.min(32768,Number(options.maxOutputTokens)||16384));
@@ -44368,6 +45642,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       return fetchMessage(chatId,String(messageId));
     },
     splitResponse:splitReviewedResponse,
+    stripContextBlocks:rpcmRemoveContextBlocks,
     writeReviewedResponse,
     sanitizeRenderedContext:sanitizeRenderedContextSoon,
     recallReference:refinerRecallReference,
@@ -44993,13 +46268,14 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
   const MODEL_OPTIONS = Object.freeze([
     { id:'gemini-4-argon', label:'Gemini 4 Argon', short:'4 ARGON', defaultThinking:'medium' },
     { id:'gemini-4-carbon', label:'Gemini 4 Carbon', short:'4 CARBON', defaultThinking:'medium' },
+    { id:'gemini-4-neon', label:'Gemini 4 Neon', short:'4 NEON', defaultThinking:'high' },
     { id:'gemini-4-hydrogen', label:'Gemini 4 Hydrogen', short:'4 HYDROGEN', defaultThinking:'high' },
     { id:'gemini-3.8-flash', label:'Gemini 3.8 Flash', short:'3.8 FLASH', defaultThinking:'medium' },
     { id:'gemini-3.7-flash', label:'Gemini 3.7 Flash', short:'3.7 FLASH', defaultThinking:'medium' },
     { id:'gemini-3.1-pro-preview', label:'Gemini 3.1 Pro', short:'3.1 PRO', defaultThinking:'high' },
   ]);
   const MODEL_IDS = new Set(MODEL_OPTIONS.map(x => x.id));
-  const DEFAULT_MODEL = 'gemini-3.8-flash';
+  const DEFAULT_MODEL = 'gemini-4-hydrogen';
   const SETTINGS_KEY = 'wish-rp-core-response-refiner-settings-v3';
   const CONNECTION_STATE_KEY = 'wish-rp-core-response-refiner-connection-state-v1';
   const PROCESS_HISTORY_PREFIX = 'wish-rp-core-response-refiner-history:';
@@ -45241,10 +46517,10 @@ A correction requires a supported contradiction, a materially relevant persisten
       const raw = GM_getValue(SETTINGS_KEY, '');
       const stored = raw ? JSON.parse(raw) : {};
       const loaded = { ...DEFAULT_SETTINGS, ...stored };
-      // v1.3.5 기본값 전환: 이전 기본값(3.1 Pro + High)을 그대로 쓰던 설치만 3.8 Flash + Medium으로 1회 이동합니다.
+      // v1.3.5 기본값 전환: 이전 기본값(3.1 Pro + High)을 그대로 쓰던 설치만 DEFAULT_MODEL + Medium으로 1회 이동합니다.
       if (!stored.defaultModelMigrated135) {
         if (!stored.model || (stored.model === 'gemini-3.1-pro-preview' && String(stored.thinkingLevel || 'high') === 'high')) {
-          loaded.model = 'gemini-3.8-flash';
+          loaded.model = DEFAULT_MODEL;
           if (!stored.thinkingLevel) loaded.thinkingLevel = 'medium';
         }
         // 한 번 판정한 뒤에는 사용자가 이후 3.1 Pro + High를 직접 선택해도 다시 강제 변경하지 않습니다.
@@ -45292,7 +46568,7 @@ A correction requires a supported contradiction, a materially relevant persisten
 
 
   function modelThinkingLevels(modelId) {
-    return String(modelId || '').trim().toLowerCase() === 'gemini-4-hydrogen' ? ['low','medium','high','xhigh'] : ['low','medium','high'];
+    return /^gemini-4-(?:hydrogen|neon)$/.test(String(modelId || '').trim().toLowerCase()) ? ['low','medium','high','xhigh'] : ['low','medium','high'];
   }
 
   // 모델을 바꿨는데 현재 xhigh가 새 모델에서 불가하면 새 모델 기본값으로 내립니다. 다른 단계는 건드리지 않습니다.
@@ -46327,7 +47603,8 @@ async function rpcmRefinerRawMessagesOnce(limit = 20, readOptions = null) {
     const bridge = window.__WISH_RP_MANAGER_AI_BRIDGE__;
     if (bridge?.splitResponse) return bridge.splitResponse(text);
     const src = String(text ?? '');
-    return { text:src, suffix:'', found:false, malformed:/RP_CONTEXT_MANAGER_START|<rp_context_manager\b/.test(src) };
+    // 분리기가 없으면 흔적 유무를 가를 수 없으므로 항상 손상으로 보고 교정 저장을 막는다.
+    return { text:src, suffix:'', found:false, malformed:true };
   }
 
   function refinerResponseIsGenerating(message){
@@ -46721,7 +47998,9 @@ async function rpcmRefinerRawMessagesOnce(limit = 20, readOptions = null) {
   }
 
   function stripUserInjectedNotes(text){
-    return String(text||'').replace(/<!--RP_CONTEXT_MANAGER_START[\s\S]*?RP_CONTEXT_MANAGER_END-->/g,'').replace(/<rp_context_manager\b[^>]*>[\s\S]*?<\/rp_context_manager>/gi,'').trim();
+    const bridge=window.__WISH_RP_MANAGER_AI_BRIDGE__,src=String(text||'');
+    // 분리기가 블록 자리에 남기는 공백 한 칸은 지운다(옛 정규식은 줄 전체를 ''로 바꿨다).
+    return (bridge?.stripContextBlocks?bridge.stripContextBlocks(src).replace(/^ [ \t]*(?=\r?$)/gm,''):src).replace(/<!--RP_CONTEXT_MANAGER_START[\s\S]*?RP_CONTEXT_MANAGER_END-->/g,'').replace(/<rp_context_manager\b[^>]*>[\s\S]*?<\/rp_context_manager>/gi,'').trim();
   }
 
   function buildContextText(messages, target) {
@@ -46786,9 +48065,9 @@ async function rpcmRefinerRawMessagesOnce(limit = 20, readOptions = null) {
 
 
   function reviewOutputTokenBudget(options={},target=activeReviewTarget,config=settings){
-    const modelId=currentModelId(),argon=/^gemini-4-(?:argon|carbon|hydrogen)$/.test(modelId);
+    const modelId=currentModelId(),argon=/^gemini-4-(?:argon|carbon|hydrogen|neon)$/.test(modelId);
     if(options.test)return argon?32768:2048;
-    if(argon)return modelId==='gemini-4-hydrogen'?65536:32768;
+    if(argon)return /^gemini-4-(?:hydrogen|neon)$/.test(modelId)?65536:32768;
     const level=normalizeThinkingLevel(config.responseRefinerThinkingLevel);
     const reserve=level==='high'?32768:level==='medium'?24576:16384;
     const textAllowance=Math.ceil(String(target?.content||'').length*1.5)+4096;
@@ -47546,7 +48825,7 @@ async function rpcmRefinerRawMessagesOnce(limit = 20, readOptions = null) {
       const direction=resolveQuickReviewDirection(manualDirection,target);
       if(manualDirection)manualDirection={...manualDirection,text:direction,targetId:String(target.id||'')};
       if(targetOverride)await assertReviewSource(target,chatId);
-      if (target.contextMalformed) throw new Error('숨김 주입 블록이 완전하지 않습니다. 주입 재검증 후 다시 검수해 주세요.');
+      if (target.contextMalformed) throw new Error('숨김 주입 블록 표식이 둘 이상이거나 글 끝에 없습니다. 남은 블록 줄을 정리해 주세요.');
       if (!target.content.trim()) throw new Error('검수할 응답 본문이 없습니다.');
 
 
@@ -47601,7 +48880,6 @@ async function rpcmRefinerRawMessagesOnce(limit = 20, readOptions = null) {
       try{response=await callModel(reviewPrompt,{maxOutputTokens});}finally{reviewTiming.requestMs=Date.now()-requestStarted;}
       waitChoice.finish();
       if(response?.model)reviewTiming.model=response.model;
-      if(response?.fallbackFromModel){reviewTiming.fallbackFromModel=response.fallbackFromModel;reviewTiming.fallbackModel=response.model||response.fallbackModel||'gemini-3.8-flash';}
       reviewTiming.inputTokens=response.usage?.inputTokens||0;reviewTiming.outputTokens=response.usage?.outputTokens||0;
       if(/MAX_TOKENS|LENGTH|BUDGET_EXCEEDED|TOKEN_LIMIT|INCOMPLETE/i.test(String(response.finishReason||'')))throw reviewOutputLimitError(response,{maxOutputTokens});
       sourceRecheckStarted=Date.now();postResponseElapsed=reviewTiming.requestProgress?.elapsedMs||0;
