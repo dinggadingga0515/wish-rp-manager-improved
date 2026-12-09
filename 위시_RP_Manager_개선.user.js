@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         🪽위시 RP Manager(키메라 버전)
 // @namespace    local.rp.context.manager
-// @version      0.18.4.57
+// @version      0.18.4.67
 // @description  [키메라 버전] 장기 RP의 현재상태·날짜로그·인물·타임라인·자료집을 관리하고, 검수형 AI 생성·컨텍스트 주입·통합 백업·기존 백업 이사를 지원합니다.
 // @author       딩가딩가
 // @license      All Rights Reserved
@@ -108,6 +108,13 @@ function rpcmReadUrl(url,host){
   const prefix=target==='crack-api.wrtn.ai'?'/crack-gen/v3/chats/':'/character-chat/v3/chats/';
   return 'https://'+target+prefix+encodeURIComponent(route.chatId)+'/messages'+(route.messageId?'/'+encodeURIComponent(route.messageId):'')+route.url.search;
 }
+// Stay(WebKit) may reuse a cached GET even with nocache; only the wire URL changes, validation keeps the original URL.
+function rpcmFreshReadUrl(url,method='GET'){
+  if(String(method).toUpperCase()!=='GET'||!rpcmReadRoute(url))return url;
+  let handler='';try{handler=String(GM_info?.scriptHandler||'').toLowerCase();}catch(_){}
+  if(handler!=='stay')return url;
+  const fresh=new URL(String(url));fresh.searchParams.set('_wish_read',Math.random().toString(36).slice(2));return fresh.href;
+}
 function rpcmReadValidate(url,data){
   const route=rpcmReadRoute(url);if(!route)return data;
   const invalid=()=>rpcmNetError('대화 조회 응답의 방·메시지 또는 페이지 형식이 일치하지 않습니다.',{url,code:'RPCM_INVALID_READ_RESPONSE'});
@@ -182,7 +189,7 @@ const wrpmStartup=(()=>{
       host=document.createElement('div');host.id='wish-rpcm-startup-status';
       const root=host.attachShadow({mode:'open'}),style=document.createElement('style'),card=document.createElement('section'),title=document.createElement('strong'),text=document.createElement('span'),close=document.createElement('button');
       style.textContent=':host{all:initial}section{box-sizing:border-box;width:280px;border:1px solid #a8afc0;border-radius:12px;background:#202638;color:#f1f3f8;padding:12px;font:13px/1.5 system-ui;box-shadow:0 4px 20px #0005}strong,span{display:block}span{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:5px}button{font:inherit;margin-top:8px;padding:5px 9px;border:1px solid #a8afc0;border-radius:6px;background:#343c51;color:#fff;cursor:pointer}';
-      title.textContent='WISH 0.18.4.57 · 키메라 버전 실행 상태';text.setAttribute('role','status');text.setAttribute('aria-live','polite');close.type='button';close.textContent='닫기';close.onclick=()=>{dismissed=true;host?.remove();host=null;stop();};
+      title.textContent='WISH 0.18.4.67 · 키메라 버전 실행 상태';text.setAttribute('role','status');text.setAttribute('aria-live','polite');close.type='button';close.textContent='닫기';close.onclick=()=>{dismissed=true;host?.remove();host=null;stop();};
       card.append(title,text,close);root.append(style,card);document.documentElement.append(host);
       for(const [k,v]of Object.entries({position:'fixed',right:'16px',top:'200px','z-index':'2147483647',display:'block',visibility:'visible',opacity:'1',width:'280px',height:'auto'}))host.style.setProperty(k,v,'important');
     }
@@ -251,15 +258,16 @@ const wrpmStorageMaintenanceV11 = (() => {
       if (await GM_getValue(key,null) !== text) throw new Error('저장 경로 표지 확인 실패');
       return row;
     }
-    async function wishRequestStorageLock(name,task) {
-      if(typeof exportFunction!=='function'||typeof cloneInto!=='function')return navigator.locks.request(name,{mode:'exclusive'},task);
+    async function wishRequestStorageLock(name,task,signal) {
+      const options=signal?{mode:'exclusive',signal}:{mode:'exclusive'};
+      if(typeof exportFunction!=='function'||typeof cloneInto!=='function')return navigator.locks.request(name,options,task);
       let value,failure,failed=false;
       // Use the document's real page window: Tampermonkey's window is a wrapper.
       // Export only completion; task results and errors stay in the userscript.
       const callback=exportFunction(()=>cloneInto({then(resolve){
         Promise.resolve().then(task).then(result=>{value=result;resolve();},error=>{failed=true;failure=error;resolve();});
       }},document.defaultView,{cloneFunctions:true}),document.defaultView);
-      await navigator.locks.request(name,{mode:'exclusive'},callback);
+      await navigator.locks.request(name,options,callback);
       if(failed)throw failure;
       return value;
     }
@@ -1196,13 +1204,13 @@ const wrpmFullBackupV2 = (() => {
   // 버전별 키를 쓰면 구버전과 신버전이 동시에 설치됐을 때 둘 다 실행될 수 있습니다.
   // 모든 버전이 공유하는 고정 키로 중복 실행을 막습니다.
   if(window.__WISH_RP_MANAGER_LOADED__){wrpmStartup.status('duplicate','다른 RP Manager가 실행 중입니다. 버전: '+String(window.__WISH_RP_MANAGER_LOADED__.version||'알 수 없음'));return;}
-  window.__WISH_RP_MANAGER_LOADED__ = { version: '0.18.4.57(키메라 버전)', loadedAt: Date.now() };
+  window.__WISH_RP_MANAGER_LOADED__ = { version: '0.18.4.67(키메라 버전)', loadedAt: Date.now() };
   // 같은 페이지에 남아 있는 v0.8.10 복사본이 뒤늦게 시작되는 경우도 차단합니다.
   window.__RP_MANAGER_0810_LOADED__ = true;
 
   const APP = {
     name: '🪽위시 RP Manager(키메라 버전)',
-    version: '0.18.4.57',
+    version: '0.18.4.67',
     releaseStage: '키메라 버전',
     buildLabel: '',
     dbName: 'RPContextManagerDB',
@@ -1223,6 +1231,7 @@ const wrpmFullBackupV2 = (() => {
     backgroundPollMs: 60000,
     carrierVerifyMs: 60000,
     rerollRecoveryMs: 180000,
+    rerollPrepareTimeoutMs: 45000,
     routePollMs: 2000,
     backgroundRoutePollMs: 15000,
     defaultRetentionTurns: 5,
@@ -4720,6 +4729,16 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
     return { calls:0, inputTokens:0, outputTokens:0, costUsd:0, estimatedCalls:0, unpricedCalls:0 };
   }
 
+  function emptyRoomAiUsageForTransfer() {
+    return { version:1, features:{ summary:emptyRoomAiFeatureUsage(), timeline:emptyRoomAiFeatureUsage(), context:emptyRoomAiFeatureUsage(), itemFolder:emptyRoomAiFeatureUsage(), utility:emptyRoomAiFeatureUsage(), longTermManualFirst:emptyRoomAiFeatureUsage(), longTermAutoFirst:emptyRoomAiFeatureUsage(), longTermSecond:emptyRoomAiFeatureUsage(), longTermNative:emptyRoomAiFeatureUsage() }, history:[] };
+  }
+
+  function aiUsageResetFor(next, how) {
+    if(!how.clone)return;
+    // 다른 방의 활성 carrier와 비용 기록은 대상 방의 실제 상태가 아니므로 복사하지 않습니다.
+    next.aiApiUsage = emptyRoomAiUsageForTransfer();
+  }
+
   function normalizeRoomAiUsage(room) {
     if (!room || typeof room !== 'object') return { version:1, features:{ summary:emptyRoomAiFeatureUsage(), timeline:emptyRoomAiFeatureUsage(), context:emptyRoomAiFeatureUsage(), itemFolder:emptyRoomAiFeatureUsage(), utility:emptyRoomAiFeatureUsage(), responseRefiner:emptyRoomAiFeatureUsage(), longTermManualFirst:emptyRoomAiFeatureUsage(), longTermAutoFirst:emptyRoomAiFeatureUsage(), longTermSecond:emptyRoomAiFeatureUsage(), longTermNative:emptyRoomAiFeatureUsage() }, history:[] };
     const hasStoredUsage = !!(room.aiApiUsage && typeof room.aiApiUsage === 'object');
@@ -7011,8 +7030,7 @@ ${dialogueText}`;
     let merged=null,checked=null;
     if(selections.logSummary)merged=mergeGeneratedLogText(candidate,draft.logSummary);
     if(selections.currentState){checked=validateGeneratedCurrentState(draft.currentState);if(checked.errors.length)throw new Error(checked.errors.join('\n'));}
-    if(merged){aiFixedSlot(candidate,'logSummary').content=merged.text;remapLogSelectionKeys(candidate,merged.byOldKey,merged.newBlocks);}
-    if(checked)aiFixedSlot(candidate,'currentState').content=checked.text;
+    logStateAiSummaryPut(candidate,merged,checked);
     candidate.aiSummaryLastAppliedTurnKeys||={logSummary:'',currentState:''};candidate.aiSummaryLastAppliedAts||={logSummary:'',currentState:''};
     for(const id of ['logSummary','currentState'])if(!targets.includes(id)&&draft.lastTurnKeys?.[id]&&candidate.aiSummaryLastAppliedTurnKeys[id]===String(draft.lastTurnKeys[id])){candidate.aiSummaryLastAppliedTurnKeys[id]=String(cursorBase.cursorKeys?.[id]||'');candidate.aiSummaryLastAppliedAts[id]=String(cursorBase.cursorAts?.[id]||'');}
     const appliedAt=nowIso();
@@ -7027,18 +7045,63 @@ ${dialogueText}`;
     return {local:'saved',carrierWarnings:warnings};
   }
 
+  function aiSummaryResetFor(next, how) {
+    if(how.clone) {
+      next.aiSummaryLastAppliedTurnKey='';next.aiSummaryLastAppliedAt='';
+      next.aiSummaryLastAppliedTurnKeys={logSummary:'',currentState:''};next.aiSummaryLastAppliedAts={logSummary:'',currentState:''};
+      next.aiSummaryDraft=null;next.aiSummaryUndo=null;next.aiSummaryHistory=[];next.aiReviewInbox=[];
+      return;
+    }
+    const {selected,areas}=how;
+    const clear=(fields)=>{for(const field of fields)delete next[field];};
+    // Legacy summary jobs/undo contain both state and log snapshots. Cancel the
+    // mixed job rather than allow its old half to resurrect a cleared area.
+    if(selected.has('currentItems')||selected.has('logSummary')) {
+      clear(['aiSummaryDraft','aiSummaryUndo']);
+      next.aiSummaryLastAppliedTurnKeys||={};next.aiSummaryLastAppliedAts||={};
+      for(const area of ['currentState','logSummary'])if(!areas.has(area)) {
+        next.aiSummaryLastAppliedTurnKeys[area] ||= String(next.aiSummaryLastAppliedTurnKey||'');
+        next.aiSummaryLastAppliedAts[area] ||= String(next.aiSummaryLastAppliedAt||'');
+      }
+      for(const area of ['currentState','logSummary'].filter(area=>areas.has(area))) {
+        if(next.aiSummaryLastAppliedTurnKeys)delete next.aiSummaryLastAppliedTurnKeys[area];
+        if(next.aiSummaryLastAppliedAts)delete next.aiSummaryLastAppliedAts[area];
+      }
+      // The unscoped cursor is a legacy fallback; keep per-area cursors intact.
+      next.aiSummaryLastAppliedTurnKey='';next.aiSummaryLastAppliedAt='';
+      if(Array.isArray(next.aiSummaryHistory))next.aiSummaryHistory=next.aiSummaryHistory.map(entry=>{
+        const row={...entry};
+        if(areas.has('currentState')){row.currentState='';row.baseCurrentState='';}
+        if(areas.has('logSummary'))row.logSummary='';
+        return row;
+      }).filter(row=>String(row.currentState||'')||String(row.logSummary||''));
+    }
+    if(areas.size) {
+      if(Array.isArray(next.aiReviewInbox))next.aiReviewInbox=next.aiReviewInbox.filter(item=>!areas.has(aiReviewTarget(item))&&!selected.has(aiReviewTarget(item))&&!(selected.has('currentItems')&&item.taskType==='importantItemFolder'));
+    }
+  }
+
+  // 방 불러오기 정규화(영역 7 몫): 마지막 적용 턴 키·시각(전체·항목별), 되돌리기·초안 형식, 요약 기록을 맞춘다.
+  function aiSummaryNormalizeFor(room) {
+    room.aiSummaryLastAppliedTurnKey = String(room.aiSummaryLastAppliedTurnKey || '');
+    room.aiSummaryLastAppliedAt = String(room.aiSummaryLastAppliedAt || '');
+    room.aiSummaryLastAppliedTurnKeys = room.aiSummaryLastAppliedTurnKeys && typeof room.aiSummaryLastAppliedTurnKeys === 'object'
+      ? { logSummary:String(room.aiSummaryLastAppliedTurnKeys.logSummary ?? room.aiSummaryLastAppliedTurnKey ?? ''), currentState:String(room.aiSummaryLastAppliedTurnKeys.currentState ?? room.aiSummaryLastAppliedTurnKey ?? '') }
+      : { logSummary:String(room.aiSummaryLastAppliedTurnKey || ''), currentState:String(room.aiSummaryLastAppliedTurnKey || '') };
+    room.aiSummaryLastAppliedAts = room.aiSummaryLastAppliedAts && typeof room.aiSummaryLastAppliedAts === 'object'
+      ? { logSummary:String(room.aiSummaryLastAppliedAts.logSummary ?? room.aiSummaryLastAppliedAt ?? ''), currentState:String(room.aiSummaryLastAppliedAts.currentState ?? room.aiSummaryLastAppliedAt ?? '') }
+      : { logSummary:String(room.aiSummaryLastAppliedAt || ''), currentState:String(room.aiSummaryLastAppliedAt || '') };
+    if (room.aiSummaryUndo && typeof room.aiSummaryUndo !== 'object') room.aiSummaryUndo = null;
+    if (room.aiSummaryDraft && typeof room.aiSummaryDraft !== 'object') room.aiSummaryDraft = null;
+    normalizeAiSummaryHistory(room);
+  }
+
   async function undoAiSummaryApply(room) {
     const undo=room?.aiSummaryUndo;if(!undo||typeof undo!=='object')throw new Error('되돌릴 API 적용 기록이 없습니다.');
     const targets=Array.isArray(undo.appliedTargets)?undo.appliedTargets:['logSummary','currentState'];
     for(const id of targets)if(undo.after&&String(aiFixedSlot(room,id)?.content||'')!==String(undo.after[id]||''))throw new Error('적용 이후 수동으로 편집한 내용이 있어 되돌리기를 보류했습니다.');
     const base=JSON.stringify(room),candidate=rpcmRoomClone(room);
-    if(targets.includes('logSummary')){
-      const oldBlocks=parseDatedLogBlocks(String(aiFixedSlot(candidate,'logSummary')?.content||''));
-      if(aiFixedSlot(candidate,'logSummary'))aiFixedSlot(candidate,'logSummary').content=String(undo.logSummary||'');
-      remapLogSelectionKeysByIndex(candidate,oldBlocks,parseDatedLogBlocks(String(undo.logSummary||'')));
-      if(undo.logSelections)for(const [key,value]of Object.entries(undo.logSelections))candidate[key]=rpcmRoomClone(value);
-    }
-    if(targets.includes('currentState')&&aiFixedSlot(candidate,'currentState'))aiFixedSlot(candidate,'currentState').content=String(undo.currentState||'');
+    logStateAiSummaryRestore(candidate,targets,undo);
     candidate.aiSummaryLastAppliedTurnKeys||={};candidate.aiSummaryLastAppliedAts||={};
     for(const id of targets){candidate.aiSummaryLastAppliedTurnKeys[id]=String(undo.cursorKeys?.[id]||undo.cursorKey||'');candidate.aiSummaryLastAppliedAts[id]=String(undo.cursorAts?.[id]||undo.cursorAt||'');}
     if(!undo.cursorAfter||candidate.aiSummaryLastAppliedTurnKey===undo.cursorAfter.cursorKey){candidate.aiSummaryLastAppliedTurnKey=String(undo.cursorKey||'');candidate.aiSummaryLastAppliedAt=String(undo.cursorAt||'');}
@@ -7140,78 +7203,18 @@ ${dialogueText}`;
     room.slots = [currentState, logSummary, ...dynamic];
     delete room.retentionTurns; // v0.6부터 유지 주기는 항목별로 관리
 
-    // v0.7 자동 기억 호출 설정: 기존 방은 보수적으로 OFF에서 시작합니다.
-    room.autoCharacterDetection = !!room.autoCharacterDetection;
-    // v0.17.14: OFF인 캐릭터도 RP 등장 시 자동 선택할지 방별로 선택합니다.
-    // 구버전 방은 기존 동작 보존을 위해 기본 OFF입니다.
-    room.autoCharacterIncludeUnchecked = !!room.autoCharacterIncludeUnchecked;
-    room.autoCharacterLibraryId = String(room.autoCharacterLibraryId || '');
-    room.lastExtraLibraryId = String(room.lastExtraLibraryId || '');
-    room.autoCharacterResetOnReappear = room.autoCharacterResetOnReappear !== false;
-    room.autoItemDetection = room.autoItemDetection !== false;
-    room.autoItemResetOnReappear = room.autoItemResetOnReappear !== false;
-    room.allowedDuplicateItemSignatures = Array.isArray(room.allowedDuplicateItemSignatures) ? [...new Set(room.allowedDuplicateItemSignatures.map(String).filter(Boolean))] : [];
-    room.autoLogRecallEnabled = !!room.autoLogRecallEnabled;
-    room.autoLogRelevance = ['strict','balanced','broad'].includes(room.autoLogRelevance) ? room.autoLogRelevance : 'balanced';
-    room.autoLogRecentBlocks = Number.isInteger(Number(room.autoLogRecentBlocks)) && room.autoLogRecentBlocks != null && Number(room.autoLogRecentBlocks) >= 0 && Number(room.autoLogRecentBlocks) <= 10 ? Number(room.autoLogRecentBlocks) : APP.defaultRecentLogBlocks;
-    room.autoLogRelatedBlocks = Number.isInteger(Number(room.autoLogRelatedBlocks)) && room.autoLogRelatedBlocks != null && Number(room.autoLogRelatedBlocks) >= 0 && Number(room.autoLogRelatedBlocks) <= 10 ? Number(room.autoLogRelatedBlocks) : APP.defaultRelatedLogBlocks;
-    room.autoLogPinnedKeys = Array.isArray(room.autoLogPinnedKeys) ? [...new Set(room.autoLogPinnedKeys.map(String))] : [];
-    room.autoLogExcludedKeys = Array.isArray(room.autoLogExcludedKeys) ? [...new Set(room.autoLogExcludedKeys.map(String))] : [];
-    room.manualLogSelectedKeys = Array.isArray(room.manualLogSelectedKeys) ? [...new Set(room.manualLogSelectedKeys.map(String))] : [];
-    room.favoriteLogKeys = Array.isArray(room.favoriteLogKeys) ? [...new Set(room.favoriteLogKeys.map(String))] : [];
-    room.acceptedUnknownLogKeys = Array.isArray(room.acceptedUnknownLogKeys) ? [...new Set(room.acceptedUnknownLogKeys.map(String))] : [];
-    room.aiContextLogRerankEnabled = !!room.aiContextLogRerankEnabled;
-    room.aiContextReviewReport = room.aiContextReviewReport && typeof room.aiContextReviewReport === 'object'
-      ? room.aiContextReviewReport
-      : null;
+    // 줄 순서를 지키려고(새 필드가 생기는 순서가 저장 문자열에 영향) 영역별 정규화를 part로 나눠 순서대로 부른다.
+    recallNormalizeFor(room, 'detect');
+    personItemNormalizeFor(room, 'duplicates');
+    recallNormalizeFor(room, 'recall');
+    logStateNormalizeFor(room, 'accepted');
+    recallNormalizeFor(room, 'context');
     normalizeRoomAiUsage(room);
-    normalizeRoomLogTimelines(room);
-    // 기존 방은 예전처럼 타임라인 주입 ON을 유지합니다.
-    // OFF는 카드별 `GPT 주입 포함` 선택을 지우지 않고 전체 주입만 일시 정지합니다.
-    room.storyTimelineInjectionEnabled = room.storyTimelineInjectionEnabled !== false;
-    normalizeStoryTimelineCards(room);
-    normalizeKnowledgeCards(room);
-    // v0.14.94: 인물 표시 메타데이터(고정/별칭/모임)를 방 저장본에서 안정적으로 복원합니다.
-    // 구버전의 문자열 배열도 객체형으로 이관하고 같은 이름은 하나로 합쳐 고정 상태가 다시 열 때 풀리지 않게 합니다.
-    const personUiMap = new Map();
-    for (const raw of (Array.isArray(room.personUiActors) ? room.personUiActors : [])) {
-      const source = typeof raw === 'string' ? { name:raw } : (raw && typeof raw === 'object' ? raw : null);
-      const name = String(source?.name || '').trim();
-      if (!name) continue;
-      const key = name.toLocaleLowerCase('ko-KR');
-      const row = { ...source, name, aliases:[...new Set((Array.isArray(source.aliases) ? source.aliases : []).map(value=>String(value).trim()).filter(Boolean))], pinned:!!source.pinned, groupName:String(source.groupName || '').trim() };
-      const previous = personUiMap.get(key);
-      if (!previous) personUiMap.set(key,row);
-      else personUiMap.set(key,{ ...previous, ...row, aliases:[...new Set([...(previous.aliases||[]),...row.aliases])], pinned:!!(previous.pinned || row.pinned), groupName:row.groupName || previous.groupName || '' });
-    }
-    room.personUiActors = [...personUiMap.values()];
-    room.personPlayerName = String(room.personPlayerName || '').trim();
-    if (!room.personBundleV01411 && typeof room.speechInjectionEnabled !== 'boolean' && typeof room.relationshipInjectionEnabled !== 'boolean') {
-      const previouslyEnabled = room.knowledgeInjectionEnabled || room.personStateInjectionEnabled;
-      room.knowledgeInjectionEnabled = !!previouslyEnabled;
-      room.personStateInjectionEnabled = !!previouslyEnabled;
-      room.personBundleV01411 = true;
-    }
-    normalizeStoryLogReviews(room);
-    // v0.8부터 날짜 블록이 감지되는 기존 장기 로그는 통짜 주입 대신 안전한 분할 자동 호출로 1회 마이그레이션합니다.
-    if (!room.logRepositoryModeV08) {
-      room.logRepositoryModeV08 = true;
-      if (String(logSummary.content || '').trim() && parseDatedLogBlocks(logSummary.content).length) room.autoLogRecallEnabled = true;
-    }
-    room.autoScanLastMessageId = String(room.autoScanLastMessageId || '');
-    room.autoScanLastUserMessageId = String(room.autoScanLastUserMessageId || '');
-    room.autoRecallContextText = String(room.autoRecallContextText || '');
-    room.aiSummaryLastAppliedTurnKey = String(room.aiSummaryLastAppliedTurnKey || '');
-    room.aiSummaryLastAppliedAt = String(room.aiSummaryLastAppliedAt || '');
-    room.aiSummaryLastAppliedTurnKeys = room.aiSummaryLastAppliedTurnKeys && typeof room.aiSummaryLastAppliedTurnKeys === 'object'
-      ? { logSummary:String(room.aiSummaryLastAppliedTurnKeys.logSummary ?? room.aiSummaryLastAppliedTurnKey ?? ''), currentState:String(room.aiSummaryLastAppliedTurnKeys.currentState ?? room.aiSummaryLastAppliedTurnKey ?? '') }
-      : { logSummary:String(room.aiSummaryLastAppliedTurnKey || ''), currentState:String(room.aiSummaryLastAppliedTurnKey || '') };
-    room.aiSummaryLastAppliedAts = room.aiSummaryLastAppliedAts && typeof room.aiSummaryLastAppliedAts === 'object'
-      ? { logSummary:String(room.aiSummaryLastAppliedAts.logSummary ?? room.aiSummaryLastAppliedAt ?? ''), currentState:String(room.aiSummaryLastAppliedAts.currentState ?? room.aiSummaryLastAppliedAt ?? '') }
-      : { logSummary:String(room.aiSummaryLastAppliedAt || ''), currentState:String(room.aiSummaryLastAppliedAt || '') };
-    if (room.aiSummaryUndo && typeof room.aiSummaryUndo !== 'object') room.aiSummaryUndo = null;
-    if (room.aiSummaryDraft && typeof room.aiSummaryDraft !== 'object') room.aiSummaryDraft = null;
-    normalizeAiSummaryHistory(room);
+    logStateNormalizeFor(room, 'timeline');
+    personItemNormalizeFor(room, 'person');
+    logStateNormalizeFor(room, 'reviews');
+    recallNormalizeFor(room, 'v08');
+    aiSummaryNormalizeFor(room);
     return room;
   }
 
@@ -9523,6 +9526,87 @@ ${dialogueText}`;
     return `${match[1].padStart(4, '0')}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`;
   }
 
+  function logStateResetFor(next, how) {
+    if(how.clone) {
+      next.storyTimelineLastReviewedMessageId='';next.storyTimelineLastReviewedAt='';next.storyTimelineCarryoverTurnKeys=[];
+      next.storyTimelinePendingReview=null;next.storyTimelineApiDraft=null;next.storyTimelineManualRun=null;
+      return;
+    }
+    const selected=how.selected;
+    const clear=(fields)=>{for(const field of fields)delete next[field];};
+    if(selected.has('currentItems')) {
+      for(const slot of next.slots||[])if(slot.id==='currentState'){slot.content='';slot.enabled=false;}
+    }
+    if(selected.has('logSummary')) {
+      for(const slot of next.slots||[])if(slot.id==='logSummary'){slot.content='';slot.enabled=false;}
+      for(const field of ['autoLogPinnedKeys','autoLogExcludedKeys','manualLogSelectedKeys','favoriteLogKeys','acceptedUnknownLogKeys','storyLogReviews'])next[field]=[];
+      next.logTimelines=[DEFAULT_LOG_TIMELINE];next.activeLogTimeline=DEFAULT_LOG_TIMELINE;
+      clear(['_logBudgetInfo']);
+    }
+    if(selected.has('timeline')) {
+      next.storyTimelineCards=[];
+      next.storyTimelineLastReviewedMessageId='';next.storyTimelineLastReviewedAt='';
+      next.storyTimelineUnreviewedTurnCount=0;
+      for(const field of ['storyTimelineCarryoverTurnKeys','storyTimelineLastDiff','storyTimelineApiHistory','storyTimelineAuditHistory'])next[field]=[];
+      for(const field of ['storyTimelinePendingReview','storyTimelineBackup','storyTimelineApiDraft','storyTimelineManualRun'])next[field]=null;
+      clear(['storyTimelineCountCheckedAt','storyTimelineAnchorRecoveredAt']);
+    }
+  }
+
+  // AI 기억 초안 적용(영역 11 몫): 현재상태·날짜로그 슬롯 내용, 로그 선택 키(고정·직접), 타임라인 카드를 후보 방에 넣는다. 다른 영역이면 아무것도 하지 않는다.
+  function logStateAiMemoryPut(candidate, area, proposed) {
+    if(area==='currentState'||area==='logSummary'){
+      const target=candidate.slots.find(s=>s.id===area),source=proposed.slots.find(s=>s.id===area);
+      if(!target||!source)throw new Error('초안의 저장 항목을 찾지 못했습니다.');
+      target.content=source.content;
+      if(area==='logSummary')logSelectionApply(candidate,()=>({pinned:structuredClone(proposed.autoLogPinnedKeys||[]),manual:structuredClone(proposed.manualLogSelectedKeys||[])}));
+    }else if(area==='timeline')candidate.storyTimelineCards=structuredClone(proposed.storyTimelineCards||[]);
+  }
+  // AI 기억 되돌리기(영역 11 몫): 직전 값으로 슬롯·선택 키·타임라인 카드와 검토 위치를 되돌린다. 다른 영역이면 아무것도 하지 않는다.
+  function logStateAiMemoryRestore(candidate, area, previous) {
+    const slots=candidate.slots||[];
+    if(area==='currentState'){const i=slots.findIndex(slot=>slot.id==='currentState');if(i>=0&&previous)slots[i]=previous;}
+    else if(area==='logSummary'){
+      const i=slots.findIndex(slot=>slot.id==='logSummary');if(i>=0&&previous?.slot)slots[i]=previous.slot;
+      logSelectionApply(candidate,()=>({pinned:previous?.pinned||[],manual:previous?.selected||[]}));
+    }else if(area==='timeline'){candidate.storyTimelineCards=previous?.cards||[];candidate.storyTimelineLastReviewedMessageId=previous?.reviewed||'';}
+  }
+
+  // AI 요약 적용(영역 11 몫): 합친 날짜로그 내용과 선택 키 보정, 검사한 현재상태 내용을 후보 방의 슬롯에 넣는다. merged·checked가 null이면 그 부분은 건드리지 않는다.
+  function logStateAiSummaryPut(candidate, merged, checked) {
+    if(merged){aiFixedSlot(candidate,'logSummary').content=merged.text;remapLogSelectionKeys(candidate,merged.byOldKey,merged.newBlocks);}
+    if(checked)aiFixedSlot(candidate,'currentState').content=checked.text;
+  }
+  // AI 요약 되돌리기(영역 11 몫): targets에 든 날짜로그·현재상태 슬롯 내용과 로그 선택 키(고정·제외·직접·즐겨찾기·허용한 날짜 미상)를 undo 기록 값으로 되돌린다. undo에 있는 키만 돌려준다.
+  function logStateAiSummaryRestore(candidate, targets, undo) {
+    if(targets.includes('logSummary')){
+      const oldBlocks=parseDatedLogBlocks(String(aiFixedSlot(candidate,'logSummary')?.content||''));
+      if(aiFixedSlot(candidate,'logSummary'))aiFixedSlot(candidate,'logSummary').content=String(undo.logSummary||'');
+      remapLogSelectionKeysByIndex(candidate,oldBlocks,parseDatedLogBlocks(String(undo.logSummary||'')));
+      if(undo.logSelections){
+        const saved=undo.logSelections;
+        logSelectionApply(candidate,()=>Object.fromEntries([['pinned','autoLogPinnedKeys'],['excluded','autoLogExcludedKeys'],['manual','manualLogSelectedKeys'],['favorite','favoriteLogKeys']].filter(([,key])=>Object.hasOwn(saved,key)).map(([name,key])=>[name,rpcmRoomClone(saved[key])])));
+        if(Object.hasOwn(saved,'acceptedUnknownLogKeys'))candidate.acceptedUnknownLogKeys=rpcmRoomClone(saved.acceptedUnknownLogKeys);
+      }
+    }
+    if(targets.includes('currentState')&&aiFixedSlot(candidate,'currentState'))aiFixedSlot(candidate,'currentState').content=String(undo.currentState||'');
+  }
+
+  // 방 불러오기 정규화(영역 11 몫): 허용한 날짜 미상 키·로그 시간선·타임라인 카드·타임라인 주입 설정·로그 검토. 줄 순서를 지키려고 normalizeRoomSlots가 part(accepted·timeline·reviews)별로 나눠 부른다.
+  function logStateNormalizeFor(room, part) {
+    if (part === 'accepted') {
+      room.acceptedUnknownLogKeys = Array.isArray(room.acceptedUnknownLogKeys) ? [...new Set(room.acceptedUnknownLogKeys.map(String))] : [];
+    } else if (part === 'timeline') {
+      normalizeRoomLogTimelines(room);
+      // 기존 방은 예전처럼 타임라인 주입 ON을 유지합니다.
+      // OFF는 카드별 `GPT 주입 포함` 선택을 지우지 않고 전체 주입만 일시 정지합니다.
+      room.storyTimelineInjectionEnabled = room.storyTimelineInjectionEnabled !== false;
+      normalizeStoryTimelineCards(room);
+    } else if (part === 'reviews') {
+      normalizeStoryLogReviews(room);
+    }
+  }
+
   function normalizeStoryTimelineCards(room) {
     if (!room || typeof room !== 'object') return [];
     const labels = normalizeRoomLogTimelines(room);
@@ -9597,6 +9681,80 @@ ${dialogueText}`;
     const eligible = cards.filter(card => card.inject && (card.title || card.content));
     const chars = enabled ? eligible.reduce((sum, card) => sum + String(card.title || '').length + String(card.content || '').length + (card.tags || []).join(',').length, 0) : 0;
     return { count:cards.length, injectCount:enabled ? eligible.length : 0, eligibleCount:eligible.length, chars, enabled };
+  }
+
+  function personItemResetFor(next, how) {
+    // 전체 재구축 모드: 사용자 보호 카드만 빼고 나머지 지식카드·인물상태를 비운 새 목록으로 바꾼다(보호 여부는 호출한 쪽이 넘긴 함수로 판정).
+    if(how.rebuild){
+      next.knowledgeCards=(next.knowledgeCards||[]).filter(card=>!how.rebuild.isProtected(card));
+      next.personStateRecords=(next.personStateRecords||[]).filter(card=>!how.rebuild.isProtected(card));
+      return;
+    }
+    if(how.clone)return;
+    const selected=how.selected;
+    const clear=(fields)=>{for(const field of fields)delete next[field];};
+    if(selected.has('currentItems')) {
+      next.slots=(next.slots||[]).filter(slot=>slot.group!=='item');
+      next.allowedDuplicateItemSignatures=[];
+    }
+    if(selected.has('personInfo')) {
+      for(const field of ['knowledgeCards','personStateRecords','personUiActors','personDeletedNames','personHiddenActors'])next[field]=[];
+      next.knowledgeInjectionEnabled=false;next.personStateInjectionEnabled=false;next.speechInjectionEnabled=false;next.relationshipInjectionEnabled=false;
+      clear(['personLastImportSummary']);
+    }
+  }
+
+  // AI 기억 초안 적용(영역 12 몫): 중요 물품 슬롯, 지식카드·인물상태·마지막 가져오기 요약을 후보 방에 넣는다. 다른 영역이면 아무것도 하지 않는다.
+  function personItemAiMemoryPut(candidate, area, proposed) {
+    if(area==='importantItems'){
+      const live=new Map(candidate.slots.filter(s=>s.group==='item').map(s=>[String(s.id),s]));
+      const items=proposed.slots.filter(s=>s.group==='item').map(s=>live.has(String(s.id))?{...live.get(String(s.id)),title:s.title,content:s.content}:structuredClone(s));
+      candidate.slots=candidate.slots.filter(s=>s.group!=='item').concat(items);
+    }else if(area==='personInfo'){
+      candidate.knowledgeCards=structuredClone(proposed.knowledgeCards||[]);candidate.personStateRecords=structuredClone(proposed.personStateRecords||[]);candidate.personLastImportSummary=proposed.personLastImportSummary;
+    }
+  }
+  // AI 기억 되돌리기(영역 12 몫): 직전 중요 물품 슬롯, 지식카드·인물상태로 되돌린다. 다른 영역이면 아무것도 하지 않는다.
+  function personItemAiMemoryRestore(candidate, area, previous) {
+    if(area==='importantItems')candidate.slots=(candidate.slots||[]).filter(slot=>slot.group!=='item').concat(previous||[]);
+    else if(area==='personInfo'){candidate.knowledgeCards=previous?.knowledge||[];candidate.personStateRecords=previous?.records||[];}
+  }
+
+  // 방 불러오기 정규화(영역 12 몫): 허용한 중복 물품 서명(duplicates), 지식카드·인물 표시 메타데이터·플레이어 이름·인물 묶음 이관(person). 줄 순서를 지키려고 normalizeRoomSlots가 part별로 나눠 부른다.
+  function personItemNormalizeFor(room, part) {
+    if (part === 'duplicates') {
+      room.allowedDuplicateItemSignatures = Array.isArray(room.allowedDuplicateItemSignatures) ? [...new Set(room.allowedDuplicateItemSignatures.map(String).filter(Boolean))] : [];
+    } else if (part === 'person') {
+      normalizeKnowledgeCards(room);
+      // v0.14.94: 인물 표시 메타데이터(고정/별칭/모임)를 방 저장본에서 안정적으로 복원합니다.
+      // 구버전의 문자열 배열도 객체형으로 이관하고 같은 이름은 하나로 합쳐 고정 상태가 다시 열 때 풀리지 않게 합니다.
+      const personUiMap = new Map();
+      for (const raw of (Array.isArray(room.personUiActors) ? room.personUiActors : [])) {
+        const source = typeof raw === 'string' ? { name:raw } : (raw && typeof raw === 'object' ? raw : null);
+        const name = String(source?.name || '').trim();
+        if (!name) continue;
+        const key = name.toLocaleLowerCase('ko-KR');
+        const row = { ...source, name, aliases:[...new Set((Array.isArray(source.aliases) ? source.aliases : []).map(value=>String(value).trim()).filter(Boolean))], pinned:!!source.pinned, groupName:String(source.groupName || '').trim() };
+        const previous = personUiMap.get(key);
+        if (!previous) personUiMap.set(key,row);
+        else personUiMap.set(key,{ ...previous, ...row, aliases:[...new Set([...(previous.aliases||[]),...row.aliases])], pinned:!!(previous.pinned || row.pinned), groupName:row.groupName || previous.groupName || '' });
+      }
+      room.personUiActors = [...personUiMap.values()];
+      room.personPlayerName = String(room.personPlayerName || '').trim();
+      if (!room.personBundleV01411 && typeof room.speechInjectionEnabled !== 'boolean' && typeof room.relationshipInjectionEnabled !== 'boolean') {
+        const previouslyEnabled = room.knowledgeInjectionEnabled || room.personStateInjectionEnabled;
+        room.knowledgeInjectionEnabled = !!previouslyEnabled;
+        room.personStateInjectionEnabled = !!previouslyEnabled;
+        room.personBundleV01411 = true;
+      }
+    }
+  }
+
+  // 전체 재구축 뒤 되살리기(영역 12 몫): 재구축 결과 지식카드에 이전 분류·고정/제외 표시를 같은 인물·사실의 카드끼리 다시 입히고, 보호 카드(지식·인물상태)를 뒤에 다시 붙인다.
+  function personItemRebuildRestore(candidate, { categories, flags: autoFlags, knowledge, person }) {
+    for(const card of candidate.knowledgeCards||[]){const previous=categories.get(`${manualPersonName(card.person)}\u0000${String(card.fact||'').trim().toLocaleLowerCase('ko-KR')}`);if(previous)card.category=previous;const flags=autoFlags.get(`${manualPersonName(card.person)}\u0000${String(card.fact||'').trim().toLocaleLowerCase('ko-KR')}`);if(flags)Object.assign(card,flags);}
+    candidate.knowledgeCards = [...(candidate.knowledgeCards || []),...knowledge.map(value => structuredClone(value))];
+    candidate.personStateRecords = [...(candidate.personStateRecords || []),...person.map(value => structuredClone(value))];
   }
 
   // 외부 [인물정보] 방의 결과물은 정해진 JSONL 형식만 해석합니다. RP 원문 자체는 추측해 분류하지 않습니다.
@@ -10027,12 +10185,13 @@ ${dialogueText}`;
     const removedKeys = new Set(quickRemovedPendingItems(pending).map(item => item.slotId));
     const fresh = knowledgeInjectionItems(room, room.autoRecallContextText, scan);
     const previousById = new Map((pending.items || []).filter(isKnowledgePendingItem).map(item => [item.slotId, item]));
-    pending.items = (pending.items || []).filter(item => !isKnowledgePendingItem(item));
-    for (const item of fresh) {
-      if (removedKeys.has(item.slotId)) continue;
-      const previous = previousById.get(item.slotId);
-      pending.items.push({ ...item, totalTurns:previous?.totalTurns ?? item.totalTurns, usedTurns:previous?.usedTurns ?? 0 });
-    }
+    pendingApply(pending, items => ({ items: [
+      ...items.filter(item => !isKnowledgePendingItem(item)),
+      ...fresh.filter(item => !removedKeys.has(item.slotId)).map(item => {
+        const previous = previousById.get(item.slotId);
+        return { ...item, totalTurns:previous?.totalTurns ?? item.totalTurns, usedTurns:previous?.usedTurns ?? 0 };
+      }),
+    ] }));
     const before = oldItems.filter(isKnowledgePendingItem).map(item => [item.slotId,item.content,item.totalTurns,item.usedTurns]);
     const after = pending.items.filter(isKnowledgePendingItem).map(item => [item.slotId,item.content,item.totalTurns,item.usedTurns]);
     if (JSON.stringify(before) === JSON.stringify(after)) return;
@@ -10855,8 +11014,7 @@ ${dialogueText}`;
       candidate.personStateRecords=(candidate.personStateRecords||[]).filter(row=>!same(row.person)&&!(cascade&&same(row.target)));
       if(candidate.pending){
         const keep=item=>!removedIds.has(String(item.slotId||''))&&String(item.slotId||'')!==`person:${encodeURIComponent(name)}`;
-        candidate.pending.items=(candidate.pending.items||[]).filter(keep);
-        candidate.pending.quickRemovedItems=(candidate.pending.quickRemovedItems||[]).filter(keep);
+        pendingApply(candidate.pending,(items,removed)=>({items:items.filter(keep),quickRemovedItems:removed.filter(keep)}));
       }
       try{
         if(JSON.stringify(room)!==before)throw new Error('인물 정보가 변경되었습니다. 삭제 범위를 다시 확인해 주세요.');
@@ -12479,10 +12637,7 @@ ${dialogueText}`;
   function remapLogSelectionKeys(room, byOldKey, newBlocks) {
     const valid = new Set(newBlocks.map(b => String(b.key)));
     const remap = arr => [...new Set((arr || []).map(String).map(k => byOldKey.get(k) || k).filter(k => valid.has(k)))];
-    room.autoLogPinnedKeys = remap(room.autoLogPinnedKeys);
-    room.autoLogExcludedKeys = remap(room.autoLogExcludedKeys);
-    room.manualLogSelectedKeys = remap(room.manualLogSelectedKeys);
-    room.favoriteLogKeys = remap(room.favoriteLogKeys);
+    logSelectionApply(room, sel => ({ pinned: remap(sel.pinned), excluded: remap(sel.excluded), manual: remap(sel.manual), favorite: remap(sel.favorite) }));
     room.acceptedUnknownLogKeys = remap(room.acceptedUnknownLogKeys);
 
     const nextByKey = new Map(newBlocks.map(block => [String(block.key), block]));
@@ -12511,8 +12666,7 @@ ${dialogueText}`;
       };
     };
     if (room.pending) {
-      room.pending.items = (room.pending.items || []).map(remapPendingItem).filter(Boolean);
-      room.pending.quickRemovedItems = (room.pending.quickRemovedItems || []).map(remapPendingItem).filter(Boolean);
+      pendingApply(room.pending, (items, removed) => ({ items: items.map(remapPendingItem).filter(Boolean), quickRemovedItems: removed.map(remapPendingItem).filter(Boolean) }));
     }
   }
 
@@ -12542,10 +12696,7 @@ ${dialogueText}`;
     const log = (room?.slots || []).find(s => s.id === 'logSummary');
     const validBlocks = blocks || parseDatedLogBlocks(log?.content || '');
     const valid = new Set(validBlocks.map(b => String(b.key)));
-    room.autoLogPinnedKeys = (room.autoLogPinnedKeys || []).map(String).filter(k => valid.has(k));
-    room.autoLogExcludedKeys = (room.autoLogExcludedKeys || []).map(String).filter(k => valid.has(k));
-    room.manualLogSelectedKeys = (room.manualLogSelectedKeys || []).map(String).filter(k => valid.has(k));
-    room.favoriteLogKeys = (room.favoriteLogKeys || []).map(String).filter(k => valid.has(k));
+    logSelectionApply(room, sel => ({ pinned: sel.pinned.filter(k => valid.has(k)), excluded: sel.excluded.filter(k => valid.has(k)), manual: sel.manual.filter(k => valid.has(k)), favorite: sel.favorite.filter(k => valid.has(k)) }));
     room.acceptedUnknownLogKeys = (room.acceptedUnknownLogKeys || []).map(String).filter(k => valid.has(k));
   }
 
@@ -12775,7 +12926,7 @@ ${dialogueText}`;
     };
     if(navigator.locks?.request){
       const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),Math.max(1,timeout));
-      try{return await navigator.locks.request(lockName,{mode:'exclusive',signal:controller.signal},run);}
+      try{return await wrpmStorageMaintenanceV11.requestLock(lockName,run,controller.signal);}
       catch(error){if(error.name==='AbortError')throw new Error('의미검색 요청 대기 시간 초과 · 로컬 검색 사용');throw error;}
       finally{clearTimeout(timer);}
     }
@@ -12872,7 +13023,7 @@ ${dialogueText}`;
     };
     // Tabs share only the derived index lock; the Manager's save locks are untouched.
     update('검색 인덱스 재확인 대기 · 다른 탭의 잠금 확인 중');
-    const work=navigator.locks?.request?navigator.locks.request('wish-semantic-index:'+roomId,{mode:'exclusive'},async()=>{if(current())return runIndex();}):runIndex();runtime.indexing=work;
+    const work=navigator.locks?.request?wrpmStorageMaintenanceV11.requestLock('wish-semantic-index:'+roomId,async()=>{if(current())return runIndex();}):runIndex();runtime.indexing=work;
     try{await work;}catch(error){if(current()){runtime.error=String(error.message||error);runtime.indexError=runtime.error;update('검색 인덱스 재확인 실패 · '+runtime.error);runtime.retryAt=Math.max(Date.now()+60000,semanticQuotaGate(semanticSecret()).retryAt||0);semanticScheduleQuotaRetry(room,runtime.retryAt);throw error;}}
     finally{runtime.indexing=null;if(!current())runtime.checkStatus='검색 인덱스 재확인 중단 · 방 또는 검색 설정이 변경되었습니다.';semanticRefreshUi(room);if(runtime.rerun){runtime.rerun=false;if(current())queueSemanticIndexRefresh(room,'changed-during-indexing');}}
   }
@@ -15342,10 +15493,7 @@ ${dialogueText}`;
           timelineByKey.set(String(key), String(row.querySelector('.rpcm-log-timeline-select')?.value || DEFAULT_LOG_TIMELINE));
         });
         const commitSelectionKeys = () => {
-          room.autoLogPinnedKeys = nextPinned;
-          room.autoLogExcludedKeys = nextExcluded;
-          room.manualLogSelectedKeys = nextManual;
-          room.favoriteLogKeys = nextFavorite;
+          logSelectionApply(room, () => ({ pinned: nextPinned, excluded: nextExcluded, manual: nextManual, favorite: nextFavorite }));
         };
         const replacements = blocks.filter(block => !deletedBlockKeys.has(String(block.key))).map(block => {
           const targetTimeline = timelineByKey.get(String(block.key)) || logTimelineLabelOfBlock(block);
@@ -15566,7 +15714,7 @@ ${dialogueText}`;
       rpcmRememberRoomBaseline(room);
       const restoredPolicy=restoreTemp48RoomPolicy(room);
       const needsStoryLogMigration = !room.storyLogReviewRevisionV1 || !room.storyTimelineGuideRevisionV15;
-      if (!Array.isArray(room.lorePacks)) room.lorePacks = [];
+      loreNormalizeFor(room);
       normalizeRoomSlots(room);
       const oldPersonBuiltin = isLegacyBuiltinPersonGuide(room.personStateGuide);
       if (oldPersonBuiltin) room.personStateGuide = canonicalGuideText('personInfo');
@@ -15580,19 +15728,7 @@ ${dialogueText}`;
       normalizeAiReviewInbox(room);
       room.maxChars = APP.defaultMaxChars;
       room.apiChatId = room.apiChatId || apiChatId || String(chatId).split('::')[0];
-      if (room.pending) {
-        room.pending.contextBlock = String(room.pending.contextBlock || '');
-        room.pending.sessionStartedAt = Number(room.pending.sessionStartedAt || room.pending.armedAt || Date.now());
-        normalizePendingSlotMetadata(room);
-        if (!Array.isArray(room.pending.items) || !room.pending.items.length) {
-          const legacyTotal = room.pending.totalTurns == null ? APP.defaultRetentionTurns : normalizeRetentionTurns(room.pending.totalTurns);
-          const legacyUsed = Number(room.pending.usedTurns || 0);
-          room.pending.items = selectedSlots(room).map(slot => ({
-            slotId: slot.id, title: slot.title, group: slot.group, content: String(slot.content || ''),
-            totalTurns: normalizeRetentionTurns(slot.retentionTurns ?? legacyTotal), usedTurns: legacyUsed,
-          }));
-        }
-      }
+      pendingNormalizeFor(room);
       if (restoredPolicy || needsStoryLogMigration || oldPersonBuiltin || oldLoreBuiltin || oldTimelineBuiltin) await saveRoom(room);
       if(restoredPolicy&&room.rpcmTemp48PolicyRestore.missing.length)notify('이 방의 이전 설정 백업이 일부 없어 저장된 방별 설정을 유지했습니다. 자동 반영·알림 설정을 확인해 주세요.','warn',8000,{label:'설정 열기',run:()=>rpcmOpenManagerView('preferences')});
       return room;
@@ -15623,7 +15759,7 @@ ${dialogueText}`;
       favoriteLogKeys: [],
       acceptedUnknownLogKeys: [],
       aiContextLogRerankEnabled: false,
-      aiApiUsage: { version:1, features:{ summary:emptyRoomAiFeatureUsage(), timeline:emptyRoomAiFeatureUsage(), context:emptyRoomAiFeatureUsage(), itemFolder:emptyRoomAiFeatureUsage(), utility:emptyRoomAiFeatureUsage(), longTermManualFirst:emptyRoomAiFeatureUsage(), longTermAutoFirst:emptyRoomAiFeatureUsage(), longTermSecond:emptyRoomAiFeatureUsage(), longTermNative:emptyRoomAiFeatureUsage() }, history:[] },
+      aiApiUsage: emptyRoomAiUsageForTransfer(),
       logTimelines: [DEFAULT_LOG_TIMELINE],
       activeLogTimeline: DEFAULT_LOG_TIMELINE,
       storyTimelineCards: [],
@@ -15965,9 +16101,8 @@ ${dialogueText}`;
   }
   // rpcmCleanupRoomChanges 결과를 방에 적용한다(정리·복원 저장·백업 정제가 같은 코드를 쓴다). 잠금 없음.
   function rpcmCleanupRoomApply(room, changes) {
-    for (const { area, next } of changes.drafts) room.aiMemoryAutomation.areas[area].draft = next;
-    if (changes.undo) room.aiMemoryAutomation.undo = changes.undo;
-    if (changes.receipts) room.chimeraBranchReceiptsV1 = changes.receipts;
+    aiMemoryCleanupApply(room, changes);
+    branchReceiptsCleanupApply(room, changes);
   }
   // 백업 레코드에 넣을 정제 복사본. 원본 방은 바꾸지 않는다(rescueCopy가 구조 복제).
   function rpcmRoomBackupCopy(room) {
@@ -16407,34 +16542,8 @@ ${dialogueText}`;
   }
   // 방 하나에서 줄일 것을 계산한다(방을 바꾸지 않는다).
   function rpcmCleanupRoomChanges(room) {
-    const changes = { drafts: [], undo: null, receipts: null, draftBytes: 0, trimCount: 0, trimBytes: 0 }, size = value => utf8ByteLength(JSON.stringify(value));
-    const config = room?.aiMemoryAutomation;
-    if (config && typeof config === 'object') {
-      for (const [area, row] of Object.entries(config.areas || {})) {
-        if (!row?.draft) continue;
-        const next = aiMemoryCompactStoredDraft(row.draft);
-        if (next === row.draft) continue;
-        changes.drafts.push({ area, next });
-        changes.draftBytes += size(row.draft) - size(next);
-      }
-      if (Array.isArray(config.undo)) {
-        const next = rpcmUndoTrim(config);
-        if (next.length < config.undo.length) {
-          changes.undo = next;
-          changes.trimCount += config.undo.length - next.length;
-          changes.trimBytes += size(config.undo) - size(next);
-        }
-      }
-    }
-    if (Array.isArray(room?.chimeraBranchReceiptsV1)) {
-      const next = rpcmBranchReceiptsTrim(room.chimeraBranchReceiptsV1);
-      if (next.length < room.chimeraBranchReceiptsV1.length) {
-        changes.receipts = next;
-        changes.trimCount += room.chimeraBranchReceiptsV1.length - next.length;
-        changes.trimBytes += size(room.chimeraBranchReceiptsV1) - size(next);
-      }
-    }
-    return changes;
+    const ai = aiMemoryCleanupChanges(room), receipts = branchReceiptsCleanupChanges(room);
+    return { drafts: ai.drafts, undo: ai.undo, receipts: receipts.receipts, draftBytes: ai.draftBytes, trimCount: ai.trimCount + receipts.trimCount, trimBytes: ai.trimBytes + receipts.trimBytes };
   }
   // 한 탭만 정리한다(다른 탭이나 같은 탭의 다른 실행이 돌고 있으면 건너뛴다).
   async function rpcmStorageCleanupLock(task) {
@@ -16667,6 +16776,13 @@ ${dialogueText}`;
     return rpcmStartupRescuePromise;
   }
   function rescueKey(kind,id=''){return `RPCM_RESCUE_V1:${location.origin}:${kind}:${id}`;}
+  // 영역 초기화 직전 백업(영역 3 창구): 쓴 뒤 같은 값이 읽히는지 다시 확인한다.
+  async function rescueAreaResetBackupSave(chatId,serialized){
+    const key=rescueKey('area-reset-backup',String(chatId));
+    await GM_setValue(key,serialized);
+    if(await GM_getValue(key,null)!==serialized)throw new Error('초기화 전 백업 보관 확인에 실패했습니다.');
+  }
+  function rescueAreaResetBackupLoad(chatId){return GM_getValue(rescueKey('area-reset-backup',String(chatId)),null);}
   function rescueUseful(kind,value){return kind==='library'?!!value?.scopeId&&((value.characters||[]).length||(value.extras||[]).length):!!value?.chatId&&((value.slots||[]).some(s=>String(s.content||'').trim())||(value.knowledgeCards||[]).length||(value.personStateRecords||[]).length||(value.storyTimelineCards||[]).length||(value.lorePacks||[]).length||(value.userCanonMemos||[]).length||Object.values(value.aiMemoryAutomation?.areas||{}).some(row=>row?.draft)||(value.aiMemoryAutomation?.undo||[]).length);}
   function rescueCopy(value){const copy=structuredClone(value);copy.pending=null;for(const key of ['fullRebuildJob','manualIntegratedJob','manualPendingJobs','manualFullBuild','compressionJob','compressionDraft','storyTimelineApiDraft'])delete copy[key];return copy;}
   function rescueRecordError(kind,id,error){
@@ -17019,19 +17135,7 @@ ${dialogueText}`;
     }
     const cardPool=new Map((target.lorePacks||[]).flatMap(pack=>(pack.cards||[]).map(card=>[String(card.id),card])));
     for(const field of ['lorePacks','storyTimelineCards'])if(Array.isArray(next[field]))next[field]=rpcmReconcileEditorValue(target[field],next[field],cardPool);
-    if(rpcmRoomPlain(target.aiMemoryAutomation)&&rpcmRoomPlain(next.aiMemoryAutomation)){
-      const config=target.aiMemoryAutomation,areas=config.areas||{},fresh=next.aiMemoryAutomation;
-      const nextAreas={};
-      for(const [key,row]of Object.entries(fresh.areas||{})){
-        const existing=areas[key];
-        if(rpcmRoomPlain(existing)&&rpcmRoomPlain(row)){
-          for(const field of Object.keys(existing))if(!Object.hasOwn(row,field))delete existing[field];
-          Object.assign(existing,row);nextAreas[key]=existing;
-        }else nextAreas[key]=row;
-      }
-      for(const key of Object.keys(config))if(!Object.hasOwn(fresh,key))delete config[key];
-      Object.assign(config,fresh,{areas:nextAreas});next.aiMemoryAutomation=config;
-    }
+    aiMemoryReconcileObject(target,next);
     if(rpcmRoomPlain(target.longTermMemory)&&rpcmRoomPlain(next.longTermMemory))next.longTermMemory=longTermReconcileObject(target.longTermMemory,next.longTermMemory);
     Object.assign(target,next);
     return target;
@@ -17070,6 +17174,27 @@ ${dialogueText}`;
       try{await wrpmStorageMaintenanceV11.releaseRefinerCache();}catch(_){}
       return await work();
     }
+  }
+
+  // 방 저장소 조건부 쓰기 창구: get → guard(저장본, abort)가 쓸 후보를 돌려주면 리비전 +1로 put, 거짓이면(abort(사유) 포함) 중단. 리비전 규칙을 한곳에 둔다.
+  function roomCommitIf(chatId,guard,{touch=false,abortMessage,errorMessage,preferTxError=false,onComplete}={}) {
+    return new Promise((resolve,reject)=>{
+      const tx=state.db.transaction(APP.storeName,'readwrite'),store=tx.objectStore(APP.storeName),request=store.get(chatId);
+      let reason='';
+      request.onsuccess=()=>{
+        const candidate=guard(request.result,why=>{reason=why;return null;});
+        if(!candidate){tx.abort();return;}
+        try{
+          candidate._rpcmRevision=Number(request.result?._rpcmRevision||0)+1;
+          if(touch)candidate.updatedAt=nowIso();
+          store.put(candidate);
+        }catch(error){reason=error.message;tx.abort();}
+      };
+      request.onerror=()=>tx.abort();
+      tx.oncomplete=()=>{onComplete?.();resolve();};
+      tx.onabort=()=>reject((preferTxError&&tx.error)||new Error(reason||abortMessage));
+      if(errorMessage)tx.onerror=()=>reject(tx.error||new Error(errorMessage));
+    });
   }
 
   async function saveRoom(room,writer='saveRoom',validateBeforeWrite=null,onCommitted=null,timing=null) {
@@ -17242,7 +17367,7 @@ ${dialogueText}`;
       const raw=payload.storageSnapshot.sections.local.find(row=>row.key===pendingBackupKey(room.chatId));
       if(raw){room.rpcmBackupRecovery||={};room.rpcmBackupRecovery.pendingBackupRaw=raw.value;}
     }
-    room.pending=null;return room;
+    pendingResetFor(room,{restore:true});return room;
   }
 
   function rpcmIncomingDraftsForRoom(payload,roomId,previousOnly=false){
@@ -17456,8 +17581,7 @@ ${dialogueText}`;
     if(current&&String(current.chatId)===String(listed.chatId)){const result=await restorePending(current,'manual');renderQuickInjectionPanel();updateFab();return {deferred:false,restored:result?.restored!==false};}
     const room=await readManualStoredRoom(listed);if(!room)throw new Error('이미 삭제된 방입니다.');
     const now=Date.now();
-    rpcmRememberCarrierCleanup(room,room.pending);rpcmRememberCarrierCleanup(room,loadPendingBackup(room.chatId));rpcmStampCarrierTiming(room,'해제',now,now,null);
-    room.carrierRevision=rpcmCarrierRevision(room)+1;room.carrierStopRequested=true;room.pending=null;
+    pendingStop(room,loadPendingBackup(room.chatId));rpcmStampCarrierTiming(room,'해제',now,now,null);
     await rpcmSaveCarrierState(room);
     return {deferred:true};
   }
@@ -17955,7 +18079,7 @@ ${dialogueText}`;
     });
     if (!changed) return false;
     ensureVerifiedPendingSnapshot(pending);
-    pending.items = next;
+    pendingApply(pending, () => ({ items: next }));
     await syncPendingCarrier(room, 'extra-library-import');
     return true;
   }
@@ -17988,7 +18112,7 @@ ${dialogueText}`;
       if(wire?.carrierMetrics&&wire.carrierMetrics!==wire?.writeBudget?.counters)wire.carrierMetrics[String(method).toUpperCase()]++;
       request=GM_xmlhttpRequest({
         method,
-        url,
+        url:rpcmFreshReadUrl(url,method),
         headers: {
           Authorization: `Bearer ${token}`,
           'Content-Type': wire?.encoding === 'utf-16le' ? 'application/json;charset=utf-16le' : 'application/json',
@@ -20996,10 +21120,6 @@ ${dialogueText}`;
     });
   }
 
-  function emptyRoomAiUsageForTransfer() {
-    return { version:1, features:{ summary:emptyRoomAiFeatureUsage(), timeline:emptyRoomAiFeatureUsage(), context:emptyRoomAiFeatureUsage(), itemFolder:emptyRoomAiFeatureUsage(), utility:emptyRoomAiFeatureUsage(), longTermManualFirst:emptyRoomAiFeatureUsage(), longTermAutoFirst:emptyRoomAiFeatureUsage(), longTermSecond:emptyRoomAiFeatureUsage(), longTermNative:emptyRoomAiFeatureUsage() }, history:[] };
-  }
-
   function cloneBackupRoomIntoCurrent(sourceRoom, targetRoom) {
     if (!sourceRoom || !targetRoom?.chatId) throw new Error('복사할 원본 방 또는 현재 방 정보를 찾지 못했습니다.');
     const next = JSON.parse(JSON.stringify(sourceRoom));
@@ -21013,32 +21133,18 @@ ${dialogueText}`;
     next.characterScopeIds = [...new Set([
       ...targetScopeIds, ...sourceScopeIds, next.characterScopeId,
     ].filter(Boolean).map(String))];
-    // 다른 방의 활성 carrier와 비용 기록은 대상 방의 실제 상태가 아니므로 복사하지 않습니다.
-    next.pending = null;
-    next.carrierCleanup = structuredClone(targetRoom.carrierCleanup || []);next.carrierCleanupRetryAt = Number(targetRoom.carrierCleanupRetryAt || 0);
-    next.aiApiUsage = emptyRoomAiUsageForTransfer();
-    // Crack summary IDs belong to the original chat. Keep user guide edits, but
-    // never transfer cursors, protected IDs or pending server mutations to another chat.
-    next.longTermMemory = { version:1, guides:structuredClone(sourceRoom.longTermMemory?.guides || {}),
-      firstStage:{autoEnabled:false,autoIntervalTurns:Number(sourceRoom.longTermMemory?.firstStage?.autoIntervalTurns)||20},
-      nativeAuto:{enabled:false},batches:[],protectedIds:[],drafts:{} };
-    for(const key of ['manualPendingJobs','manualUpdateCheckpoints','manualApplyReceipts','manualFullBuilds','manualIntegratedJob','fullRebuildJob','compressionJob','compressionDraft','autoStartBaseline','aiMemorySourceAnchors','autoScanUnresolvedGap'])delete next[key];
-    next.aiSummaryLastAppliedTurnKey='';next.aiSummaryLastAppliedAt='';
-    next.aiSummaryLastAppliedTurnKeys={logSummary:'',currentState:''};next.aiSummaryLastAppliedAts={logSummary:'',currentState:''};
-    next.aiSummaryDraft=null;next.aiSummaryUndo=null;next.aiSummaryHistory=[];next.aiReviewInbox=[];
-    next.storyTimelineLastReviewedMessageId='';next.storyTimelineLastReviewedAt='';next.storyTimelineCarryoverTurnKeys=[];
-    next.storyTimelinePendingReview=null;next.storyTimelineApiDraft=null;next.storyTimelineManualRun=null;
-    if(next.aiMemoryAutomation){
-      next.aiMemoryAutomation={...next.aiMemoryAutomation,undo:[],areas:Object.fromEntries(Object.entries(next.aiMemoryAutomation.areas||{}).map(([area,row])=>[area,{enabled:row.enabled===true,autoApply:row.autoApply===true,interval:row.interval,applyRevision:Number(row.applyRevision)||0,cursor:'',baseline:'',appliedAt:'',draft:null,error:'',failedEnd:'',status:'방별 시작점 필요'}]))};
-    }
-    next.aiContextReviewReport = null;
-    next.autoRecallContextText = '';
-    next.autoScanLastMessageId = '';
-    next.autoScanLastUserMessageId = '';
+    const how={clone:{source:sourceRoom,target:targetRoom}};
+    pendingResetFor(next,how);
+    aiUsageResetFor(next,how);
+    longTermResetFor(next,how);
+    manualResetFor(next,how);
+    aiSummaryResetFor(next,how);
+    logStateResetFor(next,how);
+    aiMemoryResetFor(next,how);
+    recallResetFor(next,how);
     next.createdAt = String(targetRoom.createdAt || nowIso());
     next.updatedAt = nowIso();
-    if (!Array.isArray(next.lorePacks)) next.lorePacks = [];
-    else next.lorePacks = next.lorePacks.map(pack => ({ ...pack, managedBy:'user', cards:(Array.isArray(pack.cards) ? pack.cards : []).map(card => ({ ...card, managedBy:'user', userLocked:true })) }));
+    loreResetFor(next,how);
     normalizeRoomSlots(next);
     return next;
   }
@@ -21468,9 +21574,9 @@ ${dialogueText}`;
     return done(found,'previous');
   }
 
-  async function prepareEarlierRerollCarrierNow(room,earlier){
+  async function prepareEarlierRerollCarrierNow(room,earlier,assertActive=null){
     const p=room.pending,epoch=state.routeEpoch,before=rpcmRoomClone(p);let expectedTarget=rpcmCarrierTargetSignature(p);
-    const assertCurrent=()=>{if(!rpcmCarrierScopeCurrent(room,epoch)||rpcmCarrierTargetSignature(room.pending)!==expectedTarget)throw rpcmHistoryStale('리롤 준비 중 방이나 주입 대상이 바뀌었습니다.');};
+    const assertCurrent=()=>{assertActive?.();if(!rpcmCarrierScopeCurrent(room,epoch)||rpcmCarrierTargetSignature(room.pending)!==expectedTarget)throw rpcmHistoryStale('리롤 준비 중 방이나 주입 대상이 바뀌었습니다.');};
     if(p.rerollRecovery)throw new Error('이전 리롤의 원문 복구 확인이 남아 있습니다. 복구 자료를 보존했습니다.');
     assertCurrent();
     const source=await fetchMessage(apiChatIdOf(room),earlier.sourceId);
@@ -21564,10 +21670,11 @@ ${dialogueText}`;
     }
   }
 
-  async function settleCarrierBeforeReroll(room, maxWaitMs = 9000) {
+  async function settleCarrierBeforeReroll(room, maxWaitMs = 9000, assertActive = null) {
     const deadline = Date.now() + Math.max(2000, Number(maxWaitMs) || 9000);
     let lastError = null;
     while (Date.now() < deadline) {
+      assertActive?.();
       if (!room?.pending) return { active:false };
       if (state.recovering) {
         await sleep(250);
@@ -21576,6 +21683,7 @@ ${dialogueText}`;
       // Reuse a carrier before the latest USER input; do not force a move
       // into a failed/empty answer which is about to be discarded.
       const rerollRecent=await fetchRecentMessages(apiChatIdOf(room),50);
+      assertActive?.();
       if(rpcmRerollEarlierCarrier(rerollRecent,room.pending))return {active:true,messageId:String(room.pending.messageId),earlierCarrier:true};
       if (room.pending.reroll) {
         try { await checkPendingRoom(room); }
@@ -21587,12 +21695,13 @@ ${dialogueText}`;
       }
 
       const recent = await fetchRecentMessages(apiChatIdOf(room), 50);
+      assertActive?.();
       const latestAssistant = recent.find(message => messageRoleOf(message) === 'assistant');
       const latestId = messageIdOf(latestAssistant);
       if (!latestId) throw new Error('최근 AI 답변을 찾지 못했습니다.');
       if (String(latestId) !== String(room.pending.messageId || '')) {
         try {
-          await reanchorAfterResponse(room, latestAssistant, { countTurn:false, reason:'reroll-sync' });
+          await reanchorAfterResponse(room, latestAssistant, { countTurn:false, reason:'reroll-sync', assertActive });
         } catch (error) {
           lastError = error;
           await sleep(450);
@@ -21610,15 +21719,17 @@ ${dialogueText}`;
     throw new Error(`이전 리롤의 주입 이동이 아직 끝나지 않았습니다.${lastError?.message ? ` · ${lastError.message}` : ''}`);
   }
 
-  async function prepareRerollBridgeNow(room) {
+  async function prepareRerollBridgeNow(room, assertActive = null) {
+    assertActive?.();
     const p = room?.pending;
     if (!p) return { prepared: false, reason: 'inactive' };
 
     const recent = await fetchRecentMessages(apiChatIdOf(room), 50);
+    assertActive?.();
     const latestForReroll=recent.find(message=>messageRoleOf(message)==='assistant');
     if(p.reroll||String(messageIdOf(latestForReroll)||'')!==String(p.messageId||'')){
       const earlier=rpcmRerollEarlierCarrier(recent,p);
-      if(earlier)return prepareEarlierRerollCarrierNow(room,earlier);
+      if(earlier)return prepareEarlierRerollCarrierNow(room,earlier,assertActive);
       if(p.reroll)throw new Error('이전 리롤을 처리 중입니다. 잠시 뒤 다시 눌러 주세요.');
     }
     const sourceIndex = recent.findIndex(m => String(messageIdOf(m) || '') === String(p.messageId || ''));
@@ -21631,6 +21742,7 @@ ${dialogueText}`;
     }
 
     const sourceLive = await carrierOriginalFromServer(room, p);
+    assertActive?.();
     if (!sourceLive.currentText) throw new Error('리롤할 AI 답변 원문을 읽지 못했습니다.');
     const sourceOriginal = sourceLive.original;
     const maxChars = Number(room.maxChars) || APP.defaultMaxChars;
@@ -21669,7 +21781,7 @@ ${dialogueText}`;
     const bridgeId = messageIdOf(bridgeMessage);
     const previousPending=rpcmRoomClone(p);bridgeItems=clonePendingItems(bridgeItems);
     const rerollEpoch=state.routeEpoch;
-    const assertRerollCurrent=()=>{if(!rpcmCarrierScopeCurrent(room,rerollEpoch)||room.pending!==p)throw rpcmHistoryStale('리롤 준비 중 방이나 주입 대상이 바뀌었습니다. 다시 확인해 주세요.');};
+    const assertRerollCurrent=()=>{assertActive?.();if(!rpcmCarrierScopeCurrent(room,rerollEpoch)||room.pending!==p)throw rpcmHistoryStale('리롤 준비 중 방이나 주입 대상이 바뀌었습니다. 다시 확인해 주세요.');};
     let bridgeWriteAttempted=false,sourceRestoreAttempted=false;
     let bridgeInjected = false;
     let sourceRestored = false;
@@ -21716,6 +21828,7 @@ ${dialogueText}`;
       const needsResync=rpcmMergeVerifiedCarrierPending(room,p,previousPending,nextPending,bridgeItems,contextBlock);
       savePendingBackup(room.chatId,room.pending);
       await saveRoom(room);
+      assertActive?.();
       if (room.chatId === state.currentChatId) state.currentRoom = room;
       if(needsResync)await syncPendingCarrierNow(room,'reroll-late-edits');
       sanitizeRenderedContextSoon();
@@ -21756,11 +21869,11 @@ ${dialogueText}`;
     }
   }
 
-  function prepareRerollBridge(room) {
+  function prepareRerollBridge(room, assertActive = null) {
     const target=rpcmCarrierTargetSignature(room?.pending);
     return queuePendingCarrierOperation(room, () => {
       if(rpcmCarrierTargetSignature(room?.pending)!==target)throw rpcmHistoryStale('대기 중 리롤 대상이 바뀌었습니다. 최신 답변에서 다시 눌러 주세요.');
-      return prepareRerollBridgeNow(room);
+      return prepareRerollBridgeNow(room, assertActive);
     },{label:'리롤 준비'});
   }
 
@@ -21786,22 +21899,34 @@ ${dialogueText}`;
       }
 
       state.rerollPreparing = true;
+      const rerollEpoch = state.routeEpoch;
+      const timeoutError = new Error('리롤 준비가 너무 오래 걸려 중단했습니다.');
+      let expired = false, timer = 0;
+      const assertActive = () => {
+        if (expired) throw timeoutError;
+        if (!rpcmCarrierScopeCurrent(room, rerollEpoch)) throw new Error('채팅방이 바뀌어 리롤 준비를 중단했습니다.');
+      };
+      const timeout = new Promise((_, reject) => { timer = setTimeout(() => { expired = true; reject(timeoutError); }, APP.rerollPrepareTimeoutMs); });
       (async () => {
         let prepared = false;
         let replay = false;
         try {
-          const settled = await settleCarrierBeforeReroll(room);
-          if (!settled.active) {
-            replay = true;
-            return;
-          }
-          const result = await prepareRerollBridge(room);
-          prepared = !!result.prepared;
-          replay = prepared;
+          const preparation = (async () => {
+            const settled = await settleCarrierBeforeReroll(room, undefined, assertActive);
+            assertActive();
+            if (!settled.active) return { prepared:false, replay:true };
+            const result = await prepareRerollBridge(room, assertActive);
+            return { prepared:!!result.prepared, replay:!!result.prepared };
+          })();
+          const result = await Promise.race([preparation, timeout]);
+          assertActive();
+          prepared = result.prepared;
+          replay = result.replay;
         } catch (e) {
           console.warn('[RP매니저] reroll bridge preparation failed:', e);
           notify(`리롤을 잠시 멈췄습니다 · 주입문 없이 재생성하지 않도록 보호했습니다. 다시 눌러 주세요: ${e.message}`, 'warn', 7000);
         } finally {
+          clearTimeout(timer);
           state.rerollPreparing = false;
           if (replay) replayRerollControl(control);
           if (prepared) scheduleRecovery(800);
@@ -21816,6 +21941,15 @@ ${dialogueText}`;
     rpcmCarrierWriteProofs.delete(receipt);
     if(saved.room!==room||saved.chatId!==String(apiChatIdOf(room))||saved.messageId!==String(messageId)||saved.text!==String(expectedText)||receipt.text!==saved.text||saved.epoch!==state.routeEpoch||saved.revision!==rpcmCarrierRevision(room))return null;
     return {content:saved.text};
+  }
+
+  function pendingResetFor(next, how) {
+    if(how.restore){next.pending = null;return;}
+    if(!how.clone)return;
+    const targetRoom=how.clone.target;
+    // 다른 방의 활성 carrier와 비용 기록은 대상 방의 실제 상태가 아니므로 복사하지 않습니다.
+    next.pending = null;
+    next.carrierCleanup = structuredClone(targetRoom.carrierCleanup || []);next.carrierCleanupRetryAt = Number(targetRoom.carrierCleanupRetryAt || 0);
   }
 
   function rpcmDeferCarrierCleanup(room) {
@@ -23387,8 +23521,7 @@ ${dialogueText}`;
       slot.lastAutoDetectedAt = Date.now();
       detected.push({ slot, matched, confidence:slot.lastAutoConfidence, reason:slot.lastAutoReason });
 
-      if (room.pending) {
-        const items = Array.isArray(room.pending.items) ? room.pending.items : (room.pending.items = []);
+      pendingApply(room.pending, items => {
         const idx = items.findIndex(i => i.slotId === slot.id);
         const previous = idx >= 0 ? items[idx] : null;
         const next = slotToPendingItem(slot);
@@ -23400,7 +23533,8 @@ ${dialogueText}`;
         if (previous?.quickManualInjection === true) next.quickManualInjection = true;
         if (idx < 0) items.push(next);
         else if (room.autoCharacterResetOnReappear || matched === '사용자 고정') { items[idx] = next; reset++; }
-      }
+        return { items };
+      });
     }
 
     // Clear previous auto-selection when the character has left the recent scene.
@@ -23409,7 +23543,7 @@ ${dialogueText}`;
       if (slot.autoPinned || slot.manualInjectionOverride === 'on' || !rpAutomaticSlot(room,slot)) continue;
       if (!currentIds.has(slot.id)) {
         slot.enabled = false;
-        if (room.pending) room.pending.items = (room.pending.items || []).filter(item => item.slotId !== slot.id || item.quickManualInjection === true);
+        pendingApply(room.pending, items => ({ items: items.filter(item => item.slotId !== slot.id || item.quickManualInjection === true) }));
       }
     }
 
@@ -23419,15 +23553,15 @@ ${dialogueText}`;
       if (detected.some(x => x.slot.id === slot.id)) continue;
       slot.enabled = true;
       slot.lastAutoMatch = '사용자 고정';
-      if (room.pending) {
-        const items = Array.isArray(room.pending.items) ? room.pending.items : (room.pending.items = []);
+      pendingApply(room.pending, items => {
         const idx = items.findIndex(i => i.slotId === slot.id);
         const next = slotToPendingItem(slot);
         next.autoType = 'character';
         next.matchedAlias = '사용자 고정';
         next.recallReason = '사용자 고정';
         if (idx < 0) items.push(next); else items[idx] = next;
-      }
+        return { items };
+      });
     }
     normalizeRoomSlots(room);
     return { detected, added, reset };
@@ -23452,8 +23586,7 @@ ${dialogueText}`;
       slot.lastAutoDetectedAt = Date.now();
       detected.push({ slot, matched:evidence.matched, confidence:slot.lastAutoConfidence, reason:slot.lastAutoReason });
 
-      if (room.pending) {
-        const items = Array.isArray(room.pending.items) ? room.pending.items : (room.pending.items = []);
+      pendingApply(room.pending, items => {
         const idx = items.findIndex(item => item.slotId === slot.id);
         const next = slotToPendingItem(slot);
         next.autoType = 'important-item';
@@ -23463,7 +23596,8 @@ ${dialogueText}`;
         next.recallReason = `신뢰도 ${slot.lastAutoConfidence}% · 감지: ${slot.lastAutoReason}`;
         if (idx < 0) items.push(next);
         else if (room.autoItemResetOnReappear) { items[idx] = next; reset++; }
-      }
+        return { items };
+      });
     }
 
     const currentIds = new Set(detected.map(entry => entry.slot.id));
@@ -23471,7 +23605,7 @@ ${dialogueText}`;
       if (slot.autoPinned || slot.manualInjectionOverride === 'on' || !rpAutomaticSlot(room,slot)) continue;
       if (!currentIds.has(slot.id)) {
         slot.enabled = false;
-        if (room.pending) room.pending.items = (room.pending.items || []).filter(item => item.slotId !== slot.id);
+        pendingApply(room.pending, items => ({ items: items.filter(item => item.slotId !== slot.id) }));
       }
     }
 
@@ -23479,15 +23613,15 @@ ${dialogueText}`;
       if (detected.some(entry => entry.slot.id === slot.id)) continue;
       slot.enabled = true;
       slot.lastAutoMatch = '사용자 고정';
-      if (room.pending) {
-        const items = Array.isArray(room.pending.items) ? room.pending.items : (room.pending.items = []);
+      pendingApply(room.pending, items => {
         const idx = items.findIndex(item => item.slotId === slot.id);
         const next = slotToPendingItem(slot);
         next.autoType = 'important-item';
         next.matchedAlias = '사용자 고정';
         next.recallReason = '사용자 고정';
         if (idx < 0) items.push(next); else items[idx] = next;
-      }
+        return { items };
+      });
     }
     return { detected, reset };
   }
@@ -23517,18 +23651,20 @@ ${dialogueText}`;
       String(item.sourceKey || item.slotId || '').replace(/^auto-log:/, ''),
       item,
     ]));
-    room.pending.items = items.filter(item => item?.autoType !== 'recent-log');
-
-    for (const block of recent) {
-      const rank = scored.findIndex(entry => entry.block.key === block.key);
-      const next = makeRecentContinuityLogItem(block, slot, rank < 0 ? null : scored[rank], rank < 0 ? null : rank + 1, scored.length);
-      const previous = previousBySource.get(String(block.key));
-      const previousTotal = Number(previous?.totalTurns || 0);
-      const previousUsed = Number(previous?.usedTurns || 0);
-      const previousActive = !!previous && (previousTotal === 0 || previousUsed < previousTotal);
-      if (previousActive) next.usedTurns = previousUsed;
-      room.pending.items.push(next);
-    }
+    pendingApply(room.pending, () => {
+      const nextItems = items.filter(item => item?.autoType !== 'recent-log');
+      for (const block of recent) {
+        const rank = scored.findIndex(entry => entry.block.key === block.key);
+        const next = makeRecentContinuityLogItem(block, slot, rank < 0 ? null : scored[rank], rank < 0 ? null : rank + 1, scored.length);
+        const previous = previousBySource.get(String(block.key));
+        const previousTotal = Number(previous?.totalTurns || 0);
+        const previousUsed = Number(previous?.usedTurns || 0);
+        const previousActive = !!previous && (previousTotal === 0 || previousUsed < previousTotal);
+        if (previousActive) next.usedTurns = previousUsed;
+        nextItems.push(next);
+      }
+      return { items: nextItems };
+    });
     return recent.length;
   }
 
@@ -23803,9 +23939,9 @@ ${dialogueText}`;
       String(item.sourceKey || item.slotId || '').replace(/^auto-log:/, ''),
       item,
     ]));
-    room.pending.items = items.filter(item => item?.autoType !== 'related-log');
-    const nextItems = room.pending.items;
     let added = 0;
+    pendingApply(room.pending, () => {
+    const nextItems = items.filter(item => item?.autoType !== 'related-log');
     for (let relatedIndex = 0; relatedIndex < Math.min(relatedLogInjectionCount(room), related.length); relatedIndex++) {
       const scored = related[relatedIndex];
       const b = scored.block;
@@ -23831,12 +23967,14 @@ ${dialogueText}`;
       const previousActive = !!previous && (previousTotal === 0 || previousUsed < previousTotal);
       if (previousActive) next.usedTurns = previousUsed;
 
-      const activeNow = activePendingItems(room.pending);
+      const activeNow = activePendingItems({ items: nextItems });
       const canFit = buildContextBlockFromItems([...activeNow, next]).length <= contextBudgetForCarrier(room, String(room.pending.originalText || '').length);
       if (!canFit) continue;
       nextItems.push(next);
       if (!previousActive) added++;
     }
+    return { items: nextItems };
+    });
     return added;
   }
 
@@ -23849,26 +23987,26 @@ ${dialogueText}`;
     // 직접 선택은 임시 carrier 속성이 아니라 다음 주입에도 유지되는 사용자 설정입니다.
     // 따라서 `빼기`를 누르면 pending 유무와 관계없이 선택 원본에서도 제거합니다.
     if (resolvedType === 'manual-log' && resolvedKey) {
-      room.manualLogSelectedKeys = (room.manualLogSelectedKeys || []).map(String).filter(key => key !== resolvedKey);
+      logSelectionApply(room, sel => ({ manual: sel.manual.filter(key => key !== resolvedKey) }));
     }
 
     if (!pending) {
       if (!resolvedKey) throw new Error('빼 로그를 찾지 못했습니다.');
       if (resolvedType === 'related-log' || resolvedType === 'recent-log' || resolvedType === 'pinned-log') {
-        const excluded = new Set((room.autoLogExcludedKeys || []).map(String));
-        excluded.add(resolvedKey);
-        room.autoLogExcludedKeys = [...excluded];
-        if (resolvedType === 'pinned-log') room.autoLogPinnedKeys = (room.autoLogPinnedKeys || []).map(String).filter(key => key !== resolvedKey);
+        logSelectionApply(room, sel => ({
+          excluded: [...new Set([...sel.excluded, resolvedKey])],
+          ...(resolvedType === 'pinned-log' && { pinned: sel.pinned.filter(key => key !== resolvedKey) }),
+        }));
       }
       await saveRoom(room);
       return;
     }
 
     if (!current) throw new Error('이미 빠졌거나 찾을 수 없는 항목입니다.');
-    const removed = quickRemovedPendingItems(pending);
-    if (!removed.some(item => pendingItemIdentity(item) === identity)) removed.push({ ...current });
-    pending.quickRemovedItems = removed;
-    pending.items = (pending.items || []).filter(item => pendingItemIdentity(item) !== identity);
+    pendingApply(pending, (items, removed) => {
+      if (!removed.some(item => pendingItemIdentity(item) === identity)) removed.push({ ...current });
+      return { quickRemovedItems: removed, items: items.filter(item => pendingItemIdentity(item) !== identity) };
+    });
     await syncPendingCarrier(room, 'main-log-remove');
     await saveRoom(room);
   }
@@ -23891,7 +24029,7 @@ ${dialogueText}`;
     if (['related-log','recent-log','pinned-log'].includes(String(previous?.autoType || '')) && previousKey) {
       excluded.add(previousKey);
       if (previous?.autoType === 'pinned-log') {
-        room.autoLogPinnedKeys = (room.autoLogPinnedKeys || []).map(String).filter(key => key !== previousKey);
+        logSelectionApply(room, sel => ({ pinned: sel.pinned.filter(key => key !== previousKey) }));
       }
     }
     manual.add(String(block.key));
@@ -23907,21 +24045,17 @@ ${dialogueText}`;
       if (buildContextBlockFromItems([...remaining, next]).length > budget) {
         throw new Error('주입 한도를 넘어 이 로그를 추가할 수 없습니다. 다른 항목을 먼저 빼 주세요.');
       }
-      if (previous && replaceIdentity) {
-        const removed = quickRemovedPendingItems(pending);
-        if (!removed.some(item => pendingItemIdentity(item) === replaceIdentity)) removed.push({ ...previous });
-        pending.quickRemovedItems = removed;
-      }
-      pending.quickRemovedItems = quickRemovedPendingItems(pending).filter(item => {
-        const key = String(item?.sourceKey || '').replace(/^auto-log:/, '');
-        return key !== String(block.key);
+      pendingApply(pending, (items, removed) => {
+        if (previous && replaceIdentity && !removed.some(item => pendingItemIdentity(item) === replaceIdentity)) removed.push({ ...previous });
+        return {
+          quickRemovedItems: removed.filter(item => String(item?.sourceKey || '').replace(/^auto-log:/, '') !== String(block.key)),
+          items: [...remaining, next],
+        };
       });
-      pending.items = [...remaining, next];
       await syncPendingCarrier(room, replaceIdentity ? 'main-related-log-manual-replace' : 'main-related-log-manual-add');
     }
 
-    room.manualLogSelectedKeys = [...manual];
-    room.autoLogExcludedKeys = [...excluded];
+    logSelectionApply(room, () => ({ manual: [...manual], excluded: [...excluded] }));
     await saveRoom(room);
   }
 
@@ -24002,7 +24136,7 @@ ${dialogueText}`;
         if (action === 'toggle') { if (expanded.has(key)) expanded.delete(key); else expanded.add(key); renderList(); return; }
         if (action === 'favorite') {
           if (favorites.has(key)) favorites.delete(key); else favorites.add(key);
-          room.favoriteLogKeys = [...favorites];
+          logSelectionApply(room, () => ({ favorite: [...favorites] }));
           await saveRoom(room);
           renderList();
           return;
@@ -24020,17 +24154,19 @@ ${dialogueText}`;
   function autoDetectPersonProfiles(room, cleanFreshText) {
     const found = knowledgeInjectionItems(room, cleanFreshText);
     if (!room.pending) return found.map(item => item.personName);
-    const items = Array.isArray(room.pending.items) ? room.pending.items : (room.pending.items = []);
-    const removedKeys = new Set(quickRemovedPendingItems(room.pending).map(item => item.slotId));
     const foundIds = new Set(found.map(item => item.slotId));
-    room.pending.items = items.filter(item => !isKnowledgePendingItem(item) || foundIds.has(item.slotId));
-    for (const item of found) {
-      // 빠른 주입 관리에서 제외한 인물은 이 주입 세션 동안 재선택하지 않습니다.
-      if (removedKeys.has(item.slotId)) continue;
-      const index = room.pending.items.findIndex(existing => existing.slotId === item.slotId);
-      if (index < 0) room.pending.items.push(item);
-      else room.pending.items[index] = item; // 직접 재등장 시 묶음 전체의 유지 턴을 갱신합니다.
-    }
+    pendingApply(room.pending, (items, removed) => {
+      const removedKeys = new Set(removed.map(item => item.slotId));
+      const nextItems = items.filter(item => !isKnowledgePendingItem(item) || foundIds.has(item.slotId));
+      for (const item of found) {
+        // 빠른 주입 관리에서 제외한 인물은 이 주입 세션 동안 재선택하지 않습니다.
+        if (removedKeys.has(item.slotId)) continue;
+        const index = nextItems.findIndex(existing => existing.slotId === item.slotId);
+        if (index < 0) nextItems.push(item);
+        else nextItems[index] = item; // 직접 재등장 시 묶음 전체의 유지 턴을 갱신합니다.
+      }
+      return { items: nextItems };
+    });
     return found.map(item => item.personName);
   }
 
@@ -24041,8 +24177,7 @@ ${dialogueText}`;
     const core = active.filter(item => item.group !== 'lore' && item.group !== 'log-auto' && item.sourceSlotId !== 'logSummary');
     const selected = fitLoreItemsToBudget(room, core, loreInjectionCandidates(room, contextText || room.autoRecallContextText || ''), contextBudgetForPreview(room));
     const removed = new Set(quickRemovedPendingItems(pending).map(pendingItemIdentity));
-    pending.items = (pending.items || []).filter(item => item.group !== 'lore');
-    pending.items.push(...selected.filter(item => !removed.has(pendingItemIdentity(item))));
+    pendingApply(pending, items => ({ items: [...items.filter(item => item.group !== 'lore'), ...selected.filter(item => !removed.has(pendingItemIdentity(item)))] }));
     return selected.length;
   }
 
@@ -24225,12 +24360,76 @@ ${dialogueText}`;
     const ai=room.aiContextReviewReport;
     return {at:nowIso(),pending:!!room.pending,search,aiReview:room.aiContextLogRerankEnabled?ai?.state==='success'?'AI 맥락 검토 성공':ai?.state==='fallback'?'대체 검색 완료 · AI 검토 미완료':ai?.state==='skipped'?'AI 맥락 검토 미실행 · '+ai.note:'AI 맥락 검토 설정 ON · 실행 결과는 관련로그 상세에서 확인':'AI 맥락 검토 OFF',before:before.length,after:after.length,changes};
   }
+  function recallResetFor(next, how) {
+    if(how.clone) {
+      next.aiContextReviewReport = null;
+      next.autoRecallContextText = '';
+      next.autoScanLastMessageId = '';
+      next.autoScanLastUserMessageId = '';
+      delete next.autoScanUnresolvedGap;
+      return;
+    }
+    if(how.selected.has('logSummary')) {
+      next.recallSelectionHistory=[];
+      next.autoLogRecallEnabled=false;
+    }
+    next.autoRecallContextText='';
+  }
+  // 방 불러오기 정규화(영역 9 몫): 자동 감지·회상 설정·로그 선택 키 4종·AI 맥락 설정·v0.8 회상 이전·자동 스캔 위치. 줄 순서를 지키려고 normalizeRoomSlots가 다른 영역 줄 사이에서 part(detect·recall·context·v08)별로 나눠 부른다.
+  function recallNormalizeFor(room, part) {
+    if (part === 'detect') {
+      // v0.7 자동 기억 호출 설정: 기존 방은 보수적으로 OFF에서 시작합니다.
+      room.autoCharacterDetection = !!room.autoCharacterDetection;
+      // v0.17.14: OFF인 캐릭터도 RP 등장 시 자동 선택할지 방별로 선택합니다.
+      // 구버전 방은 기존 동작 보존을 위해 기본 OFF입니다.
+      room.autoCharacterIncludeUnchecked = !!room.autoCharacterIncludeUnchecked;
+      room.autoCharacterLibraryId = String(room.autoCharacterLibraryId || '');
+      room.lastExtraLibraryId = String(room.lastExtraLibraryId || '');
+      room.autoCharacterResetOnReappear = room.autoCharacterResetOnReappear !== false;
+      room.autoItemDetection = room.autoItemDetection !== false;
+      room.autoItemResetOnReappear = room.autoItemResetOnReappear !== false;
+    } else if (part === 'recall') {
+      room.autoLogRecallEnabled = !!room.autoLogRecallEnabled;
+      room.autoLogRelevance = ['strict','balanced','broad'].includes(room.autoLogRelevance) ? room.autoLogRelevance : 'balanced';
+      room.autoLogRecentBlocks = Number.isInteger(Number(room.autoLogRecentBlocks)) && room.autoLogRecentBlocks != null && Number(room.autoLogRecentBlocks) >= 0 && Number(room.autoLogRecentBlocks) <= 10 ? Number(room.autoLogRecentBlocks) : APP.defaultRecentLogBlocks;
+      room.autoLogRelatedBlocks = Number.isInteger(Number(room.autoLogRelatedBlocks)) && room.autoLogRelatedBlocks != null && Number(room.autoLogRelatedBlocks) >= 0 && Number(room.autoLogRelatedBlocks) <= 10 ? Number(room.autoLogRelatedBlocks) : APP.defaultRelatedLogBlocks;
+      room.autoLogPinnedKeys = Array.isArray(room.autoLogPinnedKeys) ? [...new Set(room.autoLogPinnedKeys.map(String))] : [];
+      room.autoLogExcludedKeys = Array.isArray(room.autoLogExcludedKeys) ? [...new Set(room.autoLogExcludedKeys.map(String))] : [];
+      room.manualLogSelectedKeys = Array.isArray(room.manualLogSelectedKeys) ? [...new Set(room.manualLogSelectedKeys.map(String))] : [];
+      room.favoriteLogKeys = Array.isArray(room.favoriteLogKeys) ? [...new Set(room.favoriteLogKeys.map(String))] : [];
+    } else if (part === 'context') {
+      room.aiContextLogRerankEnabled = !!room.aiContextLogRerankEnabled;
+      room.aiContextReviewReport = room.aiContextReviewReport && typeof room.aiContextReviewReport === 'object'
+        ? room.aiContextReviewReport
+        : null;
+    } else if (part === 'v08') {
+      // v0.8부터 날짜 블록이 감지되는 기존 장기 로그는 통짜 주입 대신 안전한 분할 자동 호출로 1회 마이그레이션합니다.
+      if (!room.logRepositoryModeV08) {
+        room.logRepositoryModeV08 = true;
+        const logSummary = aiFixedSlot(room, 'logSummary');
+        if (String(logSummary.content || '').trim() && parseDatedLogBlocks(logSummary.content).length) room.autoLogRecallEnabled = true;
+      }
+      room.autoScanLastMessageId = String(room.autoScanLastMessageId || '');
+      room.autoScanLastUserMessageId = String(room.autoScanLastUserMessageId || '');
+      room.autoRecallContextText = String(room.autoRecallContextText || '');
+    }
+  }
+
   function recordRecallSelectionAudit(room,before,after,context,trigger,verified){
     const report=buildInjectionRecheckReport(room,before,after,context);
     report.trigger=trigger;report.serverVerified=verified;report.messageId=verified?String(room.pending?.messageId||''):'';
     report.logs=after.filter(row=>row.sourceSlotId==='logSummary'||row.group==='log-auto').map(row=>({title:row.title,method:injectionRecheckMethod(row),reason:row.recallReason||'사용자 설정'}));
     room.recallSelectionHistory=[...(room.recallSelectionHistory||[]),report].slice(-20);room.injectionRecheckReport=report;
     return report;
+  }
+  // 자동·직접 로그 선택 키 4종(고정·제외·직접·즐겨찾기)을 바꾸는 창구. fn은 배열 사본을 받고, 돌려준 필드만 대입한다.
+  function logSelectionApply(room, fn) {
+    const keys = field => (room[field] || []).map(String);
+    const next = fn({ pinned: keys('autoLogPinnedKeys'), excluded: keys('autoLogExcludedKeys'), manual: keys('manualLogSelectedKeys'), favorite: keys('favoriteLogKeys') }) || {};
+    if ('pinned' in next) room.autoLogPinnedKeys = next.pinned;
+    if ('excluded' in next) room.autoLogExcludedKeys = next.excluded;
+    if ('manual' in next) room.manualLogSelectedKeys = next.manual;
+    if ('favorite' in next) room.favoriteLogKeys = next.favorite;
   }
   function wishStatusBadge(label,tone='neutral') {
     return `<span class="rpcm-status-pill tone-${esc(tone)}">${esc(label)}</span>`;
@@ -24443,9 +24642,47 @@ ${dialogueText}`;
     return {restored:true,reason:'ok'};
   }
 
+  // room.pending의 items·quickRemovedItems를 바꾸는 창구. fn이 돌려준 필드만 대입한다.
+  function pendingApply(pending, fn) {
+    if (!pending) return false;
+    const next = fn(Array.isArray(pending.items) ? pending.items : [], quickRemovedPendingItems(pending)) || {};
+    if ('items' in next) pending.items = next.items;
+    if ('quickRemovedItems' in next) pending.quickRemovedItems = next.quickRemovedItems;
+    return true;
+  }
+
+  // 방 불러오기 정규화(영역 10 몫): 저장된 주입(pending)의 맥락 블록·시작 시각·항목 메타데이터를 맞추고, 항목이 비어 있으면 선택된 슬롯에서 옛 방식으로 채운다. pending이 없으면 아무것도 하지 않는다.
+  function pendingNormalizeFor(room) {
+    if (room.pending) {
+      room.pending.contextBlock = String(room.pending.contextBlock || '');
+      room.pending.sessionStartedAt = Number(room.pending.sessionStartedAt || room.pending.armedAt || Date.now());
+      normalizePendingSlotMetadata(room);
+      if (!Array.isArray(room.pending.items) || !room.pending.items.length) {
+        const legacyTotal = room.pending.totalTurns == null ? APP.defaultRetentionTurns : normalizeRetentionTurns(room.pending.totalTurns);
+        const legacyUsed = Number(room.pending.usedTurns || 0);
+        room.pending.items = selectedSlots(room).map(slot => ({
+          slotId: slot.id, title: slot.title, group: slot.group, content: String(slot.content || ''),
+          totalTurns: normalizeRetentionTurns(slot.retentionTurns ?? legacyTotal), usedTurns: legacyUsed,
+        }));
+      }
+    }
+  }
+
+  // pending을 '서버 확인 필요'로 내리는 창구. extra 필드를 함께 대입하고 room이 있으면 pending 백업도 남긴다. verifiedAt은 extra에 넣을 때만 바뀐다.
+  function pendingMarkUnverified(room, pending, extra = {}) {
+    pending.verified = false;
+    Object.assign(pending, extra);
+    if (room) savePendingBackup(room.chatId, pending);
+  }
+
+  // 캐리어 주입 정지 규칙: 정리 대상 기억 → 리비전 +1 → 정지 표시 → pending 비움.
+  function pendingStop(room, ...extra) {
+    for (const p of [room.pending, ...extra]) rpcmRememberCarrierCleanup(room, p);
+    room.carrierRevision = rpcmCarrierRevision(room) + 1; room.carrierStopRequested = true; room.pending = null;
+  }
+
   function restorePending(room, reason = 'manual') {
-    rpcmRememberCarrierCleanup(room,room.pending);rpcmStampCarrierTiming(room,'해제',Date.now(),Date.now(),null);
-    room.carrierRevision=rpcmCarrierRevision(room)+1;room.carrierStopRequested=true;room.pending=null;
+    pendingStop(room);rpcmStampCarrierTiming(room,'해제',Date.now(),Date.now(),null);
     if(room.carrierCleanup?.length)savePendingBackup(room.chatId,{messageId:room.carrierCleanup[0].messageId,stopRequested:true,cleanupCarriers:room.carrierCleanup});
     renderModalIfOpen();
     const saved=rpcmSaveCarrierState(room);void saved.catch(()=>{});
@@ -24614,6 +24851,7 @@ ${dialogueText}`;
     return queuePendingCarrierOperation(room,async(_queueTask,queueDiag)=>{
       const queuePhase={kind:'reanchor',reason:String(options.reason||'auto')},queuePhaseStarted=Date.now();
       try{
+        options.assertActive?.();
         if(rpcmCarrierTargetSignature(room?.pending)!==target)throw rpcmHistoryStale('대기 중 주입 대상이 바뀌었습니다.');
         let phaseStarted=Date.now();const recent=await fetchRecentMessages(apiChatIdOf(room),50,{untilAssistant:true,check:()=>{if(!rpcmCarrierScopeCurrent(room,readEpoch)||rpcmCarrierStopped(room)||rpcmCarrierTargetSignature(room?.pending)!==target)throw rpcmHistoryStale('주입 대상 조회 중 방·세션이 바뀌었습니다.');}});queuePhase.headReadMs=Date.now()-phaseStarted;const latest=recent.find(m=>messageRoleOf(m)==='assistant');
         if(!latest)throw new Error('현재 남아 있는 AI 답변이 없습니다.');
@@ -31565,8 +31803,8 @@ function rpcmRestorePendingBranchItems(candidate,entry,room){
   if(!removed.size)return;
   const pending=candidate.pending;
   // Preserve the verified server snapshot/context until guarded sync succeeds.
-  for(const field of ['items','quickRemovedItems'])if(Array.isArray(pending[field]))pending[field]=pending[field].filter(item=>!removed.has(String(item.slotId||'')));
-  pending.verified=false;
+  pendingApply(pending,(items,removedItems)=>{const keep=item=>!removed.has(String(item.slotId||''));return {...(Array.isArray(pending.items)&&{items:items.filter(keep)}),...(Array.isArray(pending.quickRemovedItems)&&{quickRemovedItems:removedItems.filter(keep)})};});
+  pendingMarkUnverified(null,pending);
 }
 function rpcmLoreReadPacket(packet,refs,sourceTurns,maxChars){
   const policy={version:1,full:refs.cards.map(row=>row.ref),index:[],unsent:[]};
@@ -31778,6 +32016,16 @@ async function rpcmAttachBranchReceipt(candidate,room,scope,turns,kind){
   candidate.chimeraBranchReceiptsV1=records;
   if(!records.some(row=>row.id===entry.id))candidate.chimeraBranchReceiptNotice='적용 자료가 커서 3MiB 복원 사본 범위를 넘었습니다. 적용 전 백업을 사용하세요.';
 }
+// 저장소 정리(영역 14 몫): 분기 복원 영수증 자르기를 계산한다(방을 바꾸지 않는다).
+function branchReceiptsCleanupChanges(room){
+  const part={receipts:null,trimCount:0,trimBytes:0},rows=room?.chimeraBranchReceiptsV1;
+  if(Array.isArray(rows)){
+    const next=rpcmBranchReceiptsTrim(rows);
+    if(next.length<rows.length){part.receipts=next;part.trimCount=rows.length-next.length;part.trimBytes=utf8ByteLength(JSON.stringify(rows))-utf8ByteLength(JSON.stringify(next));}
+  }
+  return part;
+}
+function branchReceiptsCleanupApply(room,part){if(part.receipts)room.chimeraBranchReceiptsV1=part.receipts;}
 async function rpcmBranchCandidates(room,turns){
   const rows=turns.map(turn=>[String(turn.key),String(turn.text)]),positions=new Map(rows.map((row,index)=>[row[0],index])),result=[];
   for(const entry of room.chimeraBranchReceiptsV1||[]){
@@ -31808,7 +32056,7 @@ async function rpcmRestoreBranchCandidate(room,id,control=null){
   candidate.chimeraBranchLastRestore={id,scope:entry.scope,at:nowIso(),requiresReview:true};candidate.updatedAt=nowIso();
   const task=rpcmBranchTask(entry.scope);await stampVerifiedResult(candidate,task,'branch-restore');
   if(control?.cancelled)throw rpcmHistoryUserAbort('복원 준비를 중단했습니다.');
-  await new Promise((resolve,reject)=>{const tx=state.db.transaction(APP.storeName,'readwrite'),store=tx.objectStore(APP.storeName),request=store.get(room.chatId);request.onsuccess=()=>{if(control?.cancelled||state.saveStatus==='saving'||state.saveStatus==='error'||state.currentRoom!==room||state.routeEpoch!==epoch||JSON.stringify(room)!==base||JSON.stringify(request.result||null)!==base){tx.abort();return;}if(control)control.commitStarted=true;candidate._rpcmRevision=Number(stored._rpcmRevision||0)+1;store.put(candidate);};request.onerror=()=>tx.abort();tx.oncomplete=resolve;tx.onabort=()=>reject(new Error('동시 변경·중단 또는 저장 실패로 복원하지 않았습니다.'));tx.onerror=()=>reject(tx.error||new Error('복원 저장 실패'));});
+  await roomCommitIf(room.chatId,raw=>{if(control?.cancelled||state.saveStatus==='saving'||state.saveStatus==='error'||state.currentRoom!==room||state.routeEpoch!==epoch||JSON.stringify(room)!==base||JSON.stringify(raw||null)!==base)return null;if(control)control.commitStarted=true;return candidate;},{abortMessage:'동시 변경·중단 또는 저장 실패로 복원하지 않았습니다.',errorMessage:'복원 저장 실패'});
   const checked=await readManualStoredRoom(room);if(JSON.stringify(checked)!==JSON.stringify(candidate))throw new Error('복원 저장본 재읽기를 확인하지 못했습니다.');
   const final=await finalizeStoredResultReceipts(room,checked,[task],'branch-restore');
   const lateEdits=JSON.stringify(room)!==base;rpcmReplaceRoomObject(room,rpcmKeepLateEdits(JSON.parse(base),room,final));rpcmRememberRoomBaseline(final);if(lateEdits)await saveRoom(room,'branch-restore-late-edits');
@@ -31934,6 +32182,31 @@ function rpcmRenderContinuityTools(overlay,room){
   }
 
   function manualPacketKey(room, task) { return `${String(room.chatId || '')}\u0000${task}`; }
+
+  function manualResetFor(next, how) {
+    if(!how.clone)return;
+    for(const key of ['manualPendingJobs','manualUpdateCheckpoints','manualApplyReceipts','manualFullBuilds','manualIntegratedJob','fullRebuildJob','compressionJob','compressionDraft','autoStartBaseline'])delete next[key];
+  }
+
+  // 응답교정이 원문을 바꿨을 때 수동 작업·작업자료·전체 재구축을 낡음으로 표시하고 영향받은 이름을 돌려준다.
+  function manualMarkSourceMutated(room,messageId,mutation) {
+    const affected=[];
+    for(const [task,job] of Object.entries(room.manualPendingJobs||{}))if(job.status!=='applied'&&markDraftSourceMutated(job.draft,messageId,mutation)){job.status='stale';job.stale=true;affected.push(MANUAL_UPDATE_TASKS[task]?.title||task);}
+    for(const [key,draft] of manualUpdateRuntime.packets)if(key.startsWith(String(room.chatId))||draft.roomId===String(room.chatId))if(markDraftSourceMutated(draft,messageId,mutation))affected.push('수동 작업자료');
+    if(markDraftSourceMutated(room.fullRebuildJob,messageId,mutation)){room.fullRebuildJob.status='stale';affected.push('전체 재구축');}
+    return affected;
+  }
+
+  // 수동 결과 대기 취소(영역 14 몫): 작업을 취소 표시하고 저장한다. 저장이 실패하면 이전 값으로 되돌리고 오류를 다시 던진다. 저장 뒤 작업자료·통합 결과 캐시를 정리한다.
+  async function manualCancelWaits(room,waits) {
+    const priorJobs=room.manualPendingJobs,priorIntegrated=room.manualIntegratedJob;
+    for(const wait of waits){
+      if(wait.task==='integrated')delete room.manualIntegratedJob;
+      else room.manualPendingJobs={...room.manualPendingJobs,[wait.task]:{...wait.job,status:'cancelled',draft:null,cancelledAt:nowIso()}};
+    }
+    try{await saveRoom(room);}catch(error){if(priorJobs===undefined)delete room.manualPendingJobs;else room.manualPendingJobs=priorJobs;if(priorIntegrated===undefined)delete room.manualIntegratedJob;else room.manualIntegratedJob=priorIntegrated;throw error;}
+    for(const wait of waits){if(wait.task==='integrated')integratedRuntime.importDrafts.delete(wait.job.jobId);else manualUpdateRuntime.packets.delete(manualPacketKey(room,wait.task));}
+  }
 
   function manualTaskStatusHtml(room, task) {
     const checkpoint = manualCheckpointForTask(room, task);
@@ -32491,7 +32764,7 @@ function rpcmRenderContinuityTools(overlay,room){
       for(const task of selected)await stampVerifiedResult(candidate,task,'integrated-continue',{jobId:job.jobId,sourceHash:job.sourceHash,startKey:job.drafts[task].startMessageId,endKey:job.drafts[task].endMessageId});
       downloadText(JSON.stringify({_rpContextManagerBackup:true,version:APP.version,exportedAt:nowIso(),rooms:[structuredClone(room)],characterLibraries:[]},null,2),'RP_통합이어갱신_적용전_백업.json');
       manualUpdateRuntime.commits.add(key);manualUpdateRuntime.commitLocks.set(key,new Promise(resolve=>{release=resolve;}));
-      await new Promise((resolve,reject)=>{const tx=state.db.transaction(APP.storeName,'readwrite'),store=tx.objectStore(APP.storeName),get=store.get(key);get.onsuccess=()=>{if(JSON.stringify(get.result)!==writeBase||JSON.stringify(room)!==writeBase||state.currentRoom!==room||state.routeEpoch!==commitEpoch||room.manualIntegratedJob?.jobId!==job.jobId||job.stale){tx.abort();return;}candidate._rpcmRevision=Number(stored._rpcmRevision||0)+1;candidate.updatedAt=nowIso();store.put(candidate);};get.onerror=()=>tx.abort();tx.oncomplete=()=>{localCommitted=true;traceRoomWrite(candidate,'integrated-continue','committed',stored._rpcmRevision,candidate._rpcmRevision,'',{before:stored});resolve();};tx.onabort=()=>reject(tx.error||new Error('저장본 변경 또는 저장 실패 · 적용하지 않았습니다.'));tx.onerror=()=>reject(tx.error||new Error('저장 실패'));});
+      await roomCommitIf(key,raw=>{if(JSON.stringify(raw)!==writeBase||JSON.stringify(room)!==writeBase||state.currentRoom!==room||state.routeEpoch!==commitEpoch||room.manualIntegratedJob?.jobId!==job.jobId||job.stale)return null;return candidate;},{touch:true,preferTxError:true,abortMessage:'저장본 변경 또는 저장 실패 · 적용하지 않았습니다.',errorMessage:'저장 실패',onComplete:()=>{localCommitted=true;traceRoomWrite(candidate,'integrated-continue','committed',stored._rpcmRevision,candidate._rpcmRevision,'',{before:stored});}});
       const saved=await readManualStoredRoom(room);if(JSON.stringify(saved)!==JSON.stringify(candidate))throw new Error('로컬 저장본 확인 실패');
       const verified=await finalizeStoredResultReceipts(room,saved,[...selected],'integrated-continue');const lateEdits=JSON.stringify(room)!==writeBase;rpcmReplaceRoomObject(room,rpcmKeepLateEdits(JSON.parse(writeBase),room,verified));rpcmRememberRoomBaseline(verified);
       manualUpdateRuntime.commitLocks.delete(key);release?.();if(lateEdits)await saveRoom(room,'integrated-late-edits');manualUpdateRuntime.counts.delete(key);manualRestoreDrafts(room);updateSaveStatusUi('saved');
@@ -32561,79 +32834,21 @@ function rpcmRenderContinuityTools(overlay,room){
     keys=areaResetKeys(keys);
     const next=structuredClone(source),selected=new Set(keys),areas=new Set(keys.flatMap(key=>AREA_RESET_GROUPS[key].areas));
     const clear=(fields)=>{for(const field of fields)delete next[field];};
-    if(selected.has('currentItems')) {
-      next.slots=(next.slots||[]).filter(slot=>slot.group!=='item');
-      for(const slot of next.slots)if(slot.id==='currentState'){slot.content='';slot.enabled=false;}
-      next.allowedDuplicateItemSignatures=[];
-    }
-    if(selected.has('logSummary')) {
-      for(const slot of next.slots||[])if(slot.id==='logSummary'){slot.content='';slot.enabled=false;}
-      for(const field of ['autoLogPinnedKeys','autoLogExcludedKeys','manualLogSelectedKeys','favoriteLogKeys','acceptedUnknownLogKeys','storyLogReviews','recallSelectionHistory'])next[field]=[];
-      next.logTimelines=[DEFAULT_LOG_TIMELINE];next.activeLogTimeline=DEFAULT_LOG_TIMELINE;
-      next.autoLogRecallEnabled=false;
-      clear(['_logBudgetInfo']);
-    }
-    if(selected.has('personInfo')) {
-      for(const field of ['knowledgeCards','personStateRecords','personUiActors','personDeletedNames','personHiddenActors'])next[field]=[];
-      next.knowledgeInjectionEnabled=false;next.personStateInjectionEnabled=false;next.speechInjectionEnabled=false;next.relationshipInjectionEnabled=false;
-      clear(['personLastImportSummary']);
-    }
-    if(selected.has('lore')) {next.lorePacks=[];clear(['loreBackups','_loreBudgetInfo']);}
-    if(selected.has('timeline')) {
-      next.storyTimelineCards=[];
-      next.storyTimelineLastReviewedMessageId='';next.storyTimelineLastReviewedAt='';
-      next.storyTimelineUnreviewedTurnCount=0;
-      for(const field of ['storyTimelineCarryoverTurnKeys','storyTimelineLastDiff','storyTimelineApiHistory','storyTimelineAuditHistory'])next[field]=[];
-      for(const field of ['storyTimelinePendingReview','storyTimelineBackup','storyTimelineApiDraft','storyTimelineManualRun'])next[field]=null;
-      clear(['storyTimelineCountCheckedAt','storyTimelineAnchorRecoveredAt']);
-    }
-    if(selected.has('longTerm')) {
-      const old=next.longTermMemory||{};
-      next.longTermMemory={guides:structuredClone(old.guides||{})};
-      longTermState(next); // Defaults disable automatic generation and application.
-    }
+    const how={selected,areas};
+    personItemResetFor(next,how);
+    logStateResetFor(next,how);
+    loreResetFor(next,how);
+    longTermResetFor(next,how);
     for(const task of keys.filter(key=>key!=='longTerm')) {
       for(const field of ['manualUpdateCheckpoints','manualPendingJobs','manualApplyReceipts','manualResultEditReceipts','manualFullBuilds','manualFullBuildCompleted'])if(next[field])delete next[field][task];
     }
-    if(next.aiMemoryAutomation&&areas.size) {
-      const config=next.aiMemoryAutomation;
-      for(const area of areas) {
-        const old=config.areas?.[area]||{};
-        config.areas||={};
-        config.areas[area]={enabled:false,autoApply:false,interval:old.interval||AI_MEMORY_AREAS[area].interval,applyRevision:Number(old.applyRevision||0)+1,cursor:'',baseline:'',appliedAt:'',error:'',failedEnd:'',lastAttemptKey:'',draft:null,status:'초기화됨 · 자동 꺼짐'};
-      }
-      config.undo=(config.undo||[]).filter(entry=>!areas.has(entry.area));
-      config.enabled=config.enabled===true&&Object.values(config.areas||{}).some(row=>row.enabled);
-    }
-    for(const area of areas)if(next.aiMemorySourceAnchors)delete next.aiMemorySourceAnchors[area];
-    // Legacy summary jobs/undo contain both state and log snapshots. Cancel the
-    // mixed job rather than allow its old half to resurrect a cleared area.
-    if(selected.has('currentItems')||selected.has('logSummary')) {
-      clear(['aiSummaryDraft','aiSummaryUndo']);
-      next.aiSummaryLastAppliedTurnKeys||={};next.aiSummaryLastAppliedAts||={};
-      for(const area of ['currentState','logSummary'])if(!areas.has(area)) {
-        next.aiSummaryLastAppliedTurnKeys[area] ||= String(next.aiSummaryLastAppliedTurnKey||'');
-        next.aiSummaryLastAppliedAts[area] ||= String(next.aiSummaryLastAppliedAt||'');
-      }
-      for(const area of ['currentState','logSummary'].filter(area=>areas.has(area))) {
-        if(next.aiSummaryLastAppliedTurnKeys)delete next.aiSummaryLastAppliedTurnKeys[area];
-        if(next.aiSummaryLastAppliedAts)delete next.aiSummaryLastAppliedAts[area];
-      }
-      // The unscoped cursor is a legacy fallback; keep per-area cursors intact.
-      next.aiSummaryLastAppliedTurnKey='';next.aiSummaryLastAppliedAt='';
-      if(Array.isArray(next.aiSummaryHistory))next.aiSummaryHistory=next.aiSummaryHistory.map(entry=>{
-        const row={...entry};
-        if(areas.has('currentState')){row.currentState='';row.baseCurrentState='';}
-        if(areas.has('logSummary'))row.logSummary='';
-        return row;
-      }).filter(row=>String(row.currentState||'')||String(row.logSummary||''));
-    }
+    aiMemoryResetFor(next,how);
+    aiSummaryResetFor(next,how);
     if(areas.size) {
-      if(Array.isArray(next.aiReviewInbox))next.aiReviewInbox=next.aiReviewInbox.filter(item=>!areas.has(aiReviewTarget(item))&&!selected.has(aiReviewTarget(item))&&!(selected.has('currentItems')&&item.taskType==='importantItemFolder'));
       // These bundles span multiple areas and must be rebuilt against new data.
       clear(['manualIntegratedJob','fullRebuildJob','compressionJob']);
     }
-    next.autoRecallContextText='';
+    recallResetFor(next,how);
     return next;
   }
   function areaResetCount(room,key,inventory=null) {
@@ -32655,21 +32870,13 @@ function rpcmRenderContinuityTools(overlay,room){
   async function areaResetWrite(room,preview,build) {
     const snapshot=preview.storedSnapshot,base=preview.baseSnapshot;
     let candidate;
-    await new Promise((resolve,reject)=>{
-      const tx=state.db.transaction(APP.storeName,'readwrite'),store=tx.objectStore(APP.storeName),request=store.get(room.chatId);
-      let reason='초기화 저장이 취소됐습니다.';
-      request.onsuccess=()=>{
-        try {
-          const stored=wishLocalStorageRecord(request.result);
-          if(state.currentRoom!==room||JSON.stringify(room)!==base||JSON.stringify(stored)!==snapshot)throw new Error('미리보기 이후 방 데이터가 바뀌었습니다. 내용을 다시 확인해 주세요.');
-          candidate=build(stored);
-          candidate._rpcmRevision=Number(stored._rpcmRevision||0)+1;candidate.updatedAt=nowIso();
-          store.put(candidate);
-        }catch(error){reason=error.message;tx.abort();}
-      };
-      request.onerror=()=>tx.abort();tx.oncomplete=resolve;
-      tx.onabort=()=>reject(new Error(reason));tx.onerror=()=>reject(tx.error||new Error(reason));
-    });
+    await roomCommitIf(room.chatId,(raw,abort)=>{
+      try {
+        const stored=wishLocalStorageRecord(raw);
+        if(state.currentRoom!==room||JSON.stringify(room)!==base||JSON.stringify(stored)!==snapshot)throw new Error('미리보기 이후 방 데이터가 바뀌었습니다. 내용을 다시 확인해 주세요.');
+        return candidate=build(stored);
+      }catch(error){return abort(error.message);}
+    },{touch:true,abortMessage:'초기화 저장이 취소됐습니다.',errorMessage:'초기화 저장이 취소됐습니다.'});
     // Always reconcile the live room once the write committed, including the
     // readback-failure path, so a later autosave cannot restore the old contents.
     rpcmReplaceRoomObject(room,candidate);rpcmRememberRoomBaseline(candidate);
@@ -32758,10 +32965,10 @@ function rpcmRenderContinuityTools(overlay,room){
     const by=selector=>box.querySelector(selector),status=by('[data-area-status]');let preview=null,busy=false;
     const previousBackup=document.createElement('button');previousBackup.type='button';previousBackup.textContent='이전 초기화 전 백업 다시 받기';previousBackup.hidden=true;
     by('[data-area-close]').parentElement.appendChild(previousBackup);
-    void (async()=>{try{const value=await GM_getValue(rescueKey('area-reset-backup',String(room.chatId)),null);if(value&&box.isConnected)previousBackup.hidden=false;}catch(_){}})();
+    void (async()=>{try{const value=await rescueAreaResetBackupLoad(room.chatId);if(value&&box.isConnected)previousBackup.hidden=false;}catch(_){}})();
     previousBackup.onclick=async()=>{
       try {
-        const raw=await GM_getValue(rescueKey('area-reset-backup',String(room.chatId)),null),payload=JSON.parse(raw||'null');
+        const raw=await rescueAreaResetBackupLoad(room.chatId),payload=JSON.parse(raw||'null');
         if(!payload?._rpContextManagerBackup||payload.rooms?.[0]?.chatId!==room.chatId)throw new Error('보관된 백업을 찾을 수 없습니다.');
         downloadText(JSON.stringify(payload,null,2),'WISH_영역초기화전_보관백업.json');
       }catch(error){status.textContent=error.message;}
@@ -32804,9 +33011,7 @@ function rpcmRenderContinuityTools(overlay,room){
       if(!preview||busy)return;busy=true;buttons().forEach(button=>button.disabled=true);
       try {
         const payload=areaResetBackup(JSON.parse(preview.storedSnapshot),preview.keys,preview.inventory),serialized=JSON.stringify(payload);
-        const backupKey=rescueKey('area-reset-backup',String(room.chatId));
-        await GM_setValue(backupKey,serialized);
-        if(await GM_getValue(backupKey,null)!==serialized)throw new Error('초기화 전 백업 보관 확인에 실패했습니다.');
+        await rescueAreaResetBackupSave(room.chatId,serialized);
         downloadText(JSON.stringify(payload,null,2),`WISH_영역초기화전_${new Date().toISOString().replace(/[:.]/g,'-')}.json`);
         preview.backupReady=true;status.textContent='백업을 별도로 보관했습니다. 파일 다운로드도 확인한 뒤 초기화하세요.';
       }catch(error){preview.backupReady=false;status.textContent='백업 실패: '+error.message;}
@@ -33472,7 +33677,7 @@ function rpcmRenderContinuityTools(overlay,room){
           if(!selected)return item;const slot=slots.get(String(item.slotId));
           return slot?{...item,title:slot.title,content:String(slot.content||'').trim()}:null;
         }).filter(Boolean);
-        candidate.pending.items=refresh(candidate.pending.items);candidate.pending.quickRemovedItems=refresh(candidate.pending.quickRemovedItems);
+        pendingApply(candidate.pending,(items,removed)=>({items:refresh(items),quickRemovedItems:refresh(removed)}));
       }
     } else if (task === 'logSummary') {
       const raw = stripAiOutputWrapper(manualStripResultJobId(values.result));
@@ -33675,17 +33880,10 @@ function rpcmRenderContinuityTools(overlay,room){
       if(!receipt||receipt.resultHash!==await longTermHash(manualTaskStoredPayload(stored,task))||JSON.stringify(receipt.checkpoint)!==JSON.stringify(manualCheckpointForTask(stored,task)))throw new Error('저장 결과·체크포인트가 예상값과 다릅니다. 검증 완료로 표시하지 않았습니다.');
       receipt.verified=true;receipt.persistedResultHash=receipt.resultHash;
     }
-    await new Promise((resolve,reject)=>{
-      const tx=state.db.transaction(APP.storeName,'readwrite'),store=tx.objectStore(APP.storeName),request=store.get(room.chatId);
-      request.onsuccess=()=>{
-        if(JSON.stringify(request.result||null)!==snapshot){traceRoomWrite(candidate,writer+'-receipt','stale-rejected',stored._rpcmRevision,request.result?._rpcmRevision,'',{startedAt,before:request.result||{}});tx.abort();return;}
-        candidate._rpcmRevision=Number(stored._rpcmRevision||0)+1;store.put(candidate);
-      };
-      request.onerror=()=>tx.abort();
-      tx.oncomplete=()=>{traceRoomWrite(candidate,writer+'-receipt','committed',stored._rpcmRevision,candidate._rpcmRevision,'',{startedAt,before:stored});resolve();};
-      tx.onabort=()=>reject(new Error('저장본이 바뀌었거나 검증 기록 저장이 실패했습니다. 결과를 다시 확인해 주세요.'));
-      tx.onerror=()=>reject(tx.error||new Error('검증 기록 저장 실패'));
-    });
+    await roomCommitIf(room.chatId,raw=>{
+      if(JSON.stringify(raw||null)!==snapshot){traceRoomWrite(candidate,writer+'-receipt','stale-rejected',stored._rpcmRevision,raw?._rpcmRevision,'',{startedAt,before:raw||{}});return null;}
+      return candidate;
+    },{abortMessage:'저장본이 바뀌었거나 검증 기록 저장이 실패했습니다. 결과를 다시 확인해 주세요.',errorMessage:'검증 기록 저장 실패',onComplete:()=>{traceRoomWrite(candidate,writer+'-receipt','committed',stored._rpcmRevision,candidate._rpcmRevision,'',{startedAt,before:stored});}});
     const verified=await readManualStoredRoom(room);
     if(!verified||JSON.stringify(verified)!==JSON.stringify(candidate))throw new Error('검증 기록 확정 후 실제 저장본 확인에 실패했습니다.');
     for(const task of tasks)if(await longTermHash(manualTaskStoredPayload(verified,task))!==verified.manualApplyReceipts[task].persistedResultHash)throw new Error('최종 저장 결과 해시가 다릅니다. 적용 성공으로 표시하지 않았습니다.');
@@ -33770,6 +33968,7 @@ function rpcmRenderContinuityTools(overlay,room){
 
 
   async function rebaseManualReviewedResult(room,task,draft,prepared,values) {
+    await aiMemorySettleReviewedSave(room);
     const base=JSON.parse(prepared.baseSnapshot);
     if(manualTaskStoredPayload(base,task)!==manualTaskStoredPayload(room,task))throw new Error('미리보기 후 이 영역의 기억 본문이 변경되었습니다. Diff를 다시 확인해 주세요.');
     if(prepared.approvedContextHash&&manualExternalCurrentContextHash(room,task)!==prepared.approvedContextHash)throw new Error('저장 확인 후 사용자 메모 또는 지침이 다시 변경되었습니다. 현재 상태로 다시 Diff를 확인해 주세요.');
@@ -33816,25 +34015,18 @@ function rpcmRenderContinuityTools(overlay,room){
     const writeStartedAt=nowIso();
     try {
       onProgress('로컬 저장 중…');
-      await new Promise((resolve, reject) => {
-        const tx = state.db.transaction(APP.storeName, 'readwrite');
-        const store = tx.objectStore(APP.storeName);
-        const get = store.get(room.chatId);
-        get.onsuccess = () => {
-          if (JSON.stringify(get.result || null) !== prepared.storedSnapshot || JSON.stringify(room) !== prepared.baseSnapshot) {
-            traceRoomWrite(room,'manual-import:'+task,'stale-rejected',room._rpcmRevision,get.result?._rpcmRevision,resultHash,{startedAt:writeStartedAt,before:get.result||{},after:prepared.candidate});tx.abort(); return;
-          }
-          prepared.candidate._rpcmRevision=Number(get.result?._rpcmRevision||0)+1;
-          store.put(prepared.candidate);
-        };
-        get.onerror = () => { tx.abort(); };
-        tx.oncomplete = () => {
+      await roomCommitIf(room.chatId, raw => {
+        if (JSON.stringify(raw || null) !== prepared.storedSnapshot || JSON.stringify(room) !== prepared.baseSnapshot) {
+          traceRoomWrite(room,'manual-import:'+task,'stale-rejected',room._rpcmRevision,raw?._rpcmRevision,resultHash,{startedAt:writeStartedAt,before:raw||{},after:prepared.candidate});return null;
+        }
+        return prepared.candidate;
+      }, {
+        abortMessage: '저장 중 방 데이터가 변경되었거나 IndexedDB 쓰기가 실패했습니다. 결과와 체크포인트는 함께 취소됐습니다.',
+        errorMessage: 'IndexedDB 저장 실패',
+        onComplete: () => {
           localCommitted=true;
           traceRoomWrite(prepared.candidate,'manual-import:'+task,'committed',room._rpcmRevision,prepared.candidate._rpcmRevision,resultHash,{startedAt:writeStartedAt,before:JSON.parse(prepared.storedSnapshot)||{},after:prepared.candidate});
-          resolve();
-        };
-        tx.onabort = () => reject(new Error('저장 중 방 데이터가 변경되었거나 IndexedDB 쓰기가 실패했습니다. 결과와 체크포인트는 함께 취소됐습니다.'));
-        tx.onerror = () => reject(tx.error || new Error('IndexedDB 저장 실패'));
+        }
       });
       try{
         onProgress('저장 결과 다시 읽는 중…');
@@ -33848,11 +34040,10 @@ function rpcmRenderContinuityTools(overlay,room){
         verifiedCandidate.manualApplyReceipts[task].verified=true;
         verifiedCandidate.manualApplyReceipts[task].persistedResultHash=resultHash;
         if((!draft.recovery||draft.recoveryJobId)&&verifiedCandidate.manualPendingJobs?.[task])verifiedCandidate.manualPendingJobs[task]={...verifiedCandidate.manualPendingJobs[task],status:'applied',draft:null,resultInputs:null,appliedAt:nowIso()};
-        await new Promise((resolve,reject)=>{
-          const tx=state.db.transaction(APP.storeName,'readwrite'),store=tx.objectStore(APP.storeName),request=store.get(room.chatId);
-          request.onsuccess=()=>{if(JSON.stringify(request.result||null)!==verifiedSnapshot){traceRoomWrite(verifiedCandidate,'manual-receipt:'+task,'stale-rejected',readback._rpcmRevision,request.result?._rpcmRevision,resultHash,{startedAt:writeStartedAt,before:request.result||{}});tx.abort();return;}verifiedCandidate._rpcmRevision=Number(request.result?._rpcmRevision||0)+1;store.put(verifiedCandidate);};
-          request.onerror=()=>tx.abort();tx.oncomplete=()=>{traceRoomWrite(verifiedCandidate,'manual-receipt:'+task,'committed',readback._rpcmRevision,verifiedCandidate._rpcmRevision,resultHash,{startedAt:writeStartedAt,before:readback});resolve();};tx.onabort=()=>reject(new Error('readback 이후 저장본이 바뀌어 검증 기록을 확정하지 않았습니다. 결과를 다시 확인해 주세요.'));tx.onerror=()=>reject(tx.error||new Error('검증 기록 저장 실패'));
-        });
+        await roomCommitIf(room.chatId,raw=>{
+          if(JSON.stringify(raw||null)!==verifiedSnapshot){traceRoomWrite(verifiedCandidate,'manual-receipt:'+task,'stale-rejected',readback._rpcmRevision,raw?._rpcmRevision,resultHash,{startedAt:writeStartedAt,before:raw||{}});return null;}
+          return verifiedCandidate;
+        },{abortMessage:'readback 이후 저장본이 바뀌어 검증 기록을 확정하지 않았습니다. 결과를 다시 확인해 주세요.',errorMessage:'검증 기록 저장 실패',onComplete:()=>{traceRoomWrite(verifiedCandidate,'manual-receipt:'+task,'committed',readback._rpcmRevision,verifiedCandidate._rpcmRevision,resultHash,{startedAt:writeStartedAt,before:readback});}});
         readback=await readManualStoredRoom(room);
         if(!readback||JSON.stringify(readback)!==JSON.stringify(verifiedCandidate)||await longTermHash(manualTaskStoredPayload(readback,task))!==resultHash)throw new Error('검증 기록 확정 후 실제 저장본을 확인하지 못했습니다.');
         traceRoomWrite(readback,'manual-import:'+task,'readback-verified',room._rpcmRevision,readback._rpcmRevision,resultHash,{startedAt:writeStartedAt,before:JSON.parse(prepared.storedSnapshot)||{}});
@@ -34179,7 +34370,7 @@ function rpcmRenderContinuityTools(overlay,room){
     for(const slot of old){const k=key(slot.title);if(by.has(k))throw new Error('기존 중요 물품에 같은 제목이 둘 이상 있습니다. 중복을 먼저 정리해 주세요.');by.set(k,slot);}
     const next=parsed.map(item=>{const prev=by.get(key(item.title));return prev?{...prev,title:item.title,content:item.content}:{...makeDynamicSlot('item',item.title),content:item.content};});
     candidate.slots=(candidate.slots||[]).filter(slot=>slot.group!=='item').concat(next);
-    if(candidate.pending){const slots=new Map(candidate.slots.map(slot=>[String(slot.id),slot])),oldIds=new Set(old.map(slot=>String(slot.id)));const refresh=items=>(items||[]).map(item=>{if(!oldIds.has(String(item.slotId||'')))return item;const slot=slots.get(String(item.slotId||''));return slot?{...item,title:slot.title,content:String(slot.content||'').trim()}:null;}).filter(Boolean);candidate.pending.items=refresh(candidate.pending.items);candidate.pending.quickRemovedItems=refresh(candidate.pending.quickRemovedItems);}
+    if(candidate.pending){const slots=new Map(candidate.slots.map(slot=>[String(slot.id),slot])),oldIds=new Set(old.map(slot=>String(slot.id)));const refresh=items=>(items||[]).map(item=>{if(!oldIds.has(String(item.slotId||'')))return item;const slot=slots.get(String(item.slotId||''));return slot?{...item,title:slot.title,content:String(slot.content||'').trim()}:null;}).filter(Boolean);pendingApply(candidate.pending,(items,removed)=>({items:refresh(items),quickRemovedItems:refresh(removed)}));}
     return{candidate,baseSnapshot:JSON.stringify(room),before:allImportantItemRawText(room),after:raw,summary:`중요 물품 전체 교체 · ${old.length}개 → ${next.length}개`};
   }
 
@@ -34504,6 +34695,30 @@ function rpcmRenderContinuityTools(overlay,room){
       catch(error){notify(error.message,'error');}
     };
     dialog.querySelector('[data-lore-guide-reset]').onclick=()=>{dialog.querySelector('[name="guide"]').value=MANUAL_LORE_GUIDE_V2;notify('기본 v2.0.3 본문을 불러왔습니다. 저장을 눌러 확정하세요.','success');};
+  }
+
+  function loreResetFor(next, how) {
+    if(how.clone) {
+      if (!Array.isArray(next.lorePacks)) next.lorePacks = [];
+      else next.lorePacks = next.lorePacks.map(pack => ({ ...pack, managedBy:'user', cards:(Array.isArray(pack.cards) ? pack.cards : []).map(card => ({ ...card, managedBy:'user', userLocked:true })) }));
+      return;
+    }
+    const selected=how.selected;
+    const clear=(fields)=>{for(const field of fields)delete next[field];};
+    if(selected.has('lore')) {next.lorePacks=[];clear(['loreBackups','_loreBudgetInfo']);}
+  }
+
+  // 방 불러오기 정규화(영역 13 몫): 자료집 묶음 목록이 배열이 아니면 빈 목록으로 맞춘다.
+  function loreNormalizeFor(room) {
+    if (!Array.isArray(room.lorePacks)) room.lorePacks = [];
+  }
+
+  // AI 기억 초안 적용·되돌리기(영역 13 몫): 자료집 묶음을 넣거나 직전 값으로 되돌린다. 다른 영역이면 아무것도 하지 않는다.
+  function loreAiMemoryPut(candidate, area, proposed) {
+    if(area==='lore')candidate.lorePacks=structuredClone(proposed.lorePacks||[]);
+  }
+  function loreAiMemoryRestore(candidate, area, previous) {
+    if(area==='lore')candidate.lorePacks=previous||[];
   }
 
   async function commitLoreMutation(room, mutate) {
@@ -35534,14 +35749,11 @@ function rpcmRenderContinuityTools(overlay,room){
         protectedNotes.push(`인물정보 “${entry.person}” 사용자 보호`);
         return false;
       });
-      candidate.knowledgeCards = (candidate.knowledgeCards || []).filter(card => !fullRebuildProtected(card));
-      candidate.personStateRecords = (candidate.personStateRecords || []).filter(card => !fullRebuildProtected(card));
+      personItemResetFor(candidate,{rebuild:{isProtected:fullRebuildProtected}});
       const text = `[[WISH_PERSON_V1]]\n${rows.map(row => JSON.stringify(row)).join('\n')}\n[[/WISH_PERSON_V1]]`;
       const draft = fullRebuildDraft(candidate,'personInfo',job,sourceTurns);
       candidate = prepareManualUpdateResult(candidate,'personInfo',draft,{ result:text }).candidate;
-      for(const card of candidate.knowledgeCards||[]){const previous=originalManualCategories.get(`${manualPersonName(card.person)}\u0000${String(card.fact||'').trim().toLocaleLowerCase('ko-KR')}`);if(previous)card.category=previous;const flags=originalAutoFlags.get(`${manualPersonName(card.person)}\u0000${String(card.fact||'').trim().toLocaleLowerCase('ko-KR')}`);if(flags)Object.assign(card,flags);}
-      candidate.knowledgeCards = [...(candidate.knowledgeCards || []),...protectedKnowledge.map(value => structuredClone(value))];
-      candidate.personStateRecords = [...(candidate.personStateRecords || []),...protectedPerson.map(value => structuredClone(value))];
+      personItemRebuildRestore(candidate,{categories:originalManualCategories,flags:originalAutoFlags,knowledge:protectedKnowledge,person:protectedPerson});
       diffs.push(fullRebuildDiff('인물정보',personStateExportText(structuredClone(room)),personStateExportText(structuredClone(candidate))));
       summary.push(`인물정보 ${normalizeKnowledgeCards(structuredClone(candidate)).filter(card => !card.archived).length + normalizePersonStateRecords(structuredClone(candidate)).filter(card => card.active).length}개 카드`);
     } else if (key === 'timeline') {
@@ -35632,8 +35844,7 @@ function rpcmRenderContinuityTools(overlay,room){
           if(!slot)return null;
           return {...item,title:slot.title,content:String(slot.content||'').trim()};
         }).filter(Boolean);
-        candidate.pending.items=refresh(candidate.pending.items);
-        candidate.pending.quickRemovedItems=refresh(candidate.pending.quickRemovedItems);
+        pendingApply(candidate.pending,(items,removed)=>({items:refresh(items),quickRemovedItems:refresh(removed)}));
       }
     }
     if (choose('logSummary')) {
@@ -35736,20 +35947,14 @@ function rpcmRenderContinuityTools(overlay,room){
       downloadText(JSON.stringify(backup,null,2),`RP_매니저_전체재구축_적용전_${new Date().toISOString().slice(0,10)}.json`);
       manualUpdateRuntime.commitLocks.set(roomKey,lock);
       const writeStartedAt=nowIso();
-      await new Promise((resolve,reject) => {
-        const tx = state.db.transaction(APP.storeName,'readwrite');
-        const store = tx.objectStore(APP.storeName);
-        const get = store.get(room.chatId);
-        get.onsuccess = () => {
-          const selectedChanged=[...selected].some(key => fullRebuildSelectedSignature(room,key) !== prepared.baseDomainSignatures?.[key]);
-          if (JSON.stringify(get.result || null) !== storedSnapshot || selectedChanged || JSON.stringify(room) !== writeBase || state.currentRoom !== room || state.routeEpoch !== commitEpoch || room.fullRebuildJob?.jobId !== job.jobId || job.stale) { traceRoomWrite(candidate,'full-rebuild','stale-rejected',room._rpcmRevision,get.result?._rpcmRevision,'',{startedAt:writeStartedAt,before:get.result||{}});tx.abort(); return; }
-          candidate._rpcmRevision=Number(get.result?._rpcmRevision||0)+1;
-          store.put(candidate);
-        };
-        get.onerror = () => tx.abort();
-        tx.oncomplete = () => {traceRoomWrite(candidate,'full-rebuild','committed',room._rpcmRevision,candidate._rpcmRevision,'',{startedAt:writeStartedAt,before:JSON.parse(storedSnapshot)||{}});resolve();};
-        tx.onabort = () => reject(new Error('IndexedDB 저장 실패 또는 다른 변경과 충돌했습니다. 선택 영역과 체크포인트는 모두 변경되지 않았습니다.'));
-        tx.onerror = () => reject(tx.error || new Error('IndexedDB 저장 실패'));
+      await roomCommitIf(room.chatId, raw => {
+        const selectedChanged=[...selected].some(key => fullRebuildSelectedSignature(room,key) !== prepared.baseDomainSignatures?.[key]);
+        if (JSON.stringify(raw || null) !== storedSnapshot || selectedChanged || JSON.stringify(room) !== writeBase || state.currentRoom !== room || state.routeEpoch !== commitEpoch || room.fullRebuildJob?.jobId !== job.jobId || job.stale) { traceRoomWrite(candidate,'full-rebuild','stale-rejected',room._rpcmRevision,raw?._rpcmRevision,'',{startedAt:writeStartedAt,before:raw||{}});return null; }
+        return candidate;
+      }, {
+        abortMessage: 'IndexedDB 저장 실패 또는 다른 변경과 충돌했습니다. 선택 영역과 체크포인트는 모두 변경되지 않았습니다.',
+        errorMessage: 'IndexedDB 저장 실패',
+        onComplete: () => {traceRoomWrite(candidate,'full-rebuild','committed',room._rpcmRevision,candidate._rpcmRevision,'',{startedAt:writeStartedAt,before:JSON.parse(storedSnapshot)||{}});}
       });
       // A successful transaction event alone is insufficient: compare the actual
       // persisted room and every selected and unselected domain before reporting success.
@@ -35779,12 +35984,14 @@ function rpcmRenderContinuityTools(overlay,room){
           if (selected.has('currentItems')) {
             const stateSlot = aiFixedSlot(room,'currentState');
             if (stateSlot) {
-              const items = Array.isArray(room.pending.items) ? room.pending.items : (room.pending.items = []);
-              const index = items.findIndex(item => item.slotId === 'currentState' && (Number(item.totalTurns || 0) === 0 || Number(item.usedTurns || 0) < Number(item.totalTurns || 0)));
-              if (index >= 0) {
-                if (String(stateSlot.content || '').trim()) items[index] = { ...items[index],title:String(stateSlot.title || '현재상태'),group:stateSlot.group || items[index].group || 'fixed',content:String(stateSlot.content || '').trim() };
-                else items.splice(index,1);
-              }
+              pendingApply(room.pending, items => {
+                const index = items.findIndex(item => item.slotId === 'currentState' && (Number(item.totalTurns || 0) === 0 || Number(item.usedTurns || 0) < Number(item.totalTurns || 0)));
+                if (index >= 0) {
+                  if (String(stateSlot.content || '').trim()) items[index] = { ...items[index],title:String(stateSlot.title || '현재상태'),group:stateSlot.group || items[index].group || 'fixed',content:String(stateSlot.content || '').trim() };
+                  else items.splice(index,1);
+                }
+                return { items };
+              });
             }
           }
           if (selected.has('logSummary')) replacePendingLogItems(room);
@@ -35969,6 +36176,32 @@ RP 원문과 사용자 확정 메모를 사실 근거로 삼는다. Crack의 미
 관계 방향, 인지 범위와 정보격차, 날짜, 미해결 조건을 보존한다. 슬롯을 줄이려고 독립 사건을 억지로 합치거나 사실을 누락하지 않는다. 저장 슬롯이 부족하면 WAIT_FOR_SLOT을 반환한다.
 중간 병합은 닫힌 최근 구간만, 전체 압축은 허용된 자동 기억만 대상으로 한다. 원본 삭제는 병합 결과 저장·조회 확인 뒤에만 진행한다.
 출력 형식과 수정 가능한 ID는 작업 패킷에 지정된 계약을 따른다. 제목은 대괄호 포함 20자, 본문은 한 문단 290~300자 이내로 작성한다.`;
+  function longTermResetFor(next, how) {
+    if(how.clone) {
+      const sourceRoom=how.clone.source;
+      // Crack summary IDs belong to the original chat. Keep user guide edits, but
+      // never transfer cursors, protected IDs or pending server mutations to another chat.
+      next.longTermMemory = { version:1, guides:structuredClone(sourceRoom.longTermMemory?.guides || {}),
+        firstStage:{autoEnabled:false,autoIntervalTurns:Number(sourceRoom.longTermMemory?.firstStage?.autoIntervalTurns)||20},
+        nativeAuto:{enabled:false},batches:[],protectedIds:[],drafts:{} };
+      return;
+    }
+    const selected=how.selected;
+    if(selected.has('longTerm')) {
+      const old=next.longTermMemory||{};
+      next.longTermMemory={guides:structuredClone(old.guides||{})};
+      longTermState(next); // Defaults disable automatic generation and application.
+    }
+  }
+  // 응답교정이 원문을 바꿨을 때 장기기억 초안을 낡음으로 표시하고 영향받은 이름을 돌려준다.
+  function longTermMarkSourceMutated(room,messageId,mutation) {
+    const affected=[],ltm=longTermState(room);
+    for(const draft of [ltm.drafts.first,ltm.drafts.externalPacket,ltm.firstStage.autoDraft,ltm.firstStage.pendingApply]){
+      if(draft&&String(draft.lastKey||draft.stamp?.lastKey||'')===String(messageId)){draft.stale=true;draft.staleReason='원문 응답이 교정되었습니다.';affected.push('장기기억');}
+      else if(markDraftSourceMutated(draft,messageId,mutation))affected.push('장기기억');
+    }
+    return affected;
+  }
   function longTermState(room) {
     if (!room.longTermMemory || typeof room.longTermMemory !== 'object') room.longTermMemory = {};
     const meta = room.longTermMemory;
@@ -37623,7 +37856,7 @@ RP 원문과 사용자 확정 메모를 사실 근거로 삼는다. Crack의 미
     const counts={...(aiMemoryRuntime.lastCounts.get(String(room.chatId))||{}),lastKey:String(turns.at(-1)?.key||'')};
     for(const area of Object.keys(AI_MEMORY_AREAS)){
       if(!config.areas[area].enabled)continue;
-      try{counts[area]=aiMemoryPending(room,area,turns).count;aiMemoryClearRangeError(config.areas[area]);}catch(error){counts[area]=null;config.areas[area].error=error.message;}
+      try{counts[area]=aiMemoryPending(room,area,turns).count;aiMemoryClearRangeError(config.areas[area]);}catch(error){counts[area]=null;const row=config.areas[area];if(row.status!=='기준점 확인 필요'||!row.error)row.error=error.message;}
     }
     aiMemoryRuntime.lastCounts.set(String(room.chatId),counts);aiMemoryRefreshStatusUi(room);
   }
@@ -38566,13 +38799,13 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       downloadText(JSON.stringify(backup,null,2),'Wish_자료압축_적용전_'+Date.now()+'.json');
       candidate.compressionLastApplied={at:nowIso(),jobId:job.jobId,changes:prepared.rows.filter(row=>prepared.selected.includes(row.ref)).map(row=>({ref:row.ref,label:row.label,action:row.op.action,reason:row.op.reason}))};delete candidate.compressionJob;
       const receiptTasks=new Set(prepared.rows.filter(row=>prepared.selected.includes(row.ref)).map(row=>JSON.parse(row.ref)[0]).map(kind=>kind==='item'?'currentItems':['knowledge','relationship','speech'].includes(kind)?'personInfo':kind==='lore'?'lore':'timeline'));for(const task of receiptTasks)await stampVerifiedResult(candidate,task,'compression',{jobId:job.jobId});
-      await new Promise((resolve,reject)=>{const tx=state.db.transaction(APP.storeName,'readwrite'),store=tx.objectStore(APP.storeName),request=store.get(room.chatId);request.onsuccess=()=>{if(JSON.stringify(request.result)!==storedSnapshot||JSON.stringify(room)!==base){tx.abort();return;}candidate._rpcmRevision=Number(request.result?._rpcmRevision||0)+1;store.put(candidate);};request.onerror=()=>tx.abort();tx.oncomplete=resolve;tx.onabort=()=>reject(new Error('다른 저장과 충돌했습니다. 다시 비교해 주세요.'));tx.onerror=()=>reject(tx.error);});
+      await roomCommitIf(room.chatId,raw=>JSON.stringify(raw)!==storedSnapshot||JSON.stringify(room)!==base?null:candidate,{abortMessage:'다른 저장과 충돌했습니다. 다시 비교해 주세요.',errorMessage:'IndexedDB 저장 실패'});
       const persisted=await readManualStoredRoom(room);if(JSON.stringify(persisted)!==JSON.stringify(candidate))throw new Error('실제 저장 결과가 압축 검토본과 다릅니다. 적용 전 백업을 확인해 주세요.');
       const verified=await finalizeStoredResultReceipts(room,persisted,[...receiptTasks],'compression');
       rpcmReplaceRoomObject(room,verified);delete room.compressionJob;rpcmRememberRoomBaseline(room);invalidateAiMemoryHistory();updateSaveStatusUi('saved');semanticClearQueries(room);queueSemanticIndexRefresh(room,'compression');
       manualUpdateRuntime.commitLocks.delete(key);release();
       let carrierError='';
-      if(room.pending){try{reconcilePendingSlotsWithCurrentSelection(room);refreshPendingLoreItems(room,room.autoRecallContextText||'');autoDetectPersonProfiles(room,room.autoRecallContextText||'');const current=storyTimelineInjectionItems(room);room.pending.items=(room.pending.items||[]).filter(row=>row.group!=='story-timeline').concat(current);await saveRoom(room);await syncPendingCarrier(room,'compression');}catch(error){carrierError=String(error?.message||error);}}
+      if(room.pending){try{reconcilePendingSlotsWithCurrentSelection(room);refreshPendingLoreItems(room,room.autoRecallContextText||'');autoDetectPersonProfiles(room,room.autoRecallContextText||'');const current=storyTimelineInjectionItems(room);pendingApply(room.pending,items=>({items:items.filter(row=>row.group!=='story-timeline').concat(current)}));await saveRoom(room);await syncPendingCarrier(room,'compression');}catch(error){carrierError=String(error?.message||error);}}
       return {count:prepared.selected.length,carrierError};
     }finally{manualUpdateRuntime.commitLocks.delete(key);release?.();compressionRuntime.busy=false;}
   }
@@ -40927,6 +41160,39 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     if(packetTurns)next.packetDraft=aiMemoryCompactPacketDraft(packet);
     return next;
   }
+  // 저장소 정리(영역 8 몫): AI 기억 초안 압축과 되돌리기 기록 자르기를 계산한다(방을 바꾸지 않는다).
+  function aiMemoryCleanupChanges(room) {
+    const part = { drafts: [], undo: null, draftBytes: 0, trimCount: 0, trimBytes: 0 }, size = value => utf8ByteLength(JSON.stringify(value));
+    const config = room?.aiMemoryAutomation;
+    if (config && typeof config === 'object') {
+      for (const [area, row] of Object.entries(config.areas || {})) {
+        if (!row?.draft) continue;
+        const next = aiMemoryCompactStoredDraft(row.draft);
+        if (next === row.draft) continue;
+        part.drafts.push({ area, next });
+        part.draftBytes += size(row.draft) - size(next);
+      }
+      if (Array.isArray(config.undo)) {
+        const next = rpcmUndoTrim(config);
+        if (next.length < config.undo.length) {
+          part.undo = next;
+          part.trimCount += config.undo.length - next.length;
+          part.trimBytes += size(config.undo) - size(next);
+        }
+      }
+    }
+    return part;
+  }
+  function aiMemoryCleanupApply(room, part) {
+    for (const { area, next } of part.drafts) room.aiMemoryAutomation.areas[area].draft = next;
+    if (part.undo) room.aiMemoryAutomation.undo = part.undo;
+  }
+  // 응답교정이 원문을 바꿨을 때 AI 기억 초안을 낡음으로 표시하고 영향받은 이름을 돌려준다.
+  function aiMemoryMarkSourceMutated(room,messageId,mutation) {
+    const affected=[];
+    for(const [area,row] of Object.entries(aiMemoryConfig(room).areas))if(markDraftSourceMutated(row.draft,messageId,mutation)){row.status='재검토 필요';affected.push(AI_MEMORY_AREAS[area]?.label||area);}
+    return affected;
+  }
   function aiMemoryHistoryRows(turns,draft) {
     const rows=aiMemoryHistoryPrefix(turns,draft);
     return draft.historyFingerprint?aiMemoryFingerprintRows(rows):rows;
@@ -41475,20 +41741,18 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     return [draft.historyPrefix,draft.historyTurns,draft.sourceTurns,draft.sourceManifest,draft.turnKeys,draft.source?.turnKeys,draft.source?.keys,draft.sourceKeys,draft.stamp?.sourceKeys].some(rows=>Array.isArray(rows)&&rows.some(row=>String(Array.isArray(row)?row[0]:row?.sourceTurnKey||row?.messageId||row?.key||row)===id)) || sourceDraftContains(draft.packetDraft,id)||sourceDraftContains(draft.stamp,id);
   }
 
+  // 초안에 낡음 표시를 찍는 공통 규칙(영역 중립). 원문에 이 메시지가 들어 있을 때만 찍고 true를 돌려준다.
+  function markDraftSourceMutated(draft,messageId,mutation) {
+    if(!sourceDraftContains(draft,messageId))return false;
+    draft.stale=true;draft.staleReason='원문 응답이 교정되었습니다. 새 원문으로 다시 검토해 주세요.';draft.sourceMutation={...mutation};
+    return true;
+  }
+
   async function invalidateRefinerSource(messageId,previousFingerprint,nextFingerprint) {
     const startedAt=Date.now(),diagnostics={totalMs:0,saveMs:0,saveQueueMs:0,saveBlockedBy:'',affected:[]};
     const room=state.currentRoom;if(!room)return diagnostics;
-    const affected=[];
-    const mark=(draft,label)=>{if(!sourceDraftContains(draft,messageId))return false;draft.stale=true;draft.staleReason='원문 응답이 교정되었습니다. 새 원문으로 다시 검토해 주세요.';draft.sourceMutation={messageId,previousFingerprint,nextFingerprint,at:nowIso()};affected.push(label);return true;};
-    for(const [area,row] of Object.entries(aiMemoryConfig(room).areas))if(mark(row.draft,AI_MEMORY_AREAS[area]?.label||area))row.status='재검토 필요';
-    for(const [task,job] of Object.entries(room.manualPendingJobs||{}))if(job.status!=='applied'&&mark(job.draft,MANUAL_UPDATE_TASKS[task]?.title||task)){job.status='stale';job.stale=true;}
-    for(const [key,draft] of manualUpdateRuntime.packets)if(key.startsWith(String(room.chatId))||draft.roomId===String(room.chatId))mark(draft,'수동 작업자료');
-    const ltm=longTermState(room);
-    for(const draft of [ltm.drafts.first,ltm.drafts.externalPacket,ltm.firstStage.autoDraft,ltm.firstStage.pendingApply]){
-      if(draft&&String(draft.lastKey||draft.stamp?.lastKey||'')===String(messageId)){draft.stale=true;draft.staleReason='원문 응답이 교정되었습니다.';affected.push('장기기억');}
-      else mark(draft,'장기기억');
-    }
-    if(mark(room.fullRebuildJob,'전체 재구축'))room.fullRebuildJob.status='stale';
+    const mutation={messageId,previousFingerprint,nextFingerprint,at:nowIso()};
+    const affected=[...aiMemoryMarkSourceMutated(room,messageId,mutation),...manualMarkSourceMutated(room,messageId,mutation),...longTermMarkSourceMutated(room,messageId,mutation)];
     diagnostics.affected=[...new Set(affected)];
     if(affected.length){noticeUpsert(room,{type:'stale',title:'응답 교정으로 초안 재검토가 필요해요',message:diagnostics.affected.join(' · ')+' · 새 원문으로 다시 만들어 주세요.',targetArea:'update',dedupeKey:`refiner:source:${messageId}`});}
     diagnostics.totalMs=Date.now()-startedAt;return diagnostics;
@@ -41525,6 +41789,43 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
         if(row&&!row.draft&&row.status!=='실패'&&row.status!=='기준점 확인 필요'){row.status='실패';row.error=String(retryError.message||retryError);}
         throw retryError;
       }
+    }
+  }
+  function aiMemoryResetFor(next, how) {
+    if(how.clone) {
+      if(next.aiMemoryAutomation){
+        next.aiMemoryAutomation={...next.aiMemoryAutomation,undo:[],areas:Object.fromEntries(Object.entries(next.aiMemoryAutomation.areas||{}).map(([area,row])=>[area,{enabled:row.enabled===true,autoApply:row.autoApply===true,interval:row.interval,applyRevision:Number(row.applyRevision)||0,cursor:'',baseline:'',appliedAt:'',draft:null,error:'',failedEnd:'',status:'방별 시작점 필요'}]))};
+      }
+      delete next.aiMemorySourceAnchors;
+      return;
+    }
+    const areas=how.areas;
+    if(next.aiMemoryAutomation&&areas.size) {
+      const config=next.aiMemoryAutomation;
+      for(const area of areas) {
+        const old=config.areas?.[area]||{};
+        config.areas||={};
+        config.areas[area]={enabled:false,autoApply:false,interval:old.interval||AI_MEMORY_AREAS[area].interval,applyRevision:Number(old.applyRevision||0)+1,cursor:'',baseline:'',appliedAt:'',error:'',failedEnd:'',lastAttemptKey:'',draft:null,status:'초기화됨 · 자동 꺼짐'};
+      }
+      config.undo=(config.undo||[]).filter(entry=>!areas.has(entry.area));
+      config.enabled=config.enabled===true&&Object.values(config.areas||{}).some(row=>row.enabled);
+    }
+    for(const area of areas)if(next.aiMemorySourceAnchors)delete next.aiMemorySourceAnchors[area];
+  }
+  // 편집창 객체 유지(영역 8 몫): 열려 있는 편집창이 쥔 aiMemoryAutomation·areas 객체를 새 값으로 갱신해 같은 참조를 유지하고, 그 객체를 next에 되돌려 넣는다. 양쪽이 모두 일반 객체일 때만 한다.
+  function aiMemoryReconcileObject(target, next) {
+    if(rpcmRoomPlain(target.aiMemoryAutomation)&&rpcmRoomPlain(next.aiMemoryAutomation)){
+      const config=target.aiMemoryAutomation,areas=config.areas||{},fresh=next.aiMemoryAutomation;
+      const nextAreas={};
+      for(const [key,row]of Object.entries(fresh.areas||{})){
+        const existing=areas[key];
+        if(rpcmRoomPlain(existing)&&rpcmRoomPlain(row)){
+          for(const field of Object.keys(existing))if(!Object.hasOwn(row,field))delete existing[field];
+          Object.assign(existing,row);nextAreas[key]=existing;
+        }else nextAreas[key]=row;
+      }
+      for(const key of Object.keys(config))if(!Object.hasOwn(fresh,key))delete config[key];
+      Object.assign(config,fresh,{areas:nextAreas});next.aiMemoryAutomation=config;
     }
   }
   async function aiMemoryGenerate(room,area,options={}) {
@@ -41670,7 +41971,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     try{
       const turns=await aiMemoryPlanningTurns(room,force),counts={...(aiMemoryRuntime.lastCounts.get(id)||{}),lastKey:String(turns.at(-1)?.key||'')};
       if(areaResetPaused(room)||state.currentRoom!==room||!aiMemoryConfig(room).enabled)return;
-      for(const area of enabled){const row=aiMemoryConfig(room).areas[area];if(!row.enabled)continue;try{counts[area]=aiMemoryPending(room,area,turns).count;aiMemoryClearRangeError(row);}catch(error){counts[area]=null;row.status='기준점 확인 필요';row.error=error.message;}}
+      for(const area of enabled){const row=aiMemoryConfig(room).areas[area];if(!row.enabled)continue;try{counts[area]=aiMemoryPending(room,area,turns).count;aiMemoryClearRangeError(row);}catch(error){counts[area]=null;if(row.status!=='기준점 확인 필요'||!row.error){row.status='기준점 확인 필요';row.error=error.message;}}} // 기준점 확인(31109)이 저장한 문구를 메모리에서만 바꾸면 메모리≠저장본이 되고 빈 저장이 반복된다
       counts.ready=Object.fromEntries(enabled.map(area=>{try{return [area,aiMemoryReadyCount(room,area,turns)];}catch(_){return [area,null];}}));
       aiMemoryRuntime.lastCounts.set(id,counts);
       aiMemoryRefreshStatusUi(room);
@@ -41678,7 +41979,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       for(const area of enabled){
         if(areaResetPaused(room)||state.currentRoom!==room||!aiMemoryConfig(room).enabled)break;
         const row=aiMemoryConfig(room).areas[area];if(!row.enabled)continue;
-        if(aiMemoryManualWaiting(room,area)){row.status='수동 결과 대기 · 자동 일시정지';continue;}
+        if(aiMemoryManualWaiting(room,area)){if(row.status!=='기준점 확인 필요')row.status='수동 결과 대기 · 자동 일시정지';continue;}
         aiMemoryClearManualPause(room,area);
         // Do not let a positive pending count clear a checkpoint verification
         // failure. One unverified area must not stall the other five areas.
@@ -41945,25 +42246,14 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
 
   function aiMemoryRebasePreview(room,area,prepared) {
     const candidate=structuredClone(room),proposed=prepared.candidate;
-    if(area==='currentState'||area==='logSummary'){
-      const id=area==='currentState'?'currentState':'logSummary',target=candidate.slots.find(s=>s.id===id),source=proposed.slots.find(s=>s.id===id);
-      if(!target||!source)throw new Error('초안의 저장 항목을 찾지 못했습니다.');
-      target.content=source.content;
-      if(area==='logSummary'){candidate.autoLogPinnedKeys=structuredClone(proposed.autoLogPinnedKeys||[]);candidate.manualLogSelectedKeys=structuredClone(proposed.manualLogSelectedKeys||[]);}
-    }else if(area==='importantItems'){
-      const live=new Map(candidate.slots.filter(s=>s.group==='item').map(s=>[String(s.id),s]));
-      const items=proposed.slots.filter(s=>s.group==='item').map(s=>live.has(String(s.id))?{...live.get(String(s.id)),title:s.title,content:s.content}:structuredClone(s));
-      candidate.slots=candidate.slots.filter(s=>s.group!=='item').concat(items);
-    }else if(area==='personInfo'){
-      candidate.knowledgeCards=structuredClone(proposed.knowledgeCards||[]);candidate.personStateRecords=structuredClone(proposed.personStateRecords||[]);candidate.personLastImportSummary=proposed.personLastImportSummary;
-    }else if(area==='lore')candidate.lorePacks=structuredClone(proposed.lorePacks||[]);
-    else if(area==='timeline')candidate.storyTimelineCards=structuredClone(proposed.storyTimelineCards||[]);
+    logStateAiMemoryPut(candidate,area,proposed);personItemAiMemoryPut(candidate,area,proposed);loreAiMemoryPut(candidate,area,proposed);
     if(candidate.pending&&['currentState','importantItems'].includes(area)){
       const slots=new Map(candidate.slots.map(s=>[String(s.id),s]));
-      for(const field of ['items','quickRemovedItems'])if(Array.isArray(candidate.pending[field]))candidate.pending[field]=candidate.pending[field].map(item=>{
+      const refresh=items=>items.map(item=>{
         const slot=slots.get(String(item.slotId||''));
         return slot&&(area==='currentState'?slot.id==='currentState':slot.group==='item')?{...item,title:slot.title,content:String(slot.content||'').trim()}:item;
       });
+      pendingApply(candidate.pending,(items,removed)=>({...(Array.isArray(candidate.pending.items)&&{items:refresh(items)}),...(Array.isArray(candidate.pending.quickRemovedItems)&&{quickRemovedItems:refresh(removed)})}));
     }
     // Preserve the latest retention counters and unrelated work while refreshing
     // the reviewed content. The carrier is synchronized after the local commit.
@@ -42005,7 +42295,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     if(state.saveStatus==='error')throw new Error('로컬 저장에 실패한 편집이 있습니다. 저장을 다시 완료해 주세요.');
     let stored=await readManualStoredRoom(room);
     if(!stored)throw new Error('현재 방의 저장본을 찾지 못했습니다.');
-    if(aiMemoryComparableSnapshot(aiMemoryAreaSnapshot(stored,area),area)!==aiMemoryComparableSnapshot(aiMemoryAreaSnapshot(room,area),area))throw new Error('적용할 영역의 기억이 다른 저장본에서 변경됐습니다. 새 저장본과 다시 비교해 주세요.');
+    if(area&&aiMemoryComparableSnapshot(aiMemoryAreaSnapshot(stored,area),area)!==aiMemoryComparableSnapshot(aiMemoryAreaSnapshot(room,area),area))throw new Error('적용할 영역의 기억이 다른 저장본에서 변경됐습니다. 새 저장본과 다시 비교해 주세요.');
     // UI normalizers and polling can add unsaved metadata at the same revision.
     // Persist those through the existing revision-protected queue before committing.
     if(JSON.stringify(stored)!==JSON.stringify(room)){
@@ -42088,17 +42378,12 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     if(waits.some(wait=>wait.job.status==='verifying'))throw new Error('저장 완료 확인이 필요한 수동 결과가 있습니다. 수동 업데이트의 적용 누락 점검·결과 검토부터 완료해 주세요.');
     const labels=waits.map(wait=>wait.label).join(' · ');
     if(!confirm(`${labels} 수동 결과 대기를 백업한 뒤 취소할까요?\n결과를 적용할 계획이면 먼저 수동 업데이트에서 검토·적용하세요.\n저장된 기억·수동 체크포인트·AI 시작점·자동 반영 설정은 유지합니다.${waits.some(wait=>wait.task==='integrated')?'\n통합 대기 취소는 해당 통합 작업 전체에 적용됩니다.':''}`))return false;
-    const key=String(room.chatId),priorJobs=room.manualPendingJobs,priorIntegrated=room.manualIntegratedJob,backupRoom=structuredClone(room);
+    const key=String(room.chatId),priorIntegrated=room.manualIntegratedJob,backupRoom=structuredClone(room);
     for(const wait of waits)if(wait.task!=='integrated'&&wait.job.draft){const cached=manualResultDraftCache(room,wait.task,wait.job.draft);if(cached)backupRoom.manualPendingJobs[wait.task].resultInputs=cached;}
     downloadText(JSON.stringify({_rpContextManagerBackup:true,version:APP.version,exportedAt:nowIso(),rooms:[backupRoom],characterLibraries:[],integratedResult:priorIntegrated?integratedRuntime.importDrafts.get(priorIntegrated.jobId)||'':''},null,2),'RP_수동대기_해제전_백업_'+Date.now()+'.json','application/json');
     manualUpdateRuntime.commits.add(key);
     try{
-      for(const wait of waits){
-        if(wait.task==='integrated')delete room.manualIntegratedJob;
-        else room.manualPendingJobs={...room.manualPendingJobs,[wait.task]:{...wait.job,status:'cancelled',draft:null,cancelledAt:nowIso()}};
-      }
-      try{await saveRoom(room);}catch(error){if(priorJobs===undefined)delete room.manualPendingJobs;else room.manualPendingJobs=priorJobs;if(priorIntegrated===undefined)delete room.manualIntegratedJob;else room.manualIntegratedJob=priorIntegrated;throw error;}
-      for(const wait of waits){if(wait.task==='integrated')integratedRuntime.importDrafts.delete(wait.job.jobId);else manualUpdateRuntime.packets.delete(manualPacketKey(room,wait.task));}
+      await manualCancelWaits(room,waits);
       for(const key of Object.keys(AI_MEMORY_AREAS))aiMemoryClearManualPause(room,key);
       aiMemoryRefreshStatusUi(room);return true;
     }finally{manualUpdateRuntime.commits.delete(key);}
@@ -42185,7 +42470,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       if(!noChange)await stampVerifiedResult(candidate,AI_MEMORY_AREAS[area].manual,'ai-memory',source);
       timer.begin('idbWrite','저장 중…');
       const writeStartedAt=nowIso();
-      await new Promise((resolve,reject)=>{const tx=state.db.transaction(APP.storeName,'readwrite'),store=tx.objectStore(APP.storeName),request=store.get(room.chatId);let conflictReason='';request.onsuccess=()=>{try{assertPermission();}catch(error){conflictReason=error.message;tx.abort();return;}let persisted;try{persisted=wishLocalStorageRecord(request.result||null);}catch(error){conflictReason='저장본 복사 실패: '+error.message;tx.abort();return;}if(noChangeAutomatic&&(!persisted||!aiMemoryNoChangeStoredPermission(persisted,area,draft))){conflictReason='다른 탭에서 자동 검토 설정 또는 초안·기준점이 변경됐습니다.';tx.abort();return;}if(automatic&&(!aiMemoryPolicyMatches(persisted,area,draft)||!aiMemorySameDraft(aiMemoryConfig(persisted).areas[area].draft,draft)||aiMemoryConfig(persisted).areas[area].draft?.stale)){conflictReason='다른 탭에서 자동 반영 설정 또는 초안이 변경됐습니다.';tx.abort();return;}if(JSON.stringify(room)!==prepared.baseSnapshot){conflictReason='현재 화면 데이터가 검토 뒤 다시 바뀌었습니다.';traceRoomWrite(candidate,'ai-memory:'+area,'stale-rejected',room._rpcmRevision,persisted?._rpcmRevision,'',{startedAt:writeStartedAt,before:persisted||{}});tx.abort();return;}if(JSON.stringify(persisted)!==storedSnapshot){const base=JSON.parse(storedSnapshot),sameArea=aiMemoryComparableSnapshot(aiMemoryAreaSnapshot(persisted,area),area)===aiMemoryComparableSnapshot(aiMemoryAreaSnapshot(base,area),area);if(!sameArea){conflictReason='적용하려는 기억 영역이 다른 저장 작업에서 변경됐습니다.';traceRoomWrite(candidate,'ai-memory:'+area,'stale-rejected',room._rpcmRevision,persisted?._rpcmRevision,'',{startedAt:writeStartedAt,before:persisted||{}});tx.abort();return;}const conflicts=[],merged=rpcmThreeWayNode(true,base,true,candidate,true,persisted,'',conflicts).value;if(conflicts.length){conflictReason=`동시에 수정된 항목이 있습니다: ${conflicts.slice(0,4).join(', ')}`;traceRoomWrite(candidate,'ai-memory:'+area,'stale-rejected',room._rpcmRevision,persisted?._rpcmRevision,'',{startedAt:writeStartedAt,before:persisted||{}});tx.abort();return;}rpcmReplaceRoomObject(candidate,merged);traceRoomWrite(candidate,'ai-memory:'+area,'stale-rebased',room._rpcmRevision,persisted?._rpcmRevision,'',{startedAt:writeStartedAt,before:persisted||{},after:candidate});}candidate._rpcmRevision=Number(persisted?._rpcmRevision||0)+1;candidate.updatedAt=nowIso();store.put(candidate);};request.onerror=()=>tx.abort();tx.oncomplete=()=>{traceRoomWrite(candidate,'ai-memory:'+area,'committed',room._rpcmRevision,candidate._rpcmRevision,'',{startedAt:writeStartedAt,before:JSON.parse(storedSnapshot)||{}});resolve();};tx.onabort=()=>reject(new Error(conflictReason||'IndexedDB 저장 실패 · 어느 항목도 적용되지 않았습니다.'));tx.onerror=()=>reject(tx.error||new Error('저장 실패'));});
+      await roomCommitIf(room.chatId,(raw,abort)=>{try{assertPermission();}catch(error){return abort(error.message);}let persisted;try{persisted=wishLocalStorageRecord(raw||null);}catch(error){return abort('저장본 복사 실패: '+error.message);}if(noChangeAutomatic&&(!persisted||!aiMemoryNoChangeStoredPermission(persisted,area,draft)))return abort('다른 탭에서 자동 검토 설정 또는 초안·기준점이 변경됐습니다.');if(automatic&&(!aiMemoryPolicyMatches(persisted,area,draft)||!aiMemorySameDraft(aiMemoryConfig(persisted).areas[area].draft,draft)||aiMemoryConfig(persisted).areas[area].draft?.stale))return abort('다른 탭에서 자동 반영 설정 또는 초안이 변경됐습니다.');if(JSON.stringify(room)!==prepared.baseSnapshot){traceRoomWrite(candidate,'ai-memory:'+area,'stale-rejected',room._rpcmRevision,persisted?._rpcmRevision,'',{startedAt:writeStartedAt,before:persisted||{}});return abort('현재 화면 데이터가 검토 뒤 다시 바뀌었습니다.');}if(JSON.stringify(persisted)!==storedSnapshot){const base=JSON.parse(storedSnapshot),sameArea=aiMemoryComparableSnapshot(aiMemoryAreaSnapshot(persisted,area),area)===aiMemoryComparableSnapshot(aiMemoryAreaSnapshot(base,area),area);if(!sameArea){traceRoomWrite(candidate,'ai-memory:'+area,'stale-rejected',room._rpcmRevision,persisted?._rpcmRevision,'',{startedAt:writeStartedAt,before:persisted||{}});return abort('적용하려는 기억 영역이 다른 저장 작업에서 변경됐습니다.');}const conflicts=[],merged=rpcmThreeWayNode(true,base,true,candidate,true,persisted,'',conflicts).value;if(conflicts.length){traceRoomWrite(candidate,'ai-memory:'+area,'stale-rejected',room._rpcmRevision,persisted?._rpcmRevision,'',{startedAt:writeStartedAt,before:persisted||{}});return abort(`동시에 수정된 항목이 있습니다: ${conflicts.slice(0,4).join(', ')}`);}rpcmReplaceRoomObject(candidate,merged);traceRoomWrite(candidate,'ai-memory:'+area,'stale-rebased',room._rpcmRevision,persisted?._rpcmRevision,'',{startedAt:writeStartedAt,before:persisted||{},after:candidate});}return candidate;},{touch:true,abortMessage:'IndexedDB 저장 실패 · 어느 항목도 적용되지 않았습니다.',errorMessage:'저장 실패',onComplete:()=>{traceRoomWrite(candidate,'ai-memory:'+area,'committed',room._rpcmRevision,candidate._rpcmRevision,'',{startedAt:writeStartedAt,before:JSON.parse(storedSnapshot)||{}});}});
       timer.begin('readback','저장 확인 중…');
       const verifiedAi=await readManualStoredRoom(room);
       if(!verifiedAi||aiMemoryAreaSnapshot(verifiedAi,area)!==aiMemoryAreaSnapshot(candidate,area)||aiMemoryConfig(verifiedAi).areas[area].cursor!==draft.endKey)
@@ -42448,23 +42733,16 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     const entry=config.undo[index];
     if(!await rpcmAfterMatches(aiMemoryAreaSnapshot(room,area),entry))throw new Error('AI apply was followed by a manual edit. Undo is blocked to protect it.');
     if(!confirm(`${AI_MEMORY_AREAS[area].label}의 직전 AI 적용 내용과 AI 기준점을 되돌릴까요? 현재 저장본의 이후 수동 편집은 덮어쓸 수 있습니다.`))return;
+    const stored=await aiMemorySettleReviewedSave(room,area);
     const undoBase=JSON.stringify(room);
-    const stored=await readManualStoredRoom(room);
-    if(JSON.stringify(stored)!==JSON.stringify(room))throw new Error('저장본이 바뀌었습니다. 다시 열어 확인해 주세요.');
-    const candidate=structuredClone(room),slots=candidate.slots||[],previous=structuredClone(entry.previous);
-    if(area==='currentState'){const i=slots.findIndex(slot=>slot.id==='currentState');if(i>=0&&previous)slots[i]=previous;}
-    else if(area==='importantItems')candidate.slots=slots.filter(slot=>slot.group!=='item').concat(previous||[]);
-    else if(area==='logSummary'){
-      const i=slots.findIndex(slot=>slot.id==='logSummary');if(i>=0&&previous?.slot)slots[i]=previous.slot;
-      candidate.autoLogPinnedKeys=previous?.pinned||[];candidate.manualLogSelectedKeys=previous?.selected||[];
-    }else if(area==='personInfo'){candidate.knowledgeCards=previous?.knowledge||[];candidate.personStateRecords=previous?.records||[];}
-    else if(area==='lore')candidate.lorePacks=previous||[];
-    else if(area==='timeline'){candidate.storyTimelineCards=previous?.cards||[];candidate.storyTimelineLastReviewedMessageId=previous?.reviewed||'';}
+    if(JSON.stringify(aiMemoryConfig(room).undo[index])!==JSON.stringify(entry))throw new Error('되돌리기 기록이 바뀌었습니다. 다시 열어 확인해 주세요.'); // settle이 다른 탭 저장분을 합치면 index가 낡을 수 있다
+    const candidate=structuredClone(room),previous=structuredClone(entry.previous);
+    logStateAiMemoryRestore(candidate,area,previous);personItemAiMemoryRestore(candidate,area,previous);loreAiMemoryRestore(candidate,area,previous);
     const target=aiMemoryConfig(candidate).areas[area];target.cursor=entry.cursor;target.baseline=entry.baseline;target.appliedAt=entry.appliedAt;target.lastAppliedStart=entry.lastAppliedStart;target.lastAppliedEnd=entry.lastAppliedEnd;target.lastAttemptKey=entry.lastAttemptKey||'';target.failedEnd='';candidate.aiMemorySourceAnchors||={};if(entry.sourceAnchor)candidate.aiMemorySourceAnchors[area]=structuredClone(entry.sourceAnchor);else delete candidate.aiMemorySourceAnchors[area];target.status='되돌림';target.draft=null;
     candidate.aiMemoryAutomation.undo.splice(index,1);candidate.updatedAt=nowIso();
     await stampVerifiedResult(candidate,AI_MEMORY_AREAS[area].manual,'ai-memory-undo');
     const writeStartedAt=nowIso();
-    await new Promise((resolve,reject)=>{const tx=state.db.transaction(APP.storeName,'readwrite'),store=tx.objectStore(APP.storeName),request=store.get(room.chatId);request.onsuccess=()=>{if(JSON.stringify(request.result||null)!==JSON.stringify(stored)||JSON.stringify(room)!==undoBase){traceRoomWrite(candidate,'ai-memory-undo:'+area,'stale-rejected',room._rpcmRevision,request.result?._rpcmRevision,'',{startedAt:writeStartedAt,before:request.result||{}});tx.abort();return;}candidate._rpcmRevision=Number(request.result?._rpcmRevision||0)+1;store.put(candidate);};request.onerror=()=>tx.abort();tx.oncomplete=()=>{traceRoomWrite(candidate,'ai-memory-undo:'+area,'committed',room._rpcmRevision,candidate._rpcmRevision,'',{startedAt:writeStartedAt,before:stored});resolve();};tx.onabort=()=>reject(new Error('저장본 변경 또는 IndexedDB 실패 · 되돌리지 않았습니다.'));});
+    await roomCommitIf(room.chatId,raw=>{if(JSON.stringify(raw||null)!==JSON.stringify(stored)||JSON.stringify(room)!==undoBase){traceRoomWrite(candidate,'ai-memory-undo:'+area,'stale-rejected',room._rpcmRevision,raw?._rpcmRevision,'',{startedAt:writeStartedAt,before:raw||{}});return null;}return candidate;},{abortMessage:'저장본 변경 또는 IndexedDB 실패 · 되돌리지 않았습니다.',onComplete:()=>{traceRoomWrite(candidate,'ai-memory-undo:'+area,'committed',room._rpcmRevision,candidate._rpcmRevision,'',{startedAt:writeStartedAt,before:stored});}});
     const verifiedUndo=await readManualStoredRoom(room);
     if(!verifiedUndo||aiMemoryAreaSnapshot(verifiedUndo,area)!==aiMemoryAreaSnapshot(candidate,area))throw new Error('되돌린 결과를 IndexedDB에서 확인하지 못했습니다.');
     const finalizedUndo=await finalizeStoredResultReceipts(room,verifiedUndo,[AI_MEMORY_AREAS[area].manual],'ai-memory-undo:'+area);
@@ -42555,6 +42833,8 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
   const RPCM_RESPONSE_REFINER_SETTINGS_KEY = 'wish-rp-core-response-refiner-settings-v3';
   function rpcmResponseRefinerDisplayPrefs() {
     try {
+      const shown=window.__WISH_RP_MANAGER_REFINER__?.displayPreferences?.();
+      if(shown)return {showButton:shown.showButton!==false,showBadge:shown.showBadge!==false};
       const raw=GM_getValue(RPCM_RESPONSE_REFINER_SETTINGS_KEY,'');
       const saved=raw?JSON.parse(raw):{};
       return {showButton:saved.showButton!==false,showBadge:saved.showBadge!==false};
@@ -42563,11 +42843,13 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
   function rpcmSetResponseRefinerDisplayPref(field,value) {
     if(!['showButton','showBadge'].includes(field))return false;
     try {
+      const refiner=window.__WISH_RP_MANAGER_REFINER__;
+      if(typeof refiner?.setDisplayPreference==='function'){refiner.setDisplayPreference(field,!!value);return true;} // 교정 쪽이 저장한다
+      // 교정이 아직 뜨지 않았을 때의 대비(의도된 잔여): 설정 키에 직접 쓴다.
       const raw=GM_getValue(RPCM_RESPONSE_REFINER_SETTINGS_KEY,'');
       const saved=raw?JSON.parse(raw):{};
       saved[field]=!!value;
       GM_setValue(RPCM_RESPONSE_REFINER_SETTINGS_KEY,JSON.stringify(saved));
-      window.__WISH_RP_MANAGER_REFINER__?.setDisplayPreference?.(field,!!value);
       return true;
     } catch (_) { return false; }
   }
@@ -43774,7 +44056,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
           try {
             room.slots=room.slots.filter(x=>x.id!==slot.id);attemptedSlots=rpcmRoomClone(room.slots);
             if (activeInPending) {
-              room.pending.items = room.pending.items.filter(i => i.slotId !== slot.id);
+              pendingApply(room.pending, items => ({ items: items.filter(i => i.slotId !== slot.id) }));
               attemptedPending=rpcmRoomClone(room.pending);await syncPendingCarrier(room,'delete-slot');carrierApplied=true;
             }
             if (slot.group === 'extra' && !room.slots.some(x => x.group === 'extra')) room.slots.push(makeDynamicSlot('extra', '기타'));
@@ -44540,7 +44822,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       room.storyTimelineInjectionEnabled = desired;
       try {
         // 전체 ON은 사용자의 명시적인 재활성화이므로, 이 주입 세션에서 간편 관리로 뺀 타임라인도 다시 켭니다.
-        if (desired && room.pending) room.pending.quickRemovedItems = quickRemovedPendingItems(room.pending).filter(item => !isStoryTimelinePendingItem(item));
+        if (desired) pendingApply(room.pending, (items, removed) => ({ quickRemovedItems: removed.filter(item => !isStoryTimelinePendingItem(item)) }));
         const result = room.pending ? await rebuildPendingStoryTimelineItem(room, 'story-timeline-master-toggle') : null;
         await saveRoom(room);
         if (desired) notify(room.pending && result?.synced ? '타임라인 주입을 켜고 현재 carrier에 즉시 반영했습니다.' : '타임라인 주입을 켰습니다. 다음 주입부터 포함됩니다.', 'success', 4300);
@@ -44548,7 +44830,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
         renderModalIfOpen();
       } catch (e) {
         room.storyTimelineInjectionEnabled = previous;
-        if (room.pending && previousRemoved) room.pending.quickRemovedItems = previousRemoved;
+        if (previousRemoved) pendingApply(room.pending, () => ({ quickRemovedItems: previousRemoved }));
         notify(`타임라인 주입 설정 변경 실패: ${e.message}`, 'error', 6500);
         renderModalIfOpen();
       }
@@ -44736,7 +45018,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
           try{await syncPendingCarrier(room,'character-unchecked-auto-policy-rollback');}
           catch(failure){
             rollbackError=failure;
-            if(room.pending){room.pending.verified=false;room.pending.policyRollbackError=String(failure.message||failure);savePendingBackup(room.chatId,room.pending);}
+            if(room.pending)pendingMarkUnverified(room,room.pending,{policyRollbackError:String(failure.message||failure)});
           }
         }
         try{await saveRoom(room);}catch(failure){rollbackError ||= failure;}
@@ -44907,7 +45189,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
         // 직접 해제(0턴) 슬롯은 carrier 동기화 도중 자동 복원되므로 먼저 목록에서 제외합니다.
         room.slots = room.slots.filter(slot => !(slot.group === 'item' && ids.has(String(slot.id))));
         if (active.length) {
-          room.pending.items = room.pending.items.filter(item => !ids.has(String(item.slotId)));
+          pendingApply(room.pending, items => ({ items: items.filter(item => !ids.has(String(item.slotId))) }));
           await syncPendingCarrier(room, 'delete-selected-items');
           carrierApplied = true;
         }
@@ -44917,7 +45199,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       } catch (error) {
         if (!carrierApplied) {
           room.slots = originalSlots;
-          if (originalPending && room.pending) room.pending.items = originalPending;
+          if (originalPending) pendingApply(room.pending, () => ({ items: originalPending }));
         }
         notify(`선택 삭제 실패: ${error.message}`, 'error', 6500);
       }
@@ -45508,7 +45790,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     if (!room) return;
     try {
       const backup = loadPendingBackup(room.chatId);
-      if(backup?.stopRequested){rpcmRememberCarrierCleanup(room,room.pending);rpcmRememberCarrierCleanup(room,backup);room.pending=null;room.carrierStopRequested=true;room.carrierRevision=rpcmCarrierRevision(room)+1;await rpcmDrainCarrierCleanup(room);return;}
+      if(backup?.stopRequested){pendingStop(room,backup);await rpcmDrainCarrierCleanup(room);return;}
       if(backup?.cleanupCarriers?.length)rpcmRememberCarrierCleanup(room,backup);
       if(room.pending)return;
       if (!backup?.messageId || !backup?.originalText) return;
@@ -45815,7 +46097,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     if(control?.cancelled)throw rpcmHistoryUserAbort();const token=await rpcmHistoryAuthToken();if(control?.cancelled)throw rpcmHistoryUserAbort();
     return await new Promise((resolve,reject)=>{
       let settled=false,off=()=>{};const finish=(fn,value)=>{if(settled)return;settled=true;off();fn(value);};
-      const handle=GM_xmlhttpRequest({method:'GET',url,nocache:true,headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json',Accept:'application/json, text/plain, */*',platform:'web','wrtn-locale':'ko-KR'},timeout:RPCM_CORE_PORT.requestTimeoutMs,onload:res=>{let parsed=null;try{parsed=res.responseText?JSON.parse(res.responseText):null;}catch{}if(res.status>=200&&res.status<300)finish(resolve,parsed??{ok:true});else{const detail=parsed?.message||parsed?.error||String(res.responseText||'').slice(0,250),retryAfter=rpcmRetryAfterMs(res.responseHeaders);finish(reject,rpcmHistoryError(`API 오류 ${res.status}${detail?`: ${detail}`:''}`,res.status,retryAfter));}},ontimeout:()=>finish(reject,rpcmHistoryError(`API 요청 시간 초과 (${Math.round(RPCM_CORE_PORT.requestTimeoutMs/1000)}초)`,408)),onerror:()=>finish(reject,Object.assign(rpcmHistoryError('네트워크 오류',0),{code:'CRACK_NETWORK'})),onabort:()=>finish(reject,rpcmHistoryUserAbort())});
+      const handle=GM_xmlhttpRequest({method:'GET',url:rpcmFreshReadUrl(url),nocache:true,headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json',Accept:'application/json, text/plain, */*',platform:'web','wrtn-locale':'ko-KR'},timeout:RPCM_CORE_PORT.requestTimeoutMs,onload:res=>{let parsed=null;try{parsed=res.responseText?JSON.parse(res.responseText):null;}catch{}if(res.status>=200&&res.status<300)finish(resolve,parsed??{ok:true});else{const detail=parsed?.message||parsed?.error||String(res.responseText||'').slice(0,250),retryAfter=rpcmRetryAfterMs(res.responseHeaders);finish(reject,rpcmHistoryError(`API 오류 ${res.status}${detail?`: ${detail}`:''}`,res.status,retryAfter));}},ontimeout:()=>finish(reject,rpcmHistoryError(`API 요청 시간 초과 (${Math.round(RPCM_CORE_PORT.requestTimeoutMs/1000)}초)`,408)),onerror:()=>finish(reject,Object.assign(rpcmHistoryError('네트워크 오류',0),{code:'CRACK_NETWORK'})),onabort:()=>finish(reject,rpcmHistoryUserAbort())});
       off=typeof control?.onAbort==='function'?control.onAbort(()=>{try{handle?.abort?.();}catch{}finish(reject,rpcmHistoryUserAbort());}):()=>{};
     });
   }
@@ -47548,7 +47830,7 @@ A correction requires a supported contradiction, a materially relevant persisten
     return new Promise((resolve, reject) => {
       GM_xmlhttpRequest({
         method: options.method || 'GET',
-        url,
+        url:rpcmFreshReadUrl(url,options.method||'GET'),
         headers: options.headers || {},
         data: options.body,
         timeout: options.timeout || 90000,
