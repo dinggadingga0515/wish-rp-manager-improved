@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         🪽위시 RP Manager(키메라 버전)
 // @namespace    local.rp.context.manager
-// @version      0.18.4.67
+// @version      0.18.4.68
 // @description  [키메라 버전] 장기 RP의 현재상태·날짜로그·인물·타임라인·자료집을 관리하고, 검수형 AI 생성·컨텍스트 주입·통합 백업·기존 백업 이사를 지원합니다.
 // @author       딩가딩가
 // @license      All Rights Reserved
@@ -108,11 +108,10 @@ function rpcmReadUrl(url,host){
   const prefix=target==='crack-api.wrtn.ai'?'/crack-gen/v3/chats/':'/character-chat/v3/chats/';
   return 'https://'+target+prefix+encodeURIComponent(route.chatId)+'/messages'+(route.messageId?'/'+encodeURIComponent(route.messageId):'')+route.url.search;
 }
-// Stay(WebKit) may reuse a cached GET even with nocache; only the wire URL changes, validation keeps the original URL.
+// WebKit(Stay, iOS Safari Tampermonkey) may reuse a cached GET even with nocache, so every message read gets a fresh URL.
+// Only the wire URL changes; validation keeps the original URL.
 function rpcmFreshReadUrl(url,method='GET'){
   if(String(method).toUpperCase()!=='GET'||!rpcmReadRoute(url))return url;
-  let handler='';try{handler=String(GM_info?.scriptHandler||'').toLowerCase();}catch(_){}
-  if(handler!=='stay')return url;
   const fresh=new URL(String(url));fresh.searchParams.set('_wish_read',Math.random().toString(36).slice(2));return fresh.href;
 }
 function rpcmReadValidate(url,data){
@@ -189,7 +188,7 @@ const wrpmStartup=(()=>{
       host=document.createElement('div');host.id='wish-rpcm-startup-status';
       const root=host.attachShadow({mode:'open'}),style=document.createElement('style'),card=document.createElement('section'),title=document.createElement('strong'),text=document.createElement('span'),close=document.createElement('button');
       style.textContent=':host{all:initial}section{box-sizing:border-box;width:280px;border:1px solid #a8afc0;border-radius:12px;background:#202638;color:#f1f3f8;padding:12px;font:13px/1.5 system-ui;box-shadow:0 4px 20px #0005}strong,span{display:block}span{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:5px}button{font:inherit;margin-top:8px;padding:5px 9px;border:1px solid #a8afc0;border-radius:6px;background:#343c51;color:#fff;cursor:pointer}';
-      title.textContent='WISH 0.18.4.67 · 키메라 버전 실행 상태';text.setAttribute('role','status');text.setAttribute('aria-live','polite');close.type='button';close.textContent='닫기';close.onclick=()=>{dismissed=true;host?.remove();host=null;stop();};
+      title.textContent='WISH 0.18.4.68 · 키메라 버전 실행 상태';text.setAttribute('role','status');text.setAttribute('aria-live','polite');close.type='button';close.textContent='닫기';close.onclick=()=>{dismissed=true;host?.remove();host=null;stop();};
       card.append(title,text,close);root.append(style,card);document.documentElement.append(host);
       for(const [k,v]of Object.entries({position:'fixed',right:'16px',top:'200px','z-index':'2147483647',display:'block',visibility:'visible',opacity:'1',width:'280px',height:'auto'}))host.style.setProperty(k,v,'important');
     }
@@ -1204,13 +1203,13 @@ const wrpmFullBackupV2 = (() => {
   // 버전별 키를 쓰면 구버전과 신버전이 동시에 설치됐을 때 둘 다 실행될 수 있습니다.
   // 모든 버전이 공유하는 고정 키로 중복 실행을 막습니다.
   if(window.__WISH_RP_MANAGER_LOADED__){wrpmStartup.status('duplicate','다른 RP Manager가 실행 중입니다. 버전: '+String(window.__WISH_RP_MANAGER_LOADED__.version||'알 수 없음'));return;}
-  window.__WISH_RP_MANAGER_LOADED__ = { version: '0.18.4.67(키메라 버전)', loadedAt: Date.now() };
+  window.__WISH_RP_MANAGER_LOADED__ = { version: '0.18.4.68(키메라 버전)', loadedAt: Date.now() };
   // 같은 페이지에 남아 있는 v0.8.10 복사본이 뒤늦게 시작되는 경우도 차단합니다.
   window.__RP_MANAGER_0810_LOADED__ = true;
 
   const APP = {
     name: '🪽위시 RP Manager(키메라 버전)',
-    version: '0.18.4.67',
+    version: '0.18.4.68',
     releaseStage: '키메라 버전',
     buildLabel: '',
     dbName: 'RPContextManagerDB',
@@ -18175,10 +18174,12 @@ ${dialogueText}`;
     const url=`https://crack-api.wrtn.ai/crack-gen/v3/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}`;
     try{const data=await apiRequest('GET',url,undefined,readOptions);return data?.data||data;}
     catch(primary){
-      if(rpcmReadMustStop(primary))throw primary;
+      // iOS 제보: 단건 응답 모양이 어긋나도 목록 조회는 통과했다. 같은 방 목록의 같은 ID로만 본문을 확인한다.
+      const shapeMismatch=primary?.code==='RPCM_INVALID_READ_RESPONSE';
+      if(rpcmReadMustStop(primary)&&!shapeMismatch)throw primary;
       // A 404 from either host counts even when the other host (retired contents-api answers 503) failed.
       const notFound=rpcmNetStatus(primary)===404||rpcmNetStatus(primary.primaryFailure)===404;
-      if(!rpcmReadCanFallback(primary)&&!notFound)throw primary;
+      if(!rpcmReadCanFallback(primary)&&!notFound&&!shapeMismatch)throw primary;
       try{const recent=await fetchRecentMessages(chatId,50,readOptions),message=recent.find(row=>String(messageIdOf(row))===String(messageId));if(message)return message;if(notFound)return null;throw primary;}
       catch(secondary){if(secondary===primary)throw primary;if(rpcmReadMustStop(secondary))throw secondary;const error=rpcmNetError(secondary.message,{status:rpcmNetStatus(secondary),code:secondary.code,url,cause:secondary});error.primaryFailure=primary;error.failures=[primary,secondary];throw error;}
     }
@@ -22208,7 +22209,7 @@ ${dialogueText}`;
   function rpcmCarrierStopped(room) { return room?.carrierStopRequested === true; }
   function rpcmCarrierIssue(room,step,error,messageId='') {
     let cause=error;for(let i=0;i<4&&cause?.cause;i++)cause=cause.cause;
-    const detail={messageId:String(messageId||''),httpStatus:rpcmNetStatus(cause),method:cause?.diagnostic?.method||'',host:cause?.diagnostic?.host||'',errorCode:String(cause?.code||error?.code||''),timing:error?.carrierTiming||error?.cause?.carrierTiming||null,reason:String(error?.message||error).replace(/<[^>]*>/g,'').slice(0,160)};
+    const detail={messageId:String(messageId||''),httpStatus:rpcmNetStatus(cause),method:cause?.diagnostic?.method||'',host:cause?.diagnostic?.host||'',errorCode:String(cause?.code||error?.code||''),timing:error?.carrierTiming||error?.cause?.carrierTiming||null,reason:String(error?.message||error).replace(/<[^>]*>/g,'').slice(0,160),cause:cause===error?'':String(cause?.message||cause).replace(/<[^>]*>/g,'').slice(0,160)};
     const key=JSON.stringify([room?.chatId,step,detail]);
     const seen=(rpcmCarrierIssue.seen ||= new Set());if(seen.has(key))return;
     seen.add(key);if(seen.size>80)seen.delete(seen.values().next().value);
