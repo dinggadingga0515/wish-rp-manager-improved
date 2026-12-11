@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         🪽위시 RP Manager(키메라 버전)
 // @namespace    local.rp.context.manager
-// @version      0.18.4.68
+// @version      0.18.4.73
 // @description  [키메라 버전] 장기 RP의 현재상태·날짜로그·인물·타임라인·자료집을 관리하고, 검수형 AI 생성·컨텍스트 주입·통합 백업·기존 백업 이사를 지원합니다.
 // @author       딩가딩가
 // @license      All Rights Reserved
@@ -188,7 +188,7 @@ const wrpmStartup=(()=>{
       host=document.createElement('div');host.id='wish-rpcm-startup-status';
       const root=host.attachShadow({mode:'open'}),style=document.createElement('style'),card=document.createElement('section'),title=document.createElement('strong'),text=document.createElement('span'),close=document.createElement('button');
       style.textContent=':host{all:initial}section{box-sizing:border-box;width:280px;border:1px solid #a8afc0;border-radius:12px;background:#202638;color:#f1f3f8;padding:12px;font:13px/1.5 system-ui;box-shadow:0 4px 20px #0005}strong,span{display:block}span{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:5px}button{font:inherit;margin-top:8px;padding:5px 9px;border:1px solid #a8afc0;border-radius:6px;background:#343c51;color:#fff;cursor:pointer}';
-      title.textContent='WISH 0.18.4.68 · 키메라 버전 실행 상태';text.setAttribute('role','status');text.setAttribute('aria-live','polite');close.type='button';close.textContent='닫기';close.onclick=()=>{dismissed=true;host?.remove();host=null;stop();};
+      title.textContent='WISH 0.18.4.73 · 키메라 버전 실행 상태';text.setAttribute('role','status');text.setAttribute('aria-live','polite');close.type='button';close.textContent='닫기';close.onclick=()=>{dismissed=true;host?.remove();host=null;stop();};
       card.append(title,text,close);root.append(style,card);document.documentElement.append(host);
       for(const [k,v]of Object.entries({position:'fixed',right:'16px',top:'200px','z-index':'2147483647',display:'block',visibility:'visible',opacity:'1',width:'280px',height:'auto'}))host.style.setProperty(k,v,'important');
     }
@@ -1203,13 +1203,13 @@ const wrpmFullBackupV2 = (() => {
   // 버전별 키를 쓰면 구버전과 신버전이 동시에 설치됐을 때 둘 다 실행될 수 있습니다.
   // 모든 버전이 공유하는 고정 키로 중복 실행을 막습니다.
   if(window.__WISH_RP_MANAGER_LOADED__){wrpmStartup.status('duplicate','다른 RP Manager가 실행 중입니다. 버전: '+String(window.__WISH_RP_MANAGER_LOADED__.version||'알 수 없음'));return;}
-  window.__WISH_RP_MANAGER_LOADED__ = { version: '0.18.4.68(키메라 버전)', loadedAt: Date.now() };
+  window.__WISH_RP_MANAGER_LOADED__ = { version: '0.18.4.73(키메라 버전)', loadedAt: Date.now() };
   // 같은 페이지에 남아 있는 v0.8.10 복사본이 뒤늦게 시작되는 경우도 차단합니다.
   window.__RP_MANAGER_0810_LOADED__ = true;
 
   const APP = {
     name: '🪽위시 RP Manager(키메라 버전)',
-    version: '0.18.4.68',
+    version: '0.18.4.73',
     releaseStage: '키메라 버전',
     buildLabel: '',
     dbName: 'RPContextManagerDB',
@@ -13085,13 +13085,14 @@ ${dialogueText}`;
     const basis=aiMemoryCacheBasis(room),cached=aiMemoryHistoryCache.get(roomId),now=Date.now();
     // Empty/pending responses and forced checks use the original full-history path.
     const certain=recent.length>0&&!recent.some(message=>isIncompleteAiSourceMessage(message));
-    if(!force&&certain&&cached&&cached.signature===signature&&cached.basis===basis&&now-cached.at<AI_MEMORY_HISTORY_AUDIT_MS)return settledAutomaticTurns(cached.turns);
+    // 응답교정 대기는 영역마다 기준점 다음부터 판정한다(aiMemoryPending·aiMemoryReadyCount). 여기서 처음부터 자르면 최신 턴에 둔 기준점이 목록에서 빠져 '기준 턴 ID를 찾지 못했습니다'가 된다.
+    if(!force&&certain&&cached&&cached.signature===signature&&cached.basis===basis&&now-cached.at<AI_MEMORY_HISTORY_AUDIT_MS)return cached.turns;
     const config=aiMemoryConfig(room),areas=Object.keys(AI_MEMORY_AREAS).filter(area=>config.areas[area].enabled);
     const turns=await aiMemoryScopedTurns(room,areas.length?areas:Object.keys(AI_MEMORY_AREAS));
     if(state.currentRoom!==room)throw new Error('RP 조회 중 채팅방이 바뀌었습니다.');
     aiMemoryHistoryCache.clear(); // Keep at most the current room's full history.
     if(certain)aiMemoryHistoryCache.set(roomId,{signature,basis:aiMemoryCacheBasis(room),at:Date.now(),turns});
-    return settledAutomaticTurns(turns);
+    return turns;
   }
 
   // Local precision layer. Never changes the legacy eligibility gate or the budget.
@@ -29051,6 +29052,8 @@ html body #rpcm-notice-dialog :is(.rpcm-notice-row,.rpcm-notice-actions,.rpcm-no
 html body #rpcm-ai-memory-baseline-dialog{box-sizing:border-box}
 html body #rpcm-ai-memory-baseline-dialog>section{box-sizing:border-box;width:min(620px,calc(100vw - 24px));min-width:0;max-width:100%;max-height:calc(100dvh - 24px);overflow:auto}
 html body #rpcm-ai-memory-baseline-dialog :is(select,p){min-width:0;max-width:100%;overflow-wrap:anywhere}
+html body #rpcm-ai-memory-baseline-dialog label{display:grid;gap:6px}
+html body #rpcm-ai-memory-baseline-dialog select{border:1px solid var(--wish-accent)!important;background:var(--wish-card-2)!important;color:var(--wish-fg)!important;padding:8px 10px;cursor:pointer}
 html body #rpcm-update-dialog-backdrop .rpcm-update-packet-choice>footer{flex-wrap:wrap;min-width:0}
 html body #rpcm-update-dialog-backdrop .rpcm-update-packet-choice>footer>span{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;flex:1 1 100%}
 html body #rpcm-update-dialog-backdrop .rpcm-update-packet-options{grid-template-columns:minmax(0,1fr);min-width:0}
@@ -31400,16 +31403,25 @@ Existing REF must come from this packet. NEW REF are temporary, and a NEW_P pack
     invalidateAiMemoryHistory();const key=String(room.chatId),counts=aiMemoryRuntime.lastCounts.get(key)||{};aiMemoryRuntime.lastCounts.set(key,{...counts,[area]:0,lastKey:aiMemoryStableTurnKey(turn)});
     return turn;
   }
+  // 작업실 창이 열려 있는 동안 같은 방·분기의 시작점 창들이 완료 턴 목록을 함께 쓴다. 저장 직전 서버 대조(save)는 그대로 한다.
+  let aiMemoryBaselineTurns=null;
   async function openAiMemoryBaselineDialog(room,area){
     document.getElementById('rpcm-ai-memory-baseline-dialog')?.remove();
-    const row=aiMemoryConfig(room).areas[area],pager=createRpcmTurnPager(room),box=document.createElement('div');box.id='rpcm-ai-memory-baseline-dialog';
-    box.innerHTML=`<section role="dialog" aria-modal="true" aria-label="AI 기억정리 시작점"><h3>${esc(AI_MEMORY_AREAS[area].label)} 시작점</h3><p>최근 완료 턴부터 표시합니다. 선택한 턴 다음부터 자동 생성합니다.</p><select aria-label="시작점 RP"><option value="">처음부터</option></select><p data-status role="status">최근 RP 조회 중…</p><button type="button" data-older>이전 턴 더 불러오기</button><div><button type="button" data-close>취소</button><button type="button" data-save disabled>시작점 저장</button></div></section>`;
-    document.body.appendChild(box);let loaded=[],busy=false;
+    const config=aiMemoryConfig(room),row=config.areas[area],chatId=String(apiChatIdOf(room)),box=document.createElement('div');box.id='rpcm-ai-memory-baseline-dialog';
+    const fresh=()=>aiMemoryBaselineTurns={room,chatId,modal:state.modal,pager:createRpcmTurnPager(room),loaded:[],inflight:null};
+    let shared=aiMemoryBaselineTurns;if(!shared||shared.room!==room||shared.chatId!==chatId||!state.modal||shared.modal!==state.modal)shared=fresh();
+    box.innerHTML=`<section role="dialog" aria-modal="true" aria-label="AI 기억정리 시작점"><h3>${esc(AI_MEMORY_AREAS[area].label)} 시작점</h3><p>최근 완료 턴부터 표시합니다. 선택한 턴 다음부터 정리합니다.</p>${config.enabled?`<p data-auto-warn>'자동 생성 전체 사용'이 켜져 있습니다. '시작점 저장'을 누르면 미처리 턴이 주기만큼 곧바로 생성됩니다. 여러 항목을 맞춘 뒤 묶음 정리로 한 번에 하려면 '자동 생성 끄고 시작점만 저장'을 누르세요.</p>`:''}<label>시작점으로 쓸 턴<select aria-label="시작점 RP"><option value="">처음부터</option></select></label><p data-status role="status">최근 RP 조회 중…</p><button type="button" data-older>이전 턴 더 불러오기</button><div><button type="button" data-reload>새로 조회</button><button type="button" data-close>취소</button>${config.enabled?'<button type="button" data-save-manual disabled>자동 생성 끄고 시작점만 저장</button>':''}<button type="button" data-save disabled>시작점 저장</button></div></section>`;
+    document.body.appendChild(box);
     box.querySelector('[data-close]').onclick=()=>box.remove();
-    const more=async()=>{if(busy||pager.done)return;busy=true;box.querySelector('[data-older]').disabled=true;try{let batch=[];for(let i=0;i<3&&!batch.length&&!pager.done;i++)batch=await pager.next();if(!box.isConnected)return;loaded=batch.concat(loaded);const select=box.querySelector('select'),firstLoad=!select.dataset.loaded,chosen=select.dataset.loaded?select.value:String(row.cursor||row.baseline||'');select.dataset.loaded='1';const visible=loaded,existingIndex=rpcmFindTurnIndex(loaded,chosen),existing=existingIndex>=0?loaded[existingIndex]:null,chosenStable=existing?aiMemoryStableTurnKey(existing):chosen;select.innerHTML='<option value="">처음부터</option>'+visible.slice().reverse().map(turn=>`<option value="${esc(aiMemoryStableTurnKey(turn))}">${esc('USER '+turn.userText.replace(/\s+/g,' ').slice(0,42)+' / AI '+turn.assistantText.replace(/\s+/g,' ').slice(0,42))}</option>`).join('');if(existing&&visible.includes(existing))select.value=chosenStable;else if(firstLoad&&!chosen)select.value=aiMemoryStableTurnKey(visible.at(-1));else if(chosen){select.insertAdjacentHTML('afterbegin',`<option value="${esc(chosen)}" disabled>기존 시작점 · 불러온 RP에 없음 · 삭제된 턴이면 다른 턴을 고르세요</option>`);select.value=chosen;}box.querySelector('[data-status]').textContent=`완료 턴 ${loaded.length}개 조회 · 최신 턴부터 표시${pager.done?' · 원문 시작 도달':''}`;box.querySelector('[data-save]').disabled=false;}catch(error){box.querySelector('[data-status]').textContent=error.message;box.querySelector('[data-save]').disabled=true;box.dataset.loadError='1';}finally{busy=false;if(box.isConnected)box.querySelector('[data-older]').disabled=pager.done||box.dataset.loadError==='1';}};
+    const saveButtons=()=>box.querySelectorAll('[data-save],[data-save-manual]');
+    const render=()=>{const loaded=shared.loaded,pager=shared.pager,select=box.querySelector('select'),firstLoad=!select.dataset.loaded,chosen=select.dataset.loaded?select.value:String(row.cursor||row.baseline||'');select.dataset.loaded='1';const visible=loaded,existingIndex=rpcmFindTurnIndex(loaded,chosen),existing=existingIndex>=0?loaded[existingIndex]:null,chosenStable=existing?aiMemoryStableTurnKey(existing):chosen;const number=(turn,index)=>{if(pager.done)return `${index+1}턴`;const found=[aiMemoryStableTurnKey(turn),String(turn.key||'')].map(key=>/(\d+)턴$/.exec(aiMemoryTurnLabel(room,key))?.[1]).find(Boolean);return found?`${found}턴`:`최근 ${loaded.length-index}번째`;};select.innerHTML='<option value="">처음부터</option>'+visible.map((turn,index)=>[turn,index]).reverse().map(([turn,index])=>`<option value="${esc(aiMemoryStableTurnKey(turn))}">${esc(number(turn,index)+' · USER '+turn.userText.replace(/\s+/g,' ').slice(0,42)+' / AI '+turn.assistantText.replace(/\s+/g,' ').slice(0,42))}</option>`).join('');if(existing&&visible.includes(existing))select.value=chosenStable;else if(firstLoad&&!chosen)select.value=aiMemoryStableTurnKey(visible.at(-1));else if(chosen){select.insertAdjacentHTML('afterbegin',`<option value="${esc(chosen)}" disabled>기존 시작점 · 불러온 RP에 없음 · 삭제된 턴이면 다른 턴을 고르세요</option>`);select.value=chosen;}box.querySelector('[data-status]').textContent=`완료 턴 ${loaded.length}개 조회 · 최신 턴부터 표시${pager.done?' · 원문 시작 도달':''}`;saveButtons().forEach(button=>button.disabled=false);box.querySelector('[data-older]').disabled=pager.done;};
+    const more=async()=>{const older=box.querySelector('[data-older]');older.disabled=true;try{if(!shared.inflight&&!shared.pager.done){const own=shared;own.inflight=(async()=>{let batch=[];for(let i=0;i<3&&!batch.length&&!own.pager.done;i++)batch=await own.pager.next();own.loaded=batch.concat(own.loaded);})().finally(()=>{own.inflight=null;});}await shared.inflight;if(!box.isConnected)return;render();}catch(error){if(aiMemoryBaselineTurns===shared)aiMemoryBaselineTurns=null;if(!box.isConnected)return;box.querySelector('[data-status]').textContent=error.message;saveButtons().forEach(button=>button.disabled=true);box.dataset.loadError='1';older.disabled=true;}};
     box.querySelector('[data-older]').onclick=more;
-    box.querySelector('[data-save]').onclick=async event=>{if(row.draft&&!confirm('검토 대기 초안을 버리고 시작점을 바꿀까요?'))return;event.currentTarget.disabled=true;try{const key=box.querySelector('select').value,selected=key?loaded[rpcmFindTurnIndex(loaded,key)]:null;if(key&&!selected)throw new Error('기존 시작점을 불러온 RP에서 찾지 못했습니다. 삭제된 턴이면 목록에서 다른 시작점을 고르세요.');if(key){const check=await loadRpcmCompletedRange(room,[key]);if(aiMemoryAnchorFingerprint(check[rpcmFindTurnIndex(check,key)])!==aiMemoryAnchorFingerprint(selected))throw new Error('선택한 RP 원문이 바뀌었습니다. 다시 열어 주세요.');}const previous=structuredClone(row),anchors=structuredClone(room.aiMemorySourceAnchors||{});Object.assign(row,{baseline:key,cursor:'',failedEnd:'',lastAttemptKey:'',plannedStart:'',plannedEnd:'',draft:null,error:'',status:key?'시작점 지정됨':'처음부터 지정됨'});aiMemorySetAnchorEvidence(room,area,selected,true);try{await saveRoom(room);}catch(error){Object.assign(row,previous);room.aiMemorySourceAnchors=anchors;throw error;}box.remove();invalidateAiMemoryHistory();aiMemoryRuntime.lastCounts.delete(String(room.chatId));renderModalIfOpen();void aiMemoryPoll(room,true);}catch(error){box.querySelector('[data-status]').textContent=error.message;event.currentTarget.disabled=false;}};
-    await more();
+    box.querySelector('[data-reload]').onclick=()=>{if(shared.inflight)return;shared=fresh();delete box.dataset.loadError;delete box.querySelector('select').dataset.loaded;saveButtons().forEach(button=>button.disabled=true);box.querySelector('[data-status]').textContent='최근 RP 조회 중…';return more();};
+    const save=async turnOffAuto=>{if(row.draft&&!confirm('검토 대기 초안을 버리고 시작점을 바꿀까요?'))return;saveButtons().forEach(button=>button.disabled=true);try{const loaded=shared.loaded,key=box.querySelector('select').value,selected=key?loaded[rpcmFindTurnIndex(loaded,key)]:null;if(key&&!selected)throw new Error('기존 시작점을 불러온 RP에서 찾지 못했습니다. 삭제된 턴이면 목록에서 다른 시작점을 고르세요.');if(key){const check=await loadRpcmCompletedRange(room,[key]);if(aiMemoryAnchorFingerprint(check[rpcmFindTurnIndex(check,key)])!==aiMemoryAnchorFingerprint(selected))throw new Error('선택한 RP 원문이 바뀌었습니다. 다시 열어 주세요.');}const previous=structuredClone(row),anchors=structuredClone(room.aiMemorySourceAnchors||{}),wasEnabled=config.enabled,revision=config.applyRevision;Object.assign(row,{baseline:key,cursor:'',failedEnd:'',lastAttemptKey:'',plannedStart:'',plannedEnd:'',draft:null,error:'',status:key?'시작점 지정됨':'처음부터 지정됨'});if(turnOffAuto){config.enabled=false;config.applyRevision++;}aiMemorySetAnchorEvidence(room,area,selected,true);try{await saveRoom(room);}catch(error){Object.assign(row,previous);room.aiMemorySourceAnchors=anchors;config.enabled=wasEnabled;config.applyRevision=revision;throw error;}box.remove();invalidateAiMemoryHistory();aiMemoryRuntime.lastCounts.delete(String(room.chatId));renderModalIfOpen();void aiMemoryPoll(room,true);}catch(error){if(aiMemoryBaselineTurns===shared)aiMemoryBaselineTurns=null;box.querySelector('[data-status]').textContent=error.message;saveButtons().forEach(button=>button.disabled=false);}};
+    box.querySelector('[data-save]').onclick=()=>save(false);
+    const manual=box.querySelector('[data-save-manual]');if(manual)manual.onclick=()=>save(true);
+    if(shared.loaded.length&&!shared.inflight)render();else await more();
   }
 
   // UI/manual callers may ask for the same complete range at the same instant.
@@ -33078,7 +33090,7 @@ function rpcmRenderContinuityTools(overlay,room){
       const longTermAnchor=String(longTermState(room).firstStage.autoCursor||longTermState(room).firstStage.autoBaseline||'');
       const longTermIndex=longTermAnchor?rpcmFindTurnIndex(turns,longTermAnchor):-1;
       result.longterm={anchor:longTermAnchor,...(longTermAnchor&&longTermIndex<0?{error:'장기기억 기준 RP 확인 필요'}:{count:turns.length-longTermIndex-1})};
-      if (state.currentRoom === room) {manualUpdateRuntime.counts.set(key, result);if(state.workView==='people')renderPersonCoreUi(room,overlay);if(longTermRuntime.roomId===key)longTermRuntime.turns=turns;aiMemoryCollectCounts(room,settledAutomaticTurns(turns));noticeReconcile(room);}
+      if (state.currentRoom === room) {manualUpdateRuntime.counts.set(key, result);if(state.workView==='people')renderPersonCoreUi(room,overlay);if(longTermRuntime.roomId===key)longTermRuntime.turns=turns;aiMemoryCollectCounts(room,turns);noticeReconcile(room);}
     } catch (error) {
       if (state.currentRoom === room) manualUpdateRuntime.counts.set(key, { checkedAt:Date.now(), ...Object.fromEntries(Object.keys(MANUAL_UPDATE_TASKS).map(task => [task, { error:'RP 조회 실패' }])) });
       notify(`업데이트 범위 확인 실패: ${error.message}`, 'warn');
@@ -41413,7 +41425,8 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
           const approval=aiPersonApprovalLimit(formatAiDialogueTurns(turns.slice(startIndex,endIndex+1)).length);
           if(length>approval)throw aiPersonOverflowError(length,approval,endIndex-startIndex+1);
         }
-        if(length>limit)continue;
+        // 넘친 비율만큼 한 번에 줄인다(턴 길이가 고르면 실제로 들어가는 최대 범위보다 작게 줄이지 않는다). 한 턴씩 줄이면 긴 밀림에서 수백 번 다시 만든다.
+        if(length>limit){const count=endIndex-startIndex+1;endIndex=startIndex+Math.min(count-1,Math.max(1,Math.floor(count*limit/length)));continue;}
         bundle=candidate;break;
       }catch(error){if(error.code!=='RPCM_FULL_SPLIT_REQUIRED'&&!/안전 표시 한도/.test(error.message))throw error;}
     }
@@ -41426,7 +41439,8 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     const pending=aiMemoryPending(room,area,turns);
     const startIndex=options.force ? Math.max(0,Number(options.startIndex??pending.index+1)) : pending.index+1;
     if(startIndex>=turns.length)throw new Error('기준점 이후 완료된 새 RP 턴이 없습니다. 이전 범위 재검토는 수동 업데이트의 범위 지정을 사용하세요.');
-    return {startIndex,maxEnd:Math.min(turns.length-1,startIndex+Math.max(row.interval,1)-1,options.endLimit??Infinity)};
+    // 밀린 턴은 주기로 자르지 않고 한 번에 만든다. 입력 상한은 aiMemoryPacketPlan이 줄여 맞춘다. 인물정보는 승인 한도 때문에 주기 단위를 유지한다.
+    return {startIndex,maxEnd:Math.min(turns.length-1,area==='personInfo'?startIndex+Math.max(row.interval,1)-1:Infinity,options.endLimit??Infinity)};
   }
   const RPCM_REF_MEMORY_CACHE_INDEX_KEY='RPCM_RUNTIME_REF_MEMORY_CACHE_INDEX_V1';
   const RPCM_REF_MEMORY_CACHE_DATA_PREFIX='RPCM_RUNTIME_REF_MEMORY_CACHE_V1:';
@@ -42444,7 +42458,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     try{
       assertPermission();
       timer.begin('assert','원문 확인 중…');
-      const {turns:sourceTurns}=await aiMemoryAssertDraft(room,area,draft,reviewed);sourceCount=sourceTurns.length;
+      const {turns:sourceTurns}=options.assertedTurns?{turns:options.assertedTurns}:await aiMemoryAssertDraft(room,area,draft,reviewed);sourceCount=sourceTurns.length;
       const sourcePrefix=aiMemoryHistoryPrefix(sourceTurns,draft);
       const source=JSON.stringify(sourcePrefix)===JSON.stringify(draft.historyPrefix)?draft:{...draft,historyPrefix:sourcePrefix,sourceHash:simpleHash(JSON.stringify(sourcePrefix)),endAnchorEvidence:aiMemoryAnchorEvidenceRecord(room,area,sourceTurns[draft.endIndex],true)};
       assertPermission();
@@ -42536,6 +42550,8 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       if(counts){counts[area]=Math.max(0,turns.length-draft.endIndex-1);counts.ready||={};counts.ready[area]=counts[area];}
       aiMemoryRefreshStatusUi(room);return true;
     }catch(error){
+      // 원문을 읽는 사이 같은 방에 메시지 쓰기(주입 갱신·전송·수정)가 있었을 뿐이다. 보류로 굳히지 않고 다음 자동 확인에서 다시 읽는다.
+      if(rpcmIsHistoryStale(error))return false;
       if(state.currentRoom===room&&aiMemorySameDraft(aiMemoryConfig(room).areas[area].draft,draft)){
         const current=aiMemoryConfig(room).areas[area];current.status='자동 반영 보류 · 초안 검토';current.autoApplyError=String(error.message||error);current.error='';
         await saveRoom(room).catch(()=>{});aiMemoryRefreshStatusUi(room);
@@ -42665,9 +42681,9 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     check.onclick=()=>runCheck(false);
     apply.onclick=async()=>{if(!prepared||busy)return;if(!confirm(`${AI_MEMORY_AREAS[area].label} ${aiMemoryIsNoChange(room,area,prepared)?'변경 없음으로 검토를 완료할까요?':'AI 초안을 저장할까요?'}\n수동 체크포인트는 변경하지 않습니다.${warnings.length?`\n초안 생성 뒤 바뀐 내용(${warnings.join(', ')})은 초안 기준으로 교체됩니다.`:''}`))return;busy=true;apply.disabled=true;status.textContent='원문·저장본 최종 확인 및 저장 중…';const roomKey=String(room.chatId);let releaseAiCommit=null;const releaseOwnedCommit=()=>{if(releaseAiCommit){manualUpdateRuntime.commits.delete(roomKey);manualUpdateRuntime.commitLocks.delete(roomKey);releaseAiCommit();releaseAiCommit=null;}};try{
       const handlerAssertStarted=Date.now();
-      if((await aiMemoryAssertDraft(room,area,draft,true)).warnings.join()!==warnings.join())throw new Error('확인 뒤 내용이 또 바뀌었습니다. 변경 내용 확인을 다시 눌러 주세요.');
+      const asserted=await aiMemoryAssertDraft(room,area,draft,true);if(asserted.warnings.join()!==warnings.join())throw new Error('확인 뒤 내용이 또 바뀌었습니다. 변경 내용 확인을 다시 눌러 주세요.');
       const handlerAssertMs=Date.now()-handlerAssertStarted;let commitTiming=null;
-      await aiMemoryCommitDraft(room,area,draft,prepared,false,false,{onPhase:text=>{status.textContent=text;},onTiming:t=>{commitTiming=t;},handlerAssertMs});
+      await aiMemoryCommitDraft(room,area,draft,prepared,false,false,{onPhase:text=>{status.textContent=text;},onTiming:t=>{commitTiming=t;},handlerAssertMs,assertedTurns:asserted.turns});
       if(commitTiming)notify(aiMemoryCommitTimingSummary(commitTiming),'success',8000);
       status.textContent='저장 완료 · AI 적용 기준점이 이 항목에서만 이동했습니다.';
       backdrop.remove();renderModalIfOpen();
@@ -47742,6 +47758,8 @@ A correction requires a supported contradiction, a materially relevant persisten
     if(!active)return true;
     const rows=snapshot?.rows&&typeof snapshot.rows==='object'?snapshot.rows:reviewGateRows();
     const row=rows[String(id)];
+    // 자동 검수는 최신 턴만 다시 본다. 지난 턴에 남은 미확정 기록(오류·원문 바뀜·확인 대기·새로고침으로 끊긴 검수 중)은 아무도 풀지 않으므로, 지금 검수 중인 턴이 아니면 막지 않는다.
+    if(!isLast&&String(activeReviewTarget?.id||'')!==String(id))return true;
     if(row)return (row.status==='settled'||row.status==='skipped')&&row.fingerprint===messageFingerprint({id,content:text});
     // Existing historical turns predate this review session. New tail responses
     // must wait for automatic or explicit review, even before its debounce runs.
