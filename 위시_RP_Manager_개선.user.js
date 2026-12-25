@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         🪽위시 RP Manager(키메라 버전)
 // @namespace    local.rp.context.manager
-// @version      0.18.4.73
+// @version      0.18.4.92
 // @description  [키메라 버전] 장기 RP의 현재상태·날짜로그·인물·타임라인·자료집을 관리하고, 검수형 AI 생성·컨텍스트 주입·통합 백업·기존 백업 이사를 지원합니다.
 // @author       딩가딩가
 // @license      All Rights Reserved
@@ -188,7 +188,7 @@ const wrpmStartup=(()=>{
       host=document.createElement('div');host.id='wish-rpcm-startup-status';
       const root=host.attachShadow({mode:'open'}),style=document.createElement('style'),card=document.createElement('section'),title=document.createElement('strong'),text=document.createElement('span'),close=document.createElement('button');
       style.textContent=':host{all:initial}section{box-sizing:border-box;width:280px;border:1px solid #a8afc0;border-radius:12px;background:#202638;color:#f1f3f8;padding:12px;font:13px/1.5 system-ui;box-shadow:0 4px 20px #0005}strong,span{display:block}span{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:5px}button{font:inherit;margin-top:8px;padding:5px 9px;border:1px solid #a8afc0;border-radius:6px;background:#343c51;color:#fff;cursor:pointer}';
-      title.textContent='WISH 0.18.4.73 · 키메라 버전 실행 상태';text.setAttribute('role','status');text.setAttribute('aria-live','polite');close.type='button';close.textContent='닫기';close.onclick=()=>{dismissed=true;host?.remove();host=null;stop();};
+      title.textContent='WISH 0.18.4.92 · 키메라 버전 실행 상태';text.setAttribute('role','status');text.setAttribute('aria-live','polite');close.type='button';close.textContent='닫기';close.onclick=()=>{dismissed=true;host?.remove();host=null;stop();};
       card.append(title,text,close);root.append(style,card);document.documentElement.append(host);
       for(const [k,v]of Object.entries({position:'fixed',right:'16px',top:'200px','z-index':'2147483647',display:'block',visibility:'visible',opacity:'1',width:'280px',height:'auto'}))host.style.setProperty(k,v,'important');
     }
@@ -326,7 +326,7 @@ const wrpmStorageMaintenanceV11 = (() => {
         request.onupgradeneeded = () => { const db=request.result; if(!db.objectStoreNames.contains('archives'))db.createObjectStore('archives',{keyPath:'id'}); };
         request.onerror = () => reject(request.error || new Error('기록 저장소 열기 실패'));
         request.onblocked = () => reject(new Error('다른 탭이 기록 저장소 열기를 막고 있습니다.'));
-        request.onsuccess = () => { const db=request.result; db.onversionchange=()=>{db.close();dbPromise=null;for(const row of cache.values()){row.state='unloaded';announce(row);}};resolve(db); };
+        request.onsuccess = () => { const db=request.result; db.onclose=()=>{dbPromise=null;}; db.onversionchange=()=>{db.close();dbPromise=null;for(const row of cache.values()){row.state='unloaded';announce(row);}};resolve(db); };
       }).catch(error=>{dbPromise=null;throw error;});
       return dbPromise;
     }
@@ -1203,13 +1203,13 @@ const wrpmFullBackupV2 = (() => {
   // 버전별 키를 쓰면 구버전과 신버전이 동시에 설치됐을 때 둘 다 실행될 수 있습니다.
   // 모든 버전이 공유하는 고정 키로 중복 실행을 막습니다.
   if(window.__WISH_RP_MANAGER_LOADED__){wrpmStartup.status('duplicate','다른 RP Manager가 실행 중입니다. 버전: '+String(window.__WISH_RP_MANAGER_LOADED__.version||'알 수 없음'));return;}
-  window.__WISH_RP_MANAGER_LOADED__ = { version: '0.18.4.73(키메라 버전)', loadedAt: Date.now() };
+  window.__WISH_RP_MANAGER_LOADED__ = { version: '0.18.4.92(키메라 버전)', loadedAt: Date.now() };
   // 같은 페이지에 남아 있는 v0.8.10 복사본이 뒤늦게 시작되는 경우도 차단합니다.
   window.__RP_MANAGER_0810_LOADED__ = true;
 
   const APP = {
     name: '🪽위시 RP Manager(키메라 버전)',
-    version: '0.18.4.73',
+    version: '0.18.4.92',
     releaseStage: '키메라 버전',
     buildLabel: '',
     dbName: 'RPContextManagerDB',
@@ -3185,6 +3185,7 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
   const GUIDE_COPY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg>';
 
   const AI_SUMMARY_SETTINGS_KEY = 'RPCM_ai_summary_settings_v1';
+  const AI_EFFORT_ORDER = Object.freeze(['minimal','low','medium','high','xhigh']);
   const AI_SUMMARY_USAGE_KEY = 'RPCM_ai_summary_usage_v1';
   const AI_ROOM_USAGE_HISTORY_LIMIT = 200;
   const AI_SECRET_PREFIX = 'RPCM_ai_secret_v1:';
@@ -3202,63 +3203,34 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
     openai: { label:'OpenAI / OpenAI 호환', model:'gpt-5.6-luna' },
   });
   const AI_SUMMARY_PROVIDERS = Object.freeze(Object.keys(AI_SUMMARY_PROVIDER_DEFAULTS));
+  const AI_SUMMARY_GOOGLE_MODELS = [
+    { value:'gemini-4-carbon', label:'Gemini 4 Carbon · 성능 최고·느림·비용 높음 ($4/$20)' },
+    { value:'gemini-4-neon', label:'Gemini 4 Neon · 성능 중상·보통·비용 높음 ($3/$15)' },
+    { value:'gemini-helium', label:'Gemini Helium · 성능 중·빠름·비용 중간 ($1.5/$7.5) · 토큰 효율 좋음' },
+    { value:'gemini-4-hydrogen', label:'Gemini 4 Hydrogen · 성능 중·빠름·비용 중간 ($1.5/$7.5)' },
+    { value:'gemini-3.8-flash', label:'Gemini 3.8 Flash · 성능 중하·빠름·비용 낮음 ($0.75/$3.75) · 2027-01부터 단가 2배' },
+    { value:'gemini-3.7-flash', label:'Gemini 3.7 Flash · 성능 중하·빠름·비용 낮음 ($0.75/$3.75) · 2027-01부터 단가 2배' },
+    { value:'gemini-3.5-flash', label:'Gemini 3.5 Flash · 성능 중하·빠름·비용 중간 ($1.5/$9)' },
+    { value:'gemini-3.5-flash-lite', label:'Gemini 3.5 Flash-Lite · 성능 하·매우 빠름·비용 낮음 ($0.30/$2.50)' },
+    { value:'gemini-3.1-pro-preview', label:'Gemini 3.1 Pro Preview · 성능 중·느림·비용 중간 ($2/$12)' },
+    { value:'gemini-3.1-flash-lite', label:'Gemini 3.1 Flash-Lite · 성능 하·매우 빠름·비용 낮음 ($0.25/$1.50)' },
+    { value:'gemini-2.5-flash-lite', label:'Gemini 2.5 Flash-Lite · 성능 하·매우 빠름·비용 낮음 ($0.10/$0.40)' },
+  ];
   const AI_SUMMARY_PROVIDER_MODELS = Object.freeze({
-    gemini:[
-      { value:'gemini-4-argon', label:'Gemini 4 Argon · 깊은 추론·Carbon보다 빠름·고비용' },
-      { value:'gemini-4-carbon', label:'Gemini 4 Carbon · 최고 성능·느림·고비용' },
-      { value:'gemini-4-neon', label:'Gemini 4 Neon · 고성능·중간 속도·중간 비용' },
-      { value:'gemini-4-hydrogen', label:'Gemini 4 Hydrogen · 빠르고 효율적 · 추천' },
-      { value:'gemini-3.8-flash', label:'Gemini 3.8 Flash · 이전 세대 Flash' },
-      { value:'gemini-3.7-flash', label:'Gemini 3.7 Flash · 3.8 Flash로 자동 연결' },
-      { value:'gemini-3.5-flash', label:'Gemini 3.5 Flash · 3.6 Flash로 자동 연결' },
-      { value:'gemini-3.5-flash-lite', label:'Gemini 3.5 Flash-Lite · 가장 빠름·최저 비용' },
-      { value:'gemini-3.1-pro-preview', label:'Gemini 3.1 Pro Preview · 미리보기·구버전' },
-      { value:'gemini-3.1-flash-lite', label:'Gemini 3.1 Flash-Lite · 2027-05 종료 예정' },
-      { value:'gemini-2.5-pro', label:'Gemini 2.5 Pro · 12-01부터 3.8 Flash로 자동 연결' },
-      { value:'gemini-2.5-flash', label:'Gemini 2.5 Flash · 12-01부터 3.5 Flash-Lite로 자동 연결' },
-      { value:'gemini-2.5-flash-lite', label:'Gemini 2.5 Flash-Lite · 구버전(기존 사용자만)' },
-    ],
-    firebase:[
-      { value:'gemini-4-argon', label:'Gemini 4 Argon · 깊은 추론·Carbon보다 빠름·고비용' },
-      { value:'gemini-4-carbon', label:'Gemini 4 Carbon · 최고 성능·느림·고비용' },
-      { value:'gemini-4-neon', label:'Gemini 4 Neon · 고성능·중간 속도·중간 비용' },
-      { value:'gemini-4-hydrogen', label:'Gemini 4 Hydrogen · 빠르고 효율적 · 추천' },
-      { value:'gemini-3.8-flash', label:'Gemini 3.8 Flash · 이전 세대 Flash' },
-      { value:'gemini-3.7-flash', label:'Gemini 3.7 Flash · 3.8 Flash로 자동 연결' },
-      { value:'gemini-3.5-flash', label:'Gemini 3.5 Flash · 3.6 Flash로 자동 연결' },
-      { value:'gemini-3.5-flash-lite', label:'Gemini 3.5 Flash-Lite · 가장 빠름·최저 비용' },
-      { value:'gemini-3.1-pro-preview', label:'Gemini 3.1 Pro Preview · 미리보기·구버전' },
-      { value:'gemini-3.1-flash-lite', label:'Gemini 3.1 Flash-Lite · 2027-05 종료 예정' },
-      { value:'gemini-2.5-pro', label:'Gemini 2.5 Pro · 12-01부터 3.8 Flash로 자동 연결' },
-      { value:'gemini-2.5-flash', label:'Gemini 2.5 Flash · 12-01부터 3.5 Flash-Lite로 자동 연결' },
-      { value:'gemini-2.5-flash-lite', label:'Gemini 2.5 Flash-Lite · 구버전(기존 사용자만)' },
-    ],
-    vertex:[
-      { value:'gemini-4-argon', label:'Gemini 4 Argon · 깊은 추론·Carbon보다 빠름·고비용' },
-      { value:'gemini-4-carbon', label:'Gemini 4 Carbon · 최고 성능·느림·고비용' },
-      { value:'gemini-4-neon', label:'Gemini 4 Neon · 고성능·중간 속도·중간 비용' },
-      { value:'gemini-4-hydrogen', label:'Gemini 4 Hydrogen · 빠르고 효율적 · 추천' },
-      { value:'gemini-3.8-flash', label:'Gemini 3.8 Flash · 이전 세대 Flash' },
-      { value:'gemini-3.7-flash', label:'Gemini 3.7 Flash · 3.8 Flash로 자동 연결' },
-      { value:'gemini-3.5-flash', label:'Gemini 3.5 Flash · 3.6 Flash로 자동 연결' },
-      { value:'gemini-3.5-flash-lite', label:'Gemini 3.5 Flash-Lite · 가장 빠름·최저 비용' },
-      { value:'gemini-3.1-pro-preview', label:'Gemini 3.1 Pro Preview · 미리보기·구버전' },
-      { value:'gemini-3.1-flash-lite', label:'Gemini 3.1 Flash-Lite · 2027-05 종료 예정' },
-      { value:'gemini-2.5-pro', label:'Gemini 2.5 Pro · 12-01부터 3.8 Flash로 자동 연결' },
-      { value:'gemini-2.5-flash', label:'Gemini 2.5 Flash · 12-01부터 3.5 Flash-Lite로 자동 연결' },
-      { value:'gemini-2.5-flash-lite', label:'Gemini 2.5 Flash-Lite · 구버전(기존 사용자만)' },
-    ],
+    gemini: AI_SUMMARY_GOOGLE_MODELS,
+    firebase: AI_SUMMARY_GOOGLE_MODELS,
+    vertex: AI_SUMMARY_GOOGLE_MODELS.map(row => row.value === 'gemini-helium' ? { ...row, label:row.label + ' · eu 리전 미지원' } : row),
     deepseek:[
       { value:'deepseek-chat', label:'DeepSeek Chat' },
       { value:'deepseek-reasoner', label:'DeepSeek Reasoner' },
     ],
     openai:[
-      { value:'gpt-6-astra', label:'GPT-6 Astra · 최고성능·고비용' },
-      { value:'gpt-5.6-sol', label:'GPT-5.6 Sol · 고품질' },
-      { value:'gpt-5.6-terra', label:'GPT-5.6 Terra · 균형' },
-      { value:'gpt-5.6-luna', label:'GPT-5.6 Luna · 저비용 추천' },
-      { value:'gpt-4.1-mini', label:'GPT-4.1 mini · 구버전' },
-      { value:'gpt-4o-mini', label:'GPT-4o mini · 구버전' },
+      { value:'gpt-6-astra', label:'GPT-6 Astra · 성능 최고·느림·비용 높음 ($10/$50)' },
+      { value:'gpt-5.6-sol', label:'GPT-5.6 Sol · 성능 중상·보통·비용 높음 ($4/$20)' },
+      { value:'gpt-5.6-terra', label:'GPT-5.6 Terra · 성능 중·보통·비용 중간 ($2/$12)' },
+      { value:'gpt-5.6-luna', label:'GPT-5.6 Luna · 성능 중하·빠름·비용 낮음 ($0.20/$1.20)' },
+      { value:'gpt-4.1-mini', label:'GPT-4.1 mini · 성능 하·빠름·비용 단가 미등록' },
+      { value:'gpt-4o-mini', label:'GPT-4o mini · 성능 하·빠름·비용 단가 미등록' },
     ],
   });
   const AI_VERTEX_OAUTH_URL = 'https://oauth2.googleapis.com/token';
@@ -3580,7 +3552,7 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
     document.querySelector('#rpcm-common-guide-backdrop')?.remove();
     let variant = kind === 'logSummary' ? getLogSummaryGuideVariant(false) : '';
     let spec = commonGuideEditorSpec(room, kind, variant);
-    let savedValue = spec.value();
+    let savedValue = spec.value(), mayOverwrite;
     const backdrop = document.createElement('div');
     backdrop.id = 'rpcm-common-guide-backdrop';
     backdrop.innerHTML = `<section class="rpcm-common-guide-dialog" role="dialog" aria-modal="true" aria-labelledby="rpcm-common-guide-title">
@@ -3600,7 +3572,7 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
       stateLabel.classList.toggle('is-modified', modified);
       stateLabel.classList.toggle('is-dirty', unsaved);
     };
-    const load = () => { spec=commonGuideEditorSpec(room, kind, variant); savedValue=spec.value(); textarea.value=savedValue; refresh(); };
+    const load = () => { spec=commonGuideEditorSpec(room, kind, variant); savedValue=spec.value(); mayOverwrite=rpcmDraftGuard(spec.value); textarea.value=savedValue; refresh(); };
     const close = () => {
       if (textarea.value !== savedValue && !confirm('저장하지 않은 지침 변경사항을 버리고 닫을까요?')) return;
       document.removeEventListener('keydown', onKeydown, true); backdrop.remove();
@@ -3627,6 +3599,7 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
         textarea.value=spec.defaultValue(); refresh(); textarea.focus(); return;
       }
       if (action === 'save') {
+        if (!mayOverwrite()) return;
         const saveButton = backdrop.querySelector('[data-guide-action="save"]');
         saveButton.disabled=true;
         try {
@@ -4431,8 +4404,8 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
     }
   }
   const aiUnifiedShownModel=(base,provider,feature)=>String(base.featureModels?.[feature]?.provider===provider?base.featureModels[feature].model||'':base.models?.[provider]||AI_SUMMARY_PROVIDER_DEFAULTS[provider]?.model||'');
-  // 통합 API 창의 저장 조각. base: 창이 읽은 설정(provider=요약 공급자), drafts: 화면에서 고친 모델 {공급자:{기능:모델}}, common: '공통 연결 사용'을 누른 기능.
-  function aiUnifiedSettingsPatch({base,provider,drafts,common,fields}) {
+  // 통합 API 창의 저장 조각. base: 창이 읽은 설정(provider=요약 공급자), drafts: 화면에서 고친 모델 {공급자:{기능:모델}}, common: '공통 연결 사용'을 누른 기능, effort: 고친 기억정리 영역별 추론 {영역:값, ''=기본}.
+  function aiUnifiedSettingsPatch({base,provider,drafts,common,fields,effort={}}) {
     const patch=aiChangedConnectionFields(base,fields),features=['summary','timeline','context','itemFolder','utility'],mine=drafts[provider]||{};
     const shown=feature=>mine[feature]??aiUnifiedShownModel(base,provider,feature);
     const switching=provider!==base.provider,featureModels={};
@@ -4443,6 +4416,7 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
     if(switching)patch.provider=provider;
     if(Object.keys(featureModels).length)patch.featureModels=featureModels;
     if(featureModels.summary)patch.models={[provider]:featureModels.summary.model};
+    if(Object.keys(effort).length)patch.memoryThinking={...effort};
     return patch;
   }
   function rpcmAiCredentialEndpoint(settings){return normalizeOpenAiEndpoint(settings?.openaiBaseUrl);}
@@ -4472,6 +4446,7 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
       },
       featureStatus:{},
       aiBundle:false,
+      memoryThinking:{},
     };
     try {
       let raw='';
@@ -4480,12 +4455,13 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
       const saved = JSON.parse(raw || 'null');
       if (!saved || typeof saved !== 'object') return defaults;
       const provider = AI_SUMMARY_PROVIDERS.includes(saved.provider) ? saved.provider : defaults.provider;
-      const models = { ...defaults.models, ...(saved.models && typeof saved.models === 'object' ? saved.models : {}) };
+      const models = Object.fromEntries(Object.entries({ ...defaults.models, ...(saved.models && typeof saved.models === 'object' ? saved.models : {}) }).map(([key, value]) => [key, value === 'gemini-4-argon' ? 'gemini-4-carbon' : value])); // 아르곤은 12-15부터 카본이 답한다
       const legacyModel = String(models[provider] || AI_SUMMARY_PROVIDER_DEFAULTS[provider]?.model || '');
       const normalizeFeature = feature => {
         const raw = saved.featureModels?.[feature];
         const featureProvider = AI_SUMMARY_PROVIDERS.includes(raw?.provider) ? raw.provider : provider;
-        return { provider:featureProvider, model:String(raw?.model || models[featureProvider] || legacyModel) };
+        const featureModel = String(raw?.model || models[featureProvider] || legacyModel);
+        return { provider:featureProvider, model:featureModel === 'gemini-4-argon' ? 'gemini-4-carbon' : featureModel };
       };
       return {
         provider,
@@ -4502,6 +4478,7 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
         featureModels:{ summary:normalizeFeature('summary'), timeline:normalizeFeature('timeline'), context:normalizeFeature('context'), itemFolder:normalizeFeature('itemFolder'), utility:normalizeFeature('utility') },
         featureStatus:saved.featureStatus && typeof saved.featureStatus === 'object' ? saved.featureStatus : {},
         aiBundle:saved.aiBundle === true,
+        memoryThinking:Object.fromEntries(Object.entries(saved.memoryThinking && typeof saved.memoryThinking === 'object' ? saved.memoryThinking : {}).filter(([, level]) => AI_EFFORT_ORDER.includes(level))),
       };
     } catch (_) { return defaults; }
   }
@@ -4509,8 +4486,8 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
   function saveAiSummarySettings(settings) {
     const next = loadAiSummarySettings(), prev = { ...next };
     Object.assign(next, settings || {});
-    // 네 중첩 칸은 넘긴 값만 얹고 나머지는 저장값을 남긴다(앞 Object.assign이 칸을 통째로 바꾸므로 prev에서 합친다).
-    for (const key of ['models', 'targets', 'featureModels', 'featureStatus']) next[key] = { ...prev[key], ...settings?.[key] };
+    // 다섯 중첩 칸은 넘긴 값만 얹고 나머지는 저장값을 남긴다(앞 Object.assign이 칸을 통째로 바꾸므로 prev에서 합친다).
+    for (const key of ['models', 'targets', 'featureModels', 'featureStatus', 'memoryThinking']) next[key] = { ...prev[key], ...settings?.[key] };
     next.provider = AI_SUMMARY_PROVIDERS.includes(next.provider) ? next.provider : 'gemini';
     next.turnCount = Number(next.turnCount) === 0 ? 0 : Math.max(1, Math.min(100, Number(next.turnCount) || 30));
     const serialized=JSON.stringify(next);
@@ -4527,6 +4504,13 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
     const selected = base.featureModels?.[feature] || { provider:base.provider, model:base.models?.[base.provider] };
     const provider = AI_SUMMARY_PROVIDERS.includes(selected.provider) ? selected.provider : base.provider;
     return { ...base, provider, models:{ ...base.models, [provider]:String(selected.model || base.models?.[provider] || AI_SUMMARY_PROVIDER_DEFAULTS[provider]?.model || '') } };
+  }
+  // AI 기억정리 영역들의 저장된 추론 중 이 호출 모델이 지원하는 가장 높은 값. 묶음 요청은 품질 우선(2026-12-14 사용자 결정). 없으면 ''(지금과 같은 요청).
+  // 함께 나가는 영역 중 '기본'인 것이 있고 그 기본이 더 높으면 ''를 돌려줘 낮추지 않는다.
+  function aiMemoryEffort(areas,settings){
+    const model=String(settings.models?.[settings.provider]||''),saved=loadAiSummarySettings().memoryThinking||{},levels=aiEffortLevels(settings.provider,model),rank=level=>AI_EFFORT_ORDER.indexOf(level==='auto'?'medium':level);
+    const top=areas.map(area=>saved[area]).filter(level=>levels.includes(level)).sort((a,b)=>rank(b)-rank(a))[0]||'';
+    return areas.some(area=>!levels.includes(saved[area])&&rank(AI_EFFORT_AREAS[area]?.def||aiEffortDefault(settings.provider,model))>rank(top))?'':top;
   }
 
   // 저장된 성공/오류 상태는 그때 실제로 사용한 provider+model과 현재 선택이 같을 때만 유효합니다.
@@ -4647,9 +4631,6 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
         return { inputPerMillion:4.00, outputPerMillion:20.00, source:'OpenAI 공식 기본 단가' };
       }
     }
-    if (google && /^gemini-3\.7-flash(?:$|-)/.test(name)) {
-      return { inputPerMillion:0.75, outputPerMillion:3.75, source:'Google 공식 global 단가 · 2026-12-31까지' };
-    }
     if (google && /^gemini-3\.5-flash-lite(?:$|-)/.test(name)) {
       return { inputPerMillion:0.30, outputPerMillion:2.50, source:'Google 공식 global 단가' };
     }
@@ -4686,16 +4667,16 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
   function getAiPricing(settings, provider, model, at = Date.now()) {
     const providerId=String(provider||'').toLowerCase(),modelId=String(model||'').trim().toLowerCase();
     const googleProvider=['gemini','firebase','vertex'].includes(providerId);
-    if(googleProvider&&(modelId==='gemini-4-argon'||modelId==='gemini-4-carbon')){
+    if(googleProvider&&modelId==='gemini-4-carbon'){
       const standard=Number(at)>=Date.UTC(2026,11,1),nonGlobal=providerId==='vertex'&&String(settings?.vertexLocation||'global').trim().toLowerCase()!=='global',factor=nonGlobal?1.1:1;
-      return {inputPerMillion:(standard?4:2)*factor,outputPerMillion:(standard?20:10)*factor,source:`Google 공식 ${nonGlobal?'non-global':'global'} ${modelId==='gemini-4-carbon'?'Carbon':'Argon'} 단가 · ${standard?'2026-12-01 이후':'2026-11-30까지'}`};
+      return {inputPerMillion:(standard?4:2)*factor,outputPerMillion:(standard?20:10)*factor,source:`Google 공식 ${nonGlobal?'non-global':'global'} Carbon 단가 · ${standard?'2026-12-01 이후':'2026-11-30까지'}`};
     }
-    const flatRate={'gemini-4-neon':[3,15,'Neon'],'gemini-4-hydrogen':[1.5,7.5,'Hydrogen']}[modelId];
+    const flatRate={'gemini-4-neon':[3,15,'Neon'],'gemini-4-hydrogen':[1.5,7.5,'Hydrogen'],'gemini-helium':[1.5,7.5,'Helium']}[modelId];
     if(googleProvider&&flatRate){
       const nonGlobal=providerId==='vertex'&&String(settings?.vertexLocation||'global').trim().toLowerCase()!=='global',factor=nonGlobal?1.1:1;
       return {inputPerMillion:flatRate[0]*factor,outputPerMillion:flatRate[1]*factor,source:`Google 공식 ${nonGlobal?'non-global':'global'} ${flatRate[2]} 단가`};
     }
-    if(googleProvider&&/^gemini-3\.8-flash(?:$|-)/.test(modelId)){
+    if(googleProvider&&/^gemini-3\.[78]-flash(?:$|-)/.test(modelId)){
       const later=Number(at)>=Date.UTC(2027,0,1);
       return {inputPerMillion:later?1.5:0.75,outputPerMillion:later?7.5:3.75,source:`Google 공식 Standard 단가 · ${later?'2027-01-01 이후':'2026-12-31까지'}`};
     }
@@ -4794,10 +4775,10 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
       history.sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
       history = history.slice(0, AI_ROOM_USAGE_HISTORY_LIMIT);
     }
-    // 저장 날짜·토큰이 남은 아르곤·카본 미산정 내역만 당시 단가로 보완합니다. 이미 계산된 비용은 유지합니다.
+    // 저장 날짜·토큰이 남은 카본 미산정 내역만 당시 단가로 보완합니다. 아르곤 단가표는 없어 옛 아르곤 미산정 내역은 그대로 둡니다. 이미 계산된 비용은 유지합니다.
     // 과거 Vertex 내역에는 리전이 없어 정확한 단가를 확인할 수 없으므로 보완하지 않습니다.
     for (const entry of history) {
-      if (entry.costUsd != null || !['gemini-4-argon','gemini-4-carbon'].includes(entry.model) || !['gemini','firebase'].includes(entry.provider) || !/^\d{4}-\d{2}-\d{2}T/.test(entry.at)) continue;
+      if (entry.costUsd != null || entry.model !== 'gemini-4-carbon' || !['gemini','firebase'].includes(entry.provider) || !/^\d{4}-\d{2}-\d{2}T/.test(entry.at)) continue;
       const at = Date.parse(entry.at), aggregate = features[entry.feature];
       if (!Number.isFinite(at) || !aggregate || aggregate.unpricedCalls < entry.callCount || entry.inputTokens + entry.outputTokens <= 0) continue;
       const costUsd = estimateAiCostUsd(entry, getAiPricing({}, entry.provider, entry.model, at));
@@ -5074,7 +5055,11 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
       try{
         const value=await rpcmAiRerankRelatedLogCandidatesNow(room,context,candidates,count,{...options,prefetchWork:true,deferUsageSave:true,control,check(){if(!live()||rpcmRecallPrefetchSignature(room,context,candidates,count)!==key)throw Object.assign(new Error('미리 검토 원문·설정이 바뀌었습니다.'),{code:'RPCM_HISTORY_STALE'});}});
         if(live()&&rpcmRecallPrefetchSignature(room,context,candidates,count)===key)row.entries.set(key,{keys:value.selected.map(r=>String(r.block.key)),report:value.report,until:Date.now()+300000});
-      }catch(error){if(live())row.entries.set(key,{error:true,until:Date.now()+60000});}
+      }catch(error){if(live()){
+        row.entries.set(key,{error:true,until:Date.now()+60000});
+        // 시간을 넘긴 요청도 요금이 나올 수 있어 같은 응답에서는 다시 부르지 않습니다.
+        if(['AI_REQUEST_TIMEOUT','AI_DEADLINE'].includes(error?.code))row.calls=2;
+      }}
       finally{if(row.control===control)row.control=null;while(row.entries.size>4)row.entries.delete(row.entries.keys().next().value);}
     };
     row.timer=setTimeout(run,500);return candidates;
@@ -5751,25 +5736,42 @@ try {
   // Response-refiner-only capabilities for the existing generateContent transports.
   // Gemini API / Firebase AI Logic thinking docs: low/medium/high for these text models.
   function thinkingLevelsFor(model){
-    return /^gemini-4-(?:hydrogen|neon)$/.test(String(model||'').trim().toLowerCase())?['low','medium','high','xhigh']:['low','medium','high'];
+    const name=String(model||'').trim().toLowerCase();
+    return name==='gemini-helium'?['minimal','low','medium','high','xhigh']:/^gemini-4-(?:hydrogen|neon)$/.test(name)?['low','medium','high','xhigh']:['low','medium','high'];
   }
   function refinerThinkingLevels(provider,model){
     if(!['gemini','firebase','vertex'].includes(provider))return [];
     const name=String(model||'').toLowerCase();
-    if(/^gemini-4-(?:argon|carbon|hydrogen|neon)$/.test(name))return thinkingLevelsFor(name);
+    if(/^(?:gemini-4-(?:carbon|hydrogen|neon)|gemini-helium)$/.test(name))return thinkingLevelsFor(name);
     if(/^gemini-(?:3\.(?:8|7|6)-flash|3\.5-flash(?:-lite)?|3\.1-(?:pro-preview|flash-lite)|3-flash-preview|2\.5-(?:pro|flash(?:-lite)?))$/.test(name))return ['low','medium','high'];
     if(name==='gemini-3-pro-preview')return ['low','high'];
     return [];
   }
+  // AI 기억정리 영역별 추론 값 목록. Gemini 계열은 응답교정 목록 그대로, OpenAI는 Chat Completions reasoning_effort(2026-12 공식 문서: GPT-5·o 계열 low~high, GPT-5.4 이상·GPT-6은 xhigh까지).
+  // DeepSeek 목록 모델(deepseek-chat·reasoner)은 옛 이름이라 단계 문서가 없어 빈 목록이다.
+  function aiEffortLevels(provider,model){
+    const name=String(model||'').trim().toLowerCase();
+    if(provider!=='openai')return refinerThinkingLevels(provider,name);
+    if(/(?:^|[.-])(?:chat|pro)(?:[.-]|$)|^o1-(?:mini|preview)/.test(name))return []; // 추론 값을 안 받거나(chat·o1-mini·preview) high만 받는(pro) 모델
+    return /^(?:gpt-5\.[4-9]|gpt-6)(?:[.-]|$)/.test(name)?['low','medium','high','xhigh']:/^(?:gpt-5|o\d)(?:[.-]|$)/.test(name)?['low','medium','high']:[];
+  }
+  // 추론을 고르지 않았을 때 그 모델이 실제로 쓰는 단계(2026-12-25 확인: Google Cloud 'Thinking' 문서의 모델별 기본값, OpenAI 'Reasoning models' 문서). auto=모델이 정함, ''=문서로 확인하지 못함.
+  function aiEffortDefault(provider,model){
+    const name=String(model||'').trim().toLowerCase();
+    if(!aiEffortLevels(provider,name).length)return '';
+    if(provider==='openai')return /^(?:gpt-(?:5|5\.[56]|6)|o[34])(?:-|$)/.test(name)?'medium':'';
+    if(/^gemini-2\.5-/.test(name))return 'auto';
+    return /-flash-lite$/.test(name)?'minimal':/^(?:gemini-4-carbon|gemini-3\.[5-8]-flash)$/.test(name)?'medium':'high';
+  }
   function aiGeminiThinkingConfig(model, options = {}) {
     const name = String(model || '').trim().toLowerCase();
     const level = String(options.thinkingLevel || '').toLowerCase();
-    if(options.responseRefiner){
+    if(options.responseRefiner||options.featureThinking){
       const allowed=refinerThinkingLevels('gemini',name);if(!allowed.includes(level))return null;
       if(/^gemini-2\.5/.test(name))return {thinkingBudget:{low:/flash-lite$/.test(name)?512:256,medium:4096,high:8192}[level],includeThoughts:false};
       return {thinkingLevel:level==='xhigh'?'xhigh':level.toUpperCase(),includeThoughts:false};
     }
-    if (/^gemini-4-(?:argon|carbon|hydrogen|neon)$/.test(name) || /^gemini-3\.8-flash(?:$|-)/.test(name)) return { thinkingLevel:thinkingLevelsFor(name).includes(level) ? (level === 'xhigh' ? 'xhigh' : level.toUpperCase()) : (/^gemini-4-(?:hydrogen|neon)$/.test(name) ? 'HIGH' : 'MEDIUM'), includeThoughts:false };
+    if (/^(?:gemini-4-(?:carbon|hydrogen|neon)|gemini-helium)$/.test(name) || /^gemini-3\.8-flash(?:$|-)/.test(name)) return { thinkingLevel:thinkingLevelsFor(name).includes(level) ? (level === 'xhigh' ? 'xhigh' : level.toUpperCase()) : (/^(?:gemini-4-(?:hydrogen|neon)|gemini-helium)$/.test(name) ? 'HIGH' : 'MEDIUM'), includeThoughts:false };
     if (level !== 'low') return null;
     if (/^gemini-3(?:[.-]|$)/.test(name)) return { thinkingLevel:'LOW', includeThoughts:false };
     if (/^gemini-2\.5(?:[.-]|$)/.test(name)) return { thinkingBudget:128, includeThoughts:false };
@@ -5777,8 +5779,8 @@ try {
   }
 
   function aiGeminiPayload(systemInstruction, prompt, maxOutputTokens = 8192, options = {}) {
-    const argon = /^gemini-4-(?:argon|carbon)$/i.test(String(options.model || '').trim()), hydrogen = /^gemini-4-(?:hydrogen|neon)$/i.test(String(options.model || '').trim());
-    const generationConfig = { ...(/^(?:gemini-4-(?:argon|carbon|hydrogen|neon)$|gemini-3\.8-flash(?:$|-))/i.test(String(options.model || '')) ? {} : { temperature:0.2 }), maxOutputTokens:hydrogen && !options.test ? 65536 : argon && !options.test ? 32768 : Math.max(128, Number(maxOutputTokens) || 8192) };
+    const carbon = /^gemini-4-carbon$/i.test(String(options.model || '').trim()), hydrogen = /^(?:gemini-4-(?:hydrogen|neon)|gemini-helium)$/i.test(String(options.model || '').trim());
+    const generationConfig = { ...(/^(?:gemini-4-(?:carbon|hydrogen|neon)$|gemini-helium$|gemini-3\.8-flash(?:$|-))/i.test(String(options.model || '')) ? {} : { temperature:0.2 }), maxOutputTokens:hydrogen && !options.test ? 65536 : carbon && !options.test ? 32768 : Math.max(128, Number(maxOutputTokens) || 8192) };
     if (options.responseJsonSchema) {
       generationConfig.responseMimeType = 'application/json';
       generationConfig.responseSchema = options.responseJsonSchema;
@@ -5830,6 +5832,7 @@ try {
       ...(tokenField === 'max_completion_tokens' ? { max_completion_tokens:tokenLimit } : { max_tokens:tokenLimit }),
       ...(!options.omitOpenAiTemperature && tokenField === 'max_tokens' ? { temperature:0.2 } : {}),
       ...(options.responseJsonSchema ? { response_format:{ type:'json_object' } } : {}),
+      ...(options.reasoningEffort ? { reasoning_effort:options.reasoningEffort } : {}),
     };
   }
 
@@ -5848,10 +5851,13 @@ try {
     };
   }
 
-  // 아르곤·카본·하이드로젠 일반 작업은 긴 출력 때문에 20분까지 기다립니다. 시험 호출과 응답교정은 기존 한도를 유지합니다.
+  // 카본·하이드로젠·네온·헬륨 일반 작업과 추론을 medium 이상으로 고른 작업은 20분까지 기다립니다. 시험 호출과 응답교정은 기존 한도를 유지합니다.
+  // 답장 전송을 붙잡는 AI 맥락 검토는 추론을 올려도 모델별 기존 한도를 유지합니다(넘기면 키워드 검색으로 진행).
   const RPCM_ARGON_REQUEST_TIMEOUT_MS = 1200000;
   function rpcmArgonLongRequest(provider, model, options = {}) {
-    return !options.test && !options.responseRefiner && ['gemini','firebase','vertex'].includes(String(provider || '')) && /^gemini-4-(?:argon|carbon|hydrogen|neon)$/.test(String(model || '').trim().toLowerCase());
+    if (options.test || options.responseRefiner || options.recallPrefetch) return false;
+    if (options.featureThinking && options.feature !== 'context' && ['medium','high','xhigh'].includes(options.thinkingLevel)) return true;
+    return ['gemini','firebase','vertex'].includes(String(provider || '')) && /^(?:gemini-4-(?:carbon|hydrogen|neon)|gemini-helium)$/.test(String(model || '').trim().toLowerCase());
   }
   async function callAiSummaryProviderOnce(provider, settings, secret, systemInstruction, prompt, maxOutputTokens = 8192, options = {}) {
     let rpcmStage='generation';
@@ -5941,6 +5947,7 @@ try {
         headers,
         // 안드로이드 Edge 등 GM 요청 호환 문제가 있는 환경에서만 실패 후 일반 fetch로 재시도합니다.
         nativeFetchFallback:provider === 'openai',
+        ...(argonWait ? { timeout:argonWait } : {}),
         body:JSON.stringify(aiOpenAiChatPayload(model, systemInstruction, prompt, maxOutputTokens, {
           ...options,
           openAiTokenField:tokenField,
@@ -6003,6 +6010,11 @@ try {
 
   async function callAiSummaryProvider(provider,settings,secret,systemInstruction,prompt,maxOutputTokens=8192,onRetry=()=>{},options={}){
   if(options.test)options={...options,thinkingLevel:'low'};
+  else if(options.effort&&aiEffortLevels(provider,String(settings?.models?.[provider]||AI_SUMMARY_PROVIDER_DEFAULTS[provider]?.model||'')).includes(options.effort)){
+    // 기억정리 영역별 추론: 응답교정과 같은 변환을 쓰고, 생각 토큰에 답이 잘리지 않게 출력 상한을 응답교정과 같은 식으로 올린다(상한이라 쓴 만큼만 과금).
+    options={...options,thinkingLevel:options.effort,featureThinking:true,...(provider==='openai'?{reasoningEffort:options.effort}:{})};
+    maxOutputTokens=Math.max(Number(maxOutputTokens)||0,{minimal:16384,low:16384,medium:24576}[options.effort]||32768);
+  }
   settings=structuredClone(settings);const room=options.room||null,epoch=state.routeEpoch;
   const memoRule=!options.test&&room&&maxOutputTokens>128?userCanonMemoAiRule(room):'',instruction=String(systemInstruction||'')+memoRule;
   const delays=options.test||options.recallPrefetch||options.noAutoRetry||provider==='firebase'?[]:options.responseRefiner?[3000]:[4000,12000];
@@ -6933,7 +6945,7 @@ ${dialogueText}`;
       const prompt = buildDateSummaryAiPrompt(room, formatAiDialogueTurns(logTurns), recentLogContext);
       const inputChars = assertAiRequestFits(guide, prompt, '날짜요약');
       onStatus(`날짜요약 생성 중… (${logTurns.length}턴 · 입력 약 ${formatCount(inputChars)}자)`);
-      let result = await callAiSummaryProvider(settings.provider, settings, secret, guide, prompt, 16384, onStatus, { feature:'summary', room:scopeRoom });
+      let result = await callAiSummaryProvider(settings.provider, settings, secret, guide, prompt, 16384, onStatus, { feature:'summary', room:scopeRoom, effort:aiMemoryEffort(['summary'],settings) });
       addAiDraftUsage(draft, result);
       let truncated = AI_OUTPUT_TRUNCATED_RE.test(String(result.finishReason || ''));
       if (truncated) {
@@ -6941,7 +6953,7 @@ ${dialogueText}`;
         try {
           const retryPrompt = `${prompt}\n\n[재생성 필수]\n직전 응답이 출력 한도에서 끊겼습니다. 이어쓰기 조각이 아니라, 더 간결하게 줄여 모든 날짜 블록을 끝까지 완결한 전체 날짜요약을 처음부터 다시 작성하세요.`;
           assertAiRequestFits(guide, retryPrompt, '날짜요약 재생성');
-          const retry = await callAiSummaryProvider(settings.provider, settings, secret, guide, retryPrompt, 16384, onStatus, { feature:'summary', room:scopeRoom });
+          const retry = await callAiSummaryProvider(settings.provider, settings, secret, guide, retryPrompt, 16384, onStatus, { feature:'summary', room:scopeRoom, effort:aiMemoryEffort(['summary'],settings) });
           addAiDraftUsage(draft, retry);
           result = retry;
           truncated = AI_OUTPUT_TRUNCATED_RE.test(String(result.finishReason || ''));
@@ -6971,14 +6983,14 @@ ${dialogueText}`;
       const prompt = buildCurrentStateAiPrompt(room, formatAiDialogueTurns(stateTurns), directLogContext);
       const inputChars = assertAiRequestFits(guide, prompt, '현재상태');
       onStatus(`현재상태 생성 중… (${stateTurns.length}턴 · 입력 약 ${formatCount(inputChars)}자)`);
-      let result = await callAiSummaryProvider(settings.provider, settings, secret, guide, prompt, 16384, onStatus, { feature:'summary', room:scopeRoom });
+      let result = await callAiSummaryProvider(settings.provider, settings, secret, guide, prompt, 16384, onStatus, { feature:'summary', room:scopeRoom, effort:aiMemoryEffort(['summary'],settings) });
       addAiDraftUsage(draft, result);
       let checked = validateGeneratedCurrentState(result.text, { finishReason:result.finishReason });
       if (checked.errors.length) {
         onStatus(`현재상태 형식 오류로 전체 완성본을 1회 다시 생성합니다… (${checked.errors.join(' ')})`);
         const retryPrompt = `${prompt}\n\n[재생성 필수]\n직전 응답은 완전한 교체본 형식을 충족하지 못했습니다. 부분 출력이나 이어쓰기 조각을 내지 말고, 필요한 섹션만 구성한 전체 완성본을 처음부터 끝까지 출력하세요. 기존 섹션 개수를 억지로 유지하지 말고, 최상위 번호를 1부터 연속으로 다시 매기세요.`;
         assertAiRequestFits(guide, retryPrompt, '현재상태 재생성');
-        result = await callAiSummaryProvider(settings.provider, settings, secret, guide, retryPrompt, 16384, onStatus, { feature:'summary', room:scopeRoom });
+        result = await callAiSummaryProvider(settings.provider, settings, secret, guide, retryPrompt, 16384, onStatus, { feature:'summary', room:scopeRoom, effort:aiMemoryEffort(['summary'],settings) });
         addAiDraftUsage(draft, result);
         checked = validateGeneratedCurrentState(result.text, { finishReason:result.finishReason });
       }
@@ -7267,11 +7279,17 @@ ${dialogueText}`;
     return rpcmStoredCarrierRestoreLock(room,messageId)||rpcmStoredCarrierRestoreLock(loadPendingBackup(room.chatId),messageId);
   }
 
+  const RPCM_LOCKED_HELP='주입이 잠겨 있어 재검증으로는 풀리지 않습니다. ‘주입 해제’ 후 다시 주입하세요.';
+  // 다른 탭에서 잠기면 이 탭의 verified는 그대로라, 상태를 보여 줄 때는 잠금부터 본다.
+  function rpcmPendingStateLabel(room,verifiedLabel) {
+    return rpcmCarrierRestoreLock(room)?'주입 잠김':room.pending.reanchorRetry?'복구 대기':room.pending.verified?verifiedLabel:'서버 확인 필요';
+  }
+
   function rpcmMarkCarrierRestoreRequired(room,pending,reason='') {
     if(!room||!pending)return pending;
     pending.carrierRestoreRequired=true;pending.carrierRestoreRequiredAt=Date.now();pending.carrierRestoreReason=String(reason||'원문 복원 재검증 필요').slice(0,240);pending.verified=false;pending.verifiedAt=null;
     if(room.pending&&String(room.pending.messageId||'')===String(pending.messageId||''))Object.assign(room.pending,{carrierRestoreRequired:true,carrierRestoreRequiredAt:pending.carrierRestoreRequiredAt,carrierRestoreReason:pending.carrierRestoreReason,verified:false,verifiedAt:null});
-    savePendingBackup(room.chatId,room.pending||pending);return pending;
+    savePendingBackup(room.chatId,room.pending||pending);if(room===state.currentRoom)renderCarrierSyncStatusUi(room);return pending;
   }
 
   function rpcmClearCarrierRestoreLock(room,pending) {
@@ -8600,7 +8618,7 @@ ${dialogueText}`;
               assertRoom();
               const chunk=plan.chunks[i];working.querySelector('p').textContent=`${i+1}/${plan.chunks.length} 구간 분석 중…`;
               const instruction=`RP 전체 정독의 ${i+1}/${plan.chunks.length} 구간이다. 모든 턴을 순서대로 읽되 이 질문에 필요한 직접 근거만 찾는다. 추측을 사실로 쓰지 않는다. 각 quote는 해당 turn의 정확한 연속 부분 문자열이다. JSON 하나만 반환: {"part":${i+1},"findings":[{"turnKey":"실제 턴 키","quote":"원문 발췌 240자 이하","note":"질문 관련 사실·변화 300자 이하"}]}. 최대 8개. 해당 구간에 근거가 없으면 빈 배열.`;
-              const response=await callAiSummaryProvider(provider,settings,readAiSecret(provider),instruction,JSON.stringify({question:userText,mode:ASSISTANT_MODES[mode],part:i+1,total:plan.chunks.length,turns:chunk.map(assistantTurnCandidate)}),3200,message=>{if(working.isConnected)working.querySelector('p').textContent=`${i+1}/${plan.chunks.length} 구간 분석 중… ${message}`;},{feature:'utility',room,allowEmptyText:true});
+              const response=await callAiSummaryProvider(provider,settings,readAiSecret(provider),instruction,JSON.stringify({question:userText,mode:ASSISTANT_MODES[mode],part:i+1,total:plan.chunks.length,turns:chunk.map(assistantTurnCandidate)}),3200,message=>{if(working.isConnected)working.querySelector('p').textContent=`${i+1}/${plan.chunks.length} 구간 분석 중… ${message}`;},{feature:'utility',room,allowEmptyText:true,effort:aiMemoryEffort(['utility'],settings)});
               assertRoom();if(/(?:MAX_TOKENS|LENGTH|TOKEN_LIMIT|INCOMPLETE)/i.test(String(response.finishReason||'')))throw new Error(`${i+1}/${plan.chunks.length} 구간 출력이 중단됐습니다. 전체 정독을 완료하지 않았습니다.`);
               rawFindings.push(assistantParseChunk(response.text,i+1,chunk));
             }
@@ -8613,7 +8631,7 @@ ${dialogueText}`;
                 const original=selectedTurns.filter(turn=>keys.has(String(turn.key)));
                 if(!original.length){reduced.push({part:reduced.length+1,findings:[]});continue;}
                 working.querySelector('p').textContent=`구간 근거 ${Math.floor(i/8)+1}/${Math.ceil(findings.length/8)} 압축 중…`;
-                const response=await callAiSummaryProvider(provider,settings,readAiSecret(provider),`이미 원문 대조를 통과한 근거만 시간순으로 압축한다. 새로운 사실·인용을 만들지 않는다. JSON: {"part":${reduced.length+1},"findings":[{"turnKey":"기존 키","quote":"기존 정확 인용","note":"300자 이하"}]}. 최대 8개.`,JSON.stringify({question:userText,findings:group}),2600,()=>{},{feature:'utility',room,allowEmptyText:true});
+                const response=await callAiSummaryProvider(provider,settings,readAiSecret(provider),`이미 원문 대조를 통과한 근거만 시간순으로 압축한다. 새로운 사실·인용을 만들지 않는다. JSON: {"part":${reduced.length+1},"findings":[{"turnKey":"기존 키","quote":"기존 정확 인용","note":"300자 이하"}]}. 최대 8개.`,JSON.stringify({question:userText,findings:group}),2600,()=>{},{feature:'utility',room,allowEmptyText:true,effort:aiMemoryEffort(['utility'],settings)});
                 assertRoom();reduced.push(assistantParseChunk(response.text,reduced.length+1,original));
               }
               if(JSON.stringify(reduced).length>=JSON.stringify(findings).length)throw new Error('구간 결과를 안전한 최종 입력 크기로 압축하지 못했습니다.');
@@ -8630,7 +8648,7 @@ ${dialogueText}`;
         const payload=JSON.stringify({...prepared,question:userText,mode:ASSISTANT_MODES[mode],scope:ASSISTANT_SCOPES[scope],conversation:history,conversationRule});
         if(payload.length>95000 || assistantEstimatedTokens(payload)>32000)throw new Error('선택 자료가 모델 안전 입력량을 넘습니다. 범위를 줄이거나 전체 RP 정독을 사용해 주세요.');
         working.querySelector('p').textContent=plan?.chunks.length>1?'최종 답변 구성 중…':'AI가 자료를 검토하는 중…';
-        const response=await callAiSummaryProvider(provider,settings,readAiSecret(provider),assistantModeInstruction(mode),`AI 어시스턴트 입력 JSON:\n${payload}`,8192,message=>{if(working.isConnected)working.querySelector('p').textContent=`AI가 답변하는 중… ${message}`;},{feature:'utility',room,allowEmptyText:true});
+        const response=await callAiSummaryProvider(provider,settings,readAiSecret(provider),assistantModeInstruction(mode),`AI 어시스턴트 입력 JSON:\n${payload}`,8192,message=>{if(working.isConnected)working.querySelector('p').textContent=`AI가 답변하는 중… ${message}`;},{feature:'utility',room,allowEmptyText:true,effort:aiMemoryEffort(['utility'],settings)});
         assertRoom();if(/(?:MAX_TOKENS|LENGTH|TOKEN_LIMIT|INCOMPLETE)/i.test(String(response.finishReason||'')))throw new Error('AI 답변이 출력 한도에서 끊겼습니다.');
         const result=parseMemoryAssistantAnswer(response.text,prepared,mode);
         const refs=result.citations.slice(0,8),answer=result.answer;
@@ -8684,7 +8702,7 @@ ${dialogueText}`;
         working.querySelector('p').textContent='AI가 저장 자료를 검토하는 중…';
         const answerMode=['naturalSearch','related','source'].includes(tool);
         const instruction=answerMode?`${utilityInstruction(tool)}\n질문에 실제로 답하는 짧은 한국어 문장을 answer에 작성한다. 모든 사실에는 입력의 실제 REF만 citations에 넣는다. 근거가 부족하면 불확실하다고 명시하고 citations를 비운다. 대화 기록은 사실 근거가 아니다. JSON 객체 하나만 반환: {"tool":"${tool}","answer":"짧은 답","citations":["실제 REF"],"results":[${tool==='source'?'{"ref":"실제 REF","level":"direct|strong|indirect|none","reason":"근거"}':'{"ref":"실제 REF","reason":"근거","confidence":"high|medium|low"}'}]}.` : utilityInstruction(tool);
-        const response=await callAiSummaryProvider(provider,settings,readAiSecret(provider),instruction,`도우미 입력 JSON:\n${payload}`,8192,message=>{if(working.isConnected)working.querySelector('p').textContent=`AI가 검토하는 중… ${message}`;},{feature:'utility',room,allowEmptyText:true});
+        const response=await callAiSummaryProvider(provider,settings,readAiSecret(provider),instruction,`도우미 입력 JSON:\n${payload}`,8192,message=>{if(working.isConnected)working.querySelector('p').textContent=`AI가 검토하는 중… ${message}`;},{feature:'utility',room,allowEmptyText:true,effort:aiMemoryEffort(['utility'],settings)});
         if(!backdrop.isConnected)return;
         if(state.currentRoom !== room) throw new Error('채팅방이 바뀌었습니다. 이 방에서 다시 열어 주세요.');
         if(/(?:MAX_TOKENS|LENGTH|TOKEN_LIMIT|INCOMPLETE)/i.test(String(response.finishReason||'')))throw new Error('AI 답변이 출력 한도에서 끊겼습니다.');
@@ -8790,7 +8808,7 @@ ${dialogueText}`;
           if(payload.length>90000)throw new Error('분석 자료가 안전 크기를 넘었습니다. 범위를 좁혀 다시 시도해 주세요.');
           if(!backdrop.isConnected)return;
           setStatus('AI가 후보를 검토하는 중…');
-          const response=await callAiSummaryProvider(provider,settings,readAiSecret(provider),utilityInstruction(tool),`도구 입력 JSON:\n${payload}`,8192,message=>{if(backdrop.isConnected)setStatus(`AI가 후보를 검토하는 중… ${message}`);},{feature:'utility',room,allowEmptyText:true});
+          const response=await callAiSummaryProvider(provider,settings,readAiSecret(provider),utilityInstruction(tool),`도구 입력 JSON:\n${payload}`,8192,message=>{if(backdrop.isConnected)setStatus(`AI가 후보를 검토하는 중… ${message}`);},{feature:'utility',room,allowEmptyText:true,effort:aiMemoryEffort(['utility'],settings)});
           if(!backdrop.isConnected)return;
           if(/(?:MAX_TOKENS|LENGTH|TOKEN_LIMIT|INCOMPLETE)/i.test(String(response.finishReason||'')))throw new Error('AI 응답이 출력 한도에서 끊겼습니다.');
           result=validateUtilityResult(parseUtilityJson(response.text,tool),input);resultTool=tool;
@@ -8964,7 +8982,7 @@ ${dialogueText}`;
           const input = items.map(item => ({ ITEM_ID:String(item.id), TITLE:String(item.title || ''), CURRENT_FOLDER:String(item.itemFolder || '').trim() || '미분류', CONTENT:String(item.content || ''), ALIASES:Array.isArray(item.aliases) ? item.aliases : [] }));
           const prompt = `기존 폴더: ${JSON.stringify(existingFolders)}\n분석 범위: ${scopeEl.value === 'all' ? '전체 물품' : '미분류만'}\n중요 물품 목록:\n${JSON.stringify(input)}\n\n결과 형식: {"folders":["사용하거나 제안하는 폴더명"],"assignments":[{"itemId":"입력 ITEM_ID","folder":"폴더명 또는 미분류","reason":"CONTENT에서 확인한 짧은 근거"}]}\n변경할 근거가 없는 물품은 assignments에서 생략해도 됩니다. 제목·내용·별칭 등 다른 필드는 절대 출력하지 마세요.`;
           setStatus('물품 폴더를 분류하는 중…');
-          const result = await callAiSummaryProvider(provider, settings, readAiSecret(provider), systemInstruction, prompt, 8192, message => { if (backdrop.isConnected) setStatus(`물품 폴더를 분류하는 중… ${message}`); }, { feature:'itemFolder', room, allowEmptyText:true });
+          const result = await callAiSummaryProvider(provider, settings, readAiSecret(provider), systemInstruction, prompt, 8192, message => { if (backdrop.isConnected) setStatus(`물품 폴더를 분류하는 중… ${message}`); }, { feature:'itemFolder', room, allowEmptyText:true, effort:aiMemoryEffort(['itemFolder'],settings) });
           if (!backdrop.isConnected) return;
           if (/(?:MAX_TOKENS|LENGTH|TOKEN_LIMIT|INCOMPLETE)/i.test(String(result.finishReason || ''))) throw new Error('AI 응답이 출력 한도에서 끊겼습니다.');
           const assignments = parseImportantItemFolderProposal(result.text, items, existingFolders);
@@ -9852,7 +9870,6 @@ ${dialogueText}`;
     if(state.currentRoom!==room||JSON.stringify(room)!==before)throw new Error('인물정보 삭제 저장 후 화면의 자료가 바뀌었습니다. 새로고침 후 확인해 주세요.');
     rpcmReplaceRoomObject(room,stored);
   }
-  async function deletePersonSpeechRecord(room,id){return deletePersonStateRecord(room,id,'speech');}
 
   // FULL·가져오기에서 생략된 말투·관계 칸은 기존 값을 유지한다(빈 문자열·null은 비움).
   function personKeptField(entry, old, key) {
@@ -10303,11 +10320,12 @@ ${dialogueText}`;
         void persist().then(() => renderModalIfOpen());
       } else if (event.target.matches('[data-field]')) {
         editCard(event.target, true);
+        if (event.target.dataset.field === 'person' && overlay.querySelector('#rpcm-person-filter')?.value) state.personFilter = event.target.value.trim(); // 고른 인물로 거르는 중이면 이름을 바꾼 카드가 사라지지 않게 따라간다
         if (['inject','status','category'].includes(event.target.dataset.field)) setTimeout(() => renderModalIfOpen(), 0);
       }
     });
     panel.querySelector('#rpcm-knowledge-add').onclick = async () => {
-      const card = { id:'kc_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 9), person:'', fact:'', status:'unconfirmed', category:'auto', evidence:'', inject:false, updatedAt:nowIso() };
+      const card = { id:'kc_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 9), person:overlay.querySelector('#rpcm-person-filter')?.value ? state.personFilter : '', fact:'', status:'unconfirmed', category:'auto', evidence:'', inject:false, updatedAt:nowIso() };
       room.knowledgeCards.push(card);
       state.personKnowledgeCategory = 'all';
       await saveRoom(room);
@@ -10317,7 +10335,7 @@ ${dialogueText}`;
         item.open = true;
         item.querySelector('.rpcm-knowledge-read').hidden = true;
         item.querySelector('.rpcm-knowledge-fields').hidden = false;
-        item.querySelector('[data-field="person"]')?.focus();
+        requestAnimationFrame(() => requestAnimationFrame(() => item.querySelector('[data-field="person"]')?.focus())); // 펼침 효과가 시작된 다음 프레임부터 초점을 받는다
       }
     };
     listen('click', event => {
@@ -10800,7 +10818,7 @@ ${dialogueText}`;
     };
     const partnerHtml=(target,index,kind)=>{
       const relations=target.records.filter(row=>row.type===kind),preview=relations.find(row=>isActor(row.person))||relations[0];
-      const label=kind==='relationship'?relations.map(personReaderRelationshipLabel).find(Boolean):'호칭·말투';
+      const label=kind==='relationship'?personRelationPartnerRole(relations,target.name,selected):'호칭·말투';
       const teaser=kind==='relationship'?preview?.stance||preview?.official:preview?.address||preview?.tone;
       const speech=kind==='relationship'&&target.records.some(row=>row.type==='speech');
       return `<details class="rpcm-person-reader-partner" data-person-partner="${escapeValue(target.name)}" ${index===0?'open':''}><summary>${personPinButton(room,target.name,vm.actors.find(row=>manualPersonName(row.name)===manualPersonName(target.name)))}<span><strong>${escapeValue(target.name)}</strong>${label?`<em>${escapeValue(label)}</em>`:''}</span><p>${escapeValue(teaser||'저장된 양방향 기록을 확인하세요.')}</p></summary><div class="rpcm-person-reader-directions">${direction(target,kind,true)}${direction(target,kind,false)}</div>${speech?`<details class="rpcm-person-reader-speech"><summary>서로 쓰는 호칭·말투</summary><div class="rpcm-person-reader-directions">${direction(target,'speech',true)}${direction(target,'speech',false)}</div></details>`:''}</details>`;
@@ -10820,8 +10838,9 @@ ${dialogueText}`;
     const empty=text=>`<p class="rpcm-person-reader-empty">${text}</p>`;
     const body=pane==='knowledge'?`<div class="rpcm-person-reader-caption"><span>기록 있는 정보 ${knownFacts.length} · 전체 정보 ${facts.length}</span><small>이 인물의 카드가 없으면 확인 안 됨으로 표시합니다.</small></div>${facts.map(factHtml).join('')||empty('저장된 인지 정보가 없습니다.')}`:pane==='speech'?speaking.map((target,index)=>partnerHtml(target,index,'speech')).join('')||empty('저장된 호칭·말투가 없습니다.'):pane==='review'?reviewHtml||empty('이전에 종료한 기록이 없습니다.'):relational.map((target,index)=>partnerHtml(target,index,'relationship')).join('')||empty('저장된 관계 정보가 없습니다. 호칭 탭에서 서로 쓰는 호칭·말투를 확인할 수 있습니다.');
     host.dataset.pane=pane;host.dataset.personName=selected;
-    host.innerHTML=`<section class="rpcm-person-reader" data-person-name="${escapeValue(selected)}"><header class="rpcm-person-reader-head"><span class="rpcm-person-reader-avatar">${escapeValue(Array.from(selected)[0]||'?')}</span><div class="rpcm-person-reader-head-copy"><h3>${escapeValue(selected)}</h3><p>${escapeValue(actor.aliases.join(' · '))}${actor.aliases.length?' · ':''}관계 ${relational.length} · 인지 ${knownFacts.length}</p></div><div class="rpcm-person-reader-head-actions">${active?'<span class="rpcm-person-reader-status" data-status="aware">지금 주입</span>':''}</div></header>${personReaderTabs(pane,archived.length)}<div class="rpcm-person-reader-body" role="tabpanel" aria-label="${{relationship:'관계',knowledge:'인지',speech:'호칭·말투',review:'이전 검토'}[pane]}">${body}</div></section>`;
+    host.innerHTML=`<section class="rpcm-person-reader" data-person-name="${escapeValue(selected)}"><header class="rpcm-person-reader-head"><span class="rpcm-person-reader-avatar">${escapeValue(Array.from(selected)[0]||'?')}</span><div class="rpcm-person-reader-head-copy"><h3>${escapeValue(selected)}</h3><p>${escapeValue(actor.aliases.join(' · '))}${actor.aliases.length?' · ':''}관계 ${relational.length} · 인지 ${knownFacts.length}</p></div><div class="rpcm-person-reader-head-actions">${active?'<span class="rpcm-person-reader-status" data-status="aware">지금 주입</span>':''}<button type="button" class="rpcm-person-reader-edit" data-person-big-edit>크게 편집</button></div></header>${personReaderTabs(pane,archived.length)}<div class="rpcm-person-reader-body" role="tabpanel" aria-label="${{relationship:'관계',knowledge:'인지',speech:'호칭·말투',review:'이전 검토'}[pane]}">${body}</div></section>`;
     host.onclick=event=>{
+      if(event.target.closest('[data-person-big-edit]')){openPersonBigEditor(room,overlay,selected);return;}
       const pin=event.target.closest('[data-person-pin]');if(pin){event.preventDefault();void personTogglePin(room,overlay,pin.dataset.personPin);return;}
       const edit=event.target.closest('[data-profile-edit]');if(edit){openPersonCoreCardEditor(room,overlay,edit.dataset.profileEdit,edit.dataset.profileId);return;}
       const restore=event.target.closest('[data-profile-restore]');if(!restore)return;
@@ -10874,7 +10893,7 @@ ${dialogueText}`;
     const relationPanel = record => `<section class="m3-panel" data-key="rel-${esc(record.id)}" data-new-person-id="${esc(record.id)}" style="--cc:var(--m3-accent)"><div class="m3-row"><b class="m3-grow">${esc(record.person)} → ${esc(record.target)}</b>${record.inject ? badge('주입 포함') : badge('보관만')}</div>${record.official ? `<p><b>공식 관계</b><br>${esc(record.official)}</p>` : ''}${record.stance ? `<p><b>현재 의미·태도</b><br>${esc(record.stance)}</p>` : ''}${record.conflict ? `<p><b>남은 쟁점</b><br>${esc(record.conflict)}</p>` : '<p class="m3-muted">기록된 남은 쟁점 없음</p>'}${record.trajectory ? `<details class="m3-fold2 rpcm-profile-trajectory"><summary>핵심 전환 · ${String(record.trajectory).length}자 ${personCoreIcon('chev')}</summary><div class="m3-fb">${esc(record.trajectory)}</div></details>` : ''}${record.evidence ? `<details class="m3-fold2"><summary>최근 대표 근거 ${personCoreIcon('chev')}</summary><div class="m3-fb">${esc(record.evidence)}</div></details>` : ''}<div class="m3-row m3-card-actions">${personCoreButton('편집','editRelationship',record.id)}</div></section>`;
     const reviewPanel = row => `<section class="m3-panel" data-key="rv-${esc(row.id)}" style="--cc:var(--m3-accent)"><div class="m3-row">${badge(row.kind === 'knowledge' ? '인지' : row.kind === 'speech' ? '호칭·말투' : '관계·감정선')}<b class="m3-grow">${esc(row.title)}</b></div>${row.evidence ? `<blockquote class="m3-quote">${esc(row.evidence)}</blockquote>` : ''}${row.at ? `<p class="m3-muted">마지막 기록 · ${esc(row.at)}</p>` : ''}<div class="m3-row m3-card-actions">${personCoreButton('다시 활성화','restore',`${row.kind}|${row.id}`)}</div></section>`;
     const tabHtml = selected?'':personReaderTabs(pane,vm.archived.length);
-    const actorsHtml = `<div class="m3-sechead"><span class="m3-person-heading"><b>인물 ${visibleActors.length}${hiddenActors.size?` · 숨김 ${hiddenActors.size}`:''}</b><small class="m3-muted">고정 우선 · ${personAppearanceCounts.has(roomKey)?'RP 등장 턴 빈도순':'기록 빈도순 · RP 확인 후 자동 정렬'}</small></span><span class="m3-actions">${hiddenActors.size?personCoreButton(`숨긴 인물 ${hiddenActors.size}명`,'manageHidden'):''}${personCoreButton('전체 보기','selectActor','','mini' + (selected ? '' : ' is-on'))}${personCoreButton('인물 추가','addActor')}${personInjectionGroupHtml(room)}</span></div><div class="m3-people" role="list" aria-label="인물 선택">${visibleActors.map(actor => `<div class="m3-who${selected === actor.name ? ' is-selected' : ''}" data-key="who-${esc(actor.name)}" data-new-actor="${esc(actor.name)}" role="listitem">${actor.pc ? '<span class="m3-me">PC</span>' : ''}${personPinButton(room,actor.name,actor)}<button type="button" class="m3-person-open" data-person-core-action="selectActor" data-person-core-arg="${esc(actor.name)}" aria-pressed="${selected === actor.name}"><span class="m3-av">${esc(Array.from(actor.name)[0] || '?')}</span><b>${esc(actor.name)}</b><small>${esc(actor.aliases.join(' · ') || '별칭 없음')}</small></button><button type="button" class="m3-person-meta" data-person-core-action="editActor" data-person-core-arg="${esc(actor.name)}" aria-label="${esc(actor.name)} 표시 정보 편집">${personCoreIcon('edit')}</button></div>`).join('') || '<p class="m3-muted">등록된 인물이 없습니다.</p>'}</div>`;
+    const actorsHtml = `<div class="m3-sechead"><span class="m3-person-heading"><b>인물 ${visibleActors.length}${hiddenActors.size?` · 숨김 ${hiddenActors.size}`:''}</b><small class="m3-muted">고정 우선 · ${personAppearanceCounts.has(roomKey)?'RP 등장 턴 빈도순':'기록 빈도순 · RP 확인 후 자동 정렬'}</small></span><span class="m3-actions">${hiddenActors.size?personCoreButton(`숨긴 인물 ${hiddenActors.size}명`,'manageHidden'):''}${personCoreButton('전체 보기','selectActor','','mini' + (selected ? '' : ' is-on'))}${personCoreButton('크게 편집','bigEdit')}${personCoreButton('관계도','relationMap')}${personCoreButton('인물 추가','addActor')}${personInjectionGroupHtml(room)}</span></div><div class="m3-people" role="list" aria-label="인물 선택">${visibleActors.map(actor => `<div class="m3-who${selected === actor.name ? ' is-selected' : ''}" data-key="who-${esc(actor.name)}" data-new-actor="${esc(actor.name)}" role="listitem">${actor.pc ? '<span class="m3-me">PC</span>' : ''}${personPinButton(room,actor.name,actor)}<button type="button" class="m3-person-open" data-person-core-action="selectActor" data-person-core-arg="${esc(actor.name)}" aria-pressed="${selected === actor.name}"><span class="m3-av">${esc(Array.from(actor.name)[0] || '?')}</span><b>${esc(actor.name)}</b><small>${esc(actor.aliases.join(' · ') || '별칭 없음')}</small></button><button type="button" class="m3-person-meta" data-person-core-action="editActor" data-person-core-arg="${esc(actor.name)}" aria-label="${esc(actor.name)} 표시 정보 편집">${personCoreIcon('edit')}</button></div>`).join('') || '<p class="m3-muted">등록된 인물이 없습니다.</p>'}</div>`;
     // UI-only windowing: the complete vm.facts is still available to memory search,
     // source verification, editing, and injection; only DOM construction is paged.
     const readerWindowed = !selected && pane === 'knowledge';
@@ -10937,6 +10956,8 @@ ${dialogueText}`;
         return;
       }
       if (action === 'manageHidden') { openPersonHiddenDialog(room,overlay); return; }
+      if (action === 'bigEdit') { openPersonBigEditor(room,overlay,''); return; }
+      if (action === 'relationMap') { openPersonRelationMap(room,overlay); return; }
       if (action === 'addActor' || action === 'editActor') { openPersonCoreActorDialog(room,overlay,action === 'editActor' ? arg : ''); return; }
       if (action === 'toggleInjection') { await togglePersonInjectionSafely(room,arg,overlay); return; }
       if (action === 'restore') {
@@ -10952,6 +10973,234 @@ ${dialogueText}`;
       const fact = kind === 'knowledge' ? vm.facts.find(row => row.id === arg) : null;
       openPersonCoreCardEditor(room,overlay,kind,action.startsWith('add') ? '' : fact ? fact.cards.map(card => String(card.id || '')) : arg);
     });
+  }
+
+  // 관계 글에서 가장 먼저 나오는 관계 단어(아내·양녀·근위대장·친구 …)와 종류. 뜻이 달라지는 말은 건너뛴다:
+  // 지난 관계('전 아내', '연인이었던'), 부정('연인은 아니다'), 목적어·동반자('아내를 빼앗은', '아내와 별거 중인'), 남의 관계('친구의 아내'), 비유·바람('연인 같은'), '신부님'. '계약 연인'처럼 조건이 붙은 말은 붙인 채 돌려준다.
+  function personRelationWord(text){
+    const kinds={romance:'아내|남편|부인|배우자|약혼자|약혼녀|신부|신랑|연인|애인|정실|측실|첩|왕비|왕후|부군',family:'친딸|친아들|친동생|친오빠|친언니|친형|친누나|수양딸|수양아들|의붓딸|의붓아들|양녀|양자|양딸|양아들|양부|양모|의형제|의자매|아버지|어머니|아빠|엄마|딸|아들|형제|자매|남매|오빠|언니|누나|여동생|남동생|동생|형|쌍둥이|사촌|조카|삼촌|이모|고모|할아버지|할머니|손자|손녀|가족',hierarchy:'주군|군주|상관|부하|가신|수하|근위대장|근위병|호위기사|호위|시녀장|시녀|하녀|하인|집사|기사|비서|고용주|직원|책사|정보원|기술자',peer:'소꿉친구|친구|동료|동기|선배|후배|라이벌|동맹|스승|제자|파트너'};
+    const kindOf=new Map(Object.entries(kinds).flatMap(([kind,list])=>list.split('|').map(word=>[word,kind]))),words=Object.values(kinds).join('|');
+    const pattern=new RegExp(`(^|[^가-힣])((?:전\\(前\\)|전|前|옛날|옛|이전|예전|과거|한때|지난날|지난|이혼한|헤어진|파혼한|결별한|사별한|죽은)(?:의|에는|에|는)?\\s*)?((?:계약|가짜|위장|거짓|임시|자칭|명목상|형식상|표면상|서류상|정략)(?:의|적)?\\s*)?(${words})(?=$|[^가-힣]|[이은는님도로으인다에랑과와])`,'g');
+    const notNow=/^(?:\s*(?:관계|사이))?(?:이|가|은|는|도|까지는|으로는|로는)?\s*(?:더\s*이상\s*)?(?:아니|아닌|아님|않|없|못|잃|될|되고\s*싶|되려|되지)|^\s*(?:(?:관계|사이)(?:였|이었|이였)|이었|이였|이던)(?!으면)|^(?:과|와)(?:는|의)?\s*(?:별거|이혼|헤어|사별|결별|파혼|절연|갈라)|^\s*(?:같은|같이|행세|흉내|연기|후보|지망|이상|미만|대행|사칭|역할|노릇|대역)|^인\s*척|^(?:이)?라고\s*(?:오해|착각)|^도\s+\S+도\s*(?:아니|아닌)|^(?:으로|로)\s*(?:오해|착각|위장|가장|삼으려|삼고\s*싶|여기|생각|발전)/;
+    const others=new RegExp(`(?:^|[^가-힣])(${words})의\\s*(?:(?:현재|막내|첫째|둘째|[가-힣]*[큰은는운한된던진린랜쁜])\\s*)?$`);
+    text=String(text||'');
+    for(const match of text.matchAll(pattern)){
+      const [whole,lead,former,terms,word]=match,after=text.slice(match.index+whole.length),kind=kindOf.get(word),owner=kindOf.get(text.slice(0,match.index+lead.length).match(others)?.[1]);
+      if(former||notNow.test(after)||(owner&&!(owner==='hierarchy'&&kind==='hierarchy'))||(word==='신부'&&after[0]==='님'))continue;
+      return {kind,label:terms?`${terms.trim()} ${word}`:word};
+    }
+    return null;
+  }
+
+  // 상대(partner)가 고른 인물(selected)에게 무엇인지 짧게. 기록의 관계명은 그 기록의 person 쪽을 가리킨다
+  // ('인코→도슨트: 도슨트의 현재 아내' = 인코가 아내). 짧은 칸이 먼저, 긴 공식 관계 글은 관계 단어만 뽑는다.
+  // 양쪽 기록이 같은 방향어(아내/아내)를 쓰면 더 믿을 만한 쪽(긴 글 > 관계도 설정의 짧은 관계명 > 한 단어 공식 관계)만 남긴다. 상대 쪽 기록이 없으면 '연인·친구'처럼 양쪽 공통인 말만 빌린다.
+  function personRelationPartnerRole(relations,partner,selected){
+    const key=value=>String(value||'').trim().toLocaleLowerCase('ko-KR');
+    const tidy=label=>{const text=String(label||'').trim().replace(/^(?:제\s*\d+|\d+\s*번째|(?:첫|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*번째|(?:첫|둘|셋|넷|다섯|여섯|일곱|여덟|아홉|열)째)\s*/,'');return text==='부인'?'아내':text;};
+    // 짧은 관계명은 관계 단어 앞뒤가 뜻을 바꾸지 않는 말일 때만 줄인다. 그 밖에는 적힌 그대로 보여 준다.
+    const word=raw=>{const text=tidy(raw),found=/·|(?:^|\s)(?:원수|적|영주|황제|황후|황태자|국왕|왕|왕자|공주|공작|후작|백작|남작|마왕|용사|주인)의\s/.test(text)?null:personRelationWord(text);return found&&new RegExp(`^(?:(?:\\S+\\s+){0,2}\\S+의\\s*)?(?:(?:현재|지금의?|직속|오랜|오래된|가장|친한|절친한|하나뿐인|유일한|사랑하는|공식|정식|법적)\\s*|(?:\\d+\\s*번째|\\S{1,2}\\s*번째|\\S{1,2}째)\\s*)*${found.label}(?:$|이다|입니다|님|\\s*(?:관계|사이)$|\\s*(?:이자|이며|이고|,))`).test(text)?tidy(found.label):text;};
+    // 양쪽이 같이 써도 되는 관계명. '비밀 연인', '예전 연인'처럼 양쪽에 똑같이 맞는 꾸밈말만 붙인 채 쓰고, 그 밖의 말('서윤을 배신한 동료')은 관계 단어만 쓴다. 남의 관계('영주의 친구')는 뺀다.
+    const terms='(?:(?:계약|가짜|위장|거짓|임시|자칭|명목상|형식상|표면상|서류상|정략)(?:의|적)?|비밀|예전|이전|옛날|옛|전|지난|과거)',both='(?:연인|부부|친구|소꿉친구|동료|동기|동맹|라이벌|형제|자매|남매|사촌|가족|이웃)';
+    const shared=label=>{
+      if(/·/.test(label)||new RegExp(`^(?:${terms}\\s*)?${both}$`).test(label))return label;
+      if(/의\s/.test(label))return '';
+      const found=tidy(personRelationWord(label)?.label);return new RegExp(`^(?:${terms}\\s*)?${both}$`).test(found)?found:'';
+    };
+    const own=(who,other)=>{
+      const rows=relations.filter(row=>key(row.person)===key(who)&&key(row.target)===key(other));
+      for(const row of rows){const label=word(normalizeRelationshipGraph(row.graph,row.person,row.target)?.label);if(label)return {label,rank:1};}
+      for(const row of rows){const label=word(personReaderRelationshipLabel(row));if(label)return {label,rank:0};}
+      for(const row of rows){const found=personRelationWord(row.official);if(found)return {label:tidy(found.label),rank:2};}
+      return {label:'',rank:0};
+    };
+    const mine=own(partner,selected),theirs=own(selected,partner);
+    if(mine.label&&!shared(mine.label)&&mine.label===theirs.label&&mine.rank<=theirs.rank)return '';
+    return mine.label||shared(theirs.label);
+  }
+
+  // 인물 관계도: 저장된 관계·호칭·인지(숨김) 기록만 읽어 그린다. 저장·API 호출 없음.
+  function personRelationGraph(vm){
+    const key=value=>String(value||'').trim().toLocaleLowerCase('ko-KR');
+    const nodes=[],byKey=new Map(),pairs=new Map();
+    const node=name=>{const label=String(name||'').trim(),k=key(label);if(!k)return null;if(!byKey.has(k)){const n={name:label,pc:false};nodes.push(n);byKey.set(k,n);}return byKey.get(k);};
+    for(const actor of vm.actors){const n=node(actor.name);if(n&&actor.pc)n.pc=true;}
+    const pair=(a,b)=>{const x=byKey.get(key(a)),y=byKey.get(key(b));if(!x||!y||x===y)return null;const id=[x.name,y.name].sort().join('|');if(!pairs.has(id))pairs.set(id,{id,a:x.name,b:y.name,speech:[],relations:[],secrets:[],kind:'',roles:{}});return pairs.get(id);};
+    for(const record of vm.records){const p=pair(record.person,record.target);if(p)(record.type==='speech'?p.speech:p.relations).push(record);}
+    for(const fact of vm.facts)for(const row of fact.concealments)pair(row.holder,row.target)?.secrets.push({holder:byKey.get(key(row.holder)).name,target:byKey.get(key(row.target)).name,title:fact.title,scope:row.scope});
+    for(const p of pairs.values()){
+      // 색: 저장된 kind가 먼저, 없으면 관계명·공식 관계 글의 관계 단어로 보충한다.
+      p.kind=p.relations.map(record=>record.graph?.kind?normalizeRelationshipGraph(record.graph,record.person,record.target).kind:'').find(Boolean)
+        ||p.relations.map(record=>(personRelationWord(record.graph?.label)||personRelationWord(record.official))?.kind).find(Boolean)||'';
+      p.roles={[p.a]:personRelationPartnerRole(p.relations,p.a,p.b),[p.b]:personRelationPartnerRole(p.relations,p.b,p.a)};
+    }
+    return {nodes,pairs:[...pairs.values()]};
+  }
+
+  // PC(없으면 첫 인물)를 가운데 두고, PC와 이어진 인물·연결 많은 인물 순으로 안쪽 고리부터 채운다.
+  function personRelationLayout(graph){
+    const {nodes,pairs}=graph,center=nodes.find(n=>n.pc)||nodes[0];
+    const degree=new Map(nodes.map(n=>[n.name,0]));
+    for(const p of pairs){degree.set(p.a,degree.get(p.a)+1);degree.set(p.b,degree.get(p.b)+1);}
+    const nearCenter=new Set(pairs.filter(p=>p.a===center?.name||p.b===center?.name).map(p=>p.a===center.name?p.b:p.a));
+    const others=nodes.filter(n=>n!==center).sort((a,b)=>(nearCenter.has(b.name)-nearCenter.has(a.name))||(degree.get(b.name)-degree.get(a.name)));
+    const groups=[];for(let i=0,ring=0;i<others.length;ring++){const size=8+ring*6;groups.push(others.slice(i,i+size));i+=size;}
+    const box={};
+    for(const n of nodes){const chars=Array.from(n.name),text=chars.length>8?chars.slice(0,7).join('')+'…':n.name,d=n.pc?48:34;box[n.name]={text,d,h:d+36,oy:18,w:Math.max(d+12,Array.from(text).length*12+12)};}
+    const rings=[];
+    const placed=center?[[center.name,0,0]]:[],hits=(list,name,x,y)=>list.some(([o,ox,oy])=>Math.abs(x-ox)<(box[name].w+box[o].w)/2+6&&Math.abs(y+box[name].oy-oy-box[o].oy)<(box[name].h+box[o].h)/2+6);
+    groups.forEach((group,ring)=>{
+      const ry=(ring+1)*112;
+      let rx=Math.max(ring?Math.min(ry*1.6,184):ry*1.6,rings.length?rings[rings.length-1].rx+10:0),spots;
+      for(;;rx+=4){
+        spots=[];
+        for(const [i,n] of group.entries()){const angle=-Math.PI/2+(i+(ring%2?0.5:0))*2*Math.PI/group.length,x=Math.cos(angle)*rx,y=Math.sin(angle)*ry;if(hits(placed,n.name,x,y)||hits(spots,n.name,x,y))break;spots.push([n.name,x,y]);}
+        if(spots.length===group.length)break;
+      }
+      placed.push(...spots);rings.push({rx,ry});
+    });
+    const half=Math.max(0,...placed.map(([name,x])=>Math.abs(x)+box[name].w/2)),height=Math.max(280,Math.ceil(2*(Math.max(0,...placed.map(([name,,y])=>Math.abs(y)+box[name].d/2+box[name].h-box[name].d))+16))),cy=height/2,width=Math.max(480,Math.ceil(2*(half+12))),cx=width/2,pos={};
+    for(const [name,x,y] of placed)pos[name]=[cx+x,cy+y];
+    // 선이 다른 인물의 동그라미(되도록 이름도)를 지나지 않는 가장 작은 휨을 고른다.
+    // shortcut: 거리 계산을 모두 1000만 번쯤에서 멈추고, 80명이 넘으면 휨을 320까지만 찾는다(인물이 많을 때 화면 멈춤 방지). 넘으면 남은 선은 기본 휨을 쓴다. 이름만 겹치면 조금만 더 찾는다.
+    const bend={},WORK_MAX=1e7;let work=0;
+    for(const p of pairs){
+      const [ax,ay]=pos[p.a],[bx,by]=pos[p.b],len=Math.hypot(bx-ax,by-ay)||1,base=(ax===cx&&ay===cy)||(bx===cx&&by===cy)?0:Math.min(24,len*0.12);
+      const near=nodes.filter(n=>n.name!==p.a&&n.name!==p.b).map(n=>[...pos[n.name],box[n.name]]);
+      const cost=(size,limit)=>{
+        const qx=(ax+bx)/2-(by-ay)/len*size,qy=(ay+by)/2+(bx-ax)/len*size,steps=Math.ceil((len+Math.abs(size))/6),hit=new Set(),name=new Set();
+        const x1=Math.min(ax,bx,qx),x2=Math.max(ax,bx,qx),y1=Math.min(ay,by,qy),y2=Math.max(ay,by,qy);
+        const close=near.filter(([nx,ny,b])=>{const r=b.d/2+4,w=Math.max(r,b.w/2);return nx+w>x1&&nx-w<x2&&ny+b.d/2+20>y1&&ny-r<y2;});work+=near.length;
+        for(let i=1;i<steps;i++){
+          const t=i/steps,x=(1-t)*(1-t)*ax+2*t*(1-t)*qx+t*t*bx,y=(1-t)*(1-t)*ay+2*t*(1-t)*qy+t*t*by;
+          if(x<4||y<4||x>width-4||y>height-4)return Infinity;
+          for(const [nx,ny,b] of close){if(Math.hypot(x-nx,y-ny)<b.d/2+4)hit.add(b);else if(Math.abs(x-nx)<b.w/2-6&&y>ny&&y<ny+b.d/2+20)name.add(b);}
+          work+=close.length+1;if(hit.size*10+name.size>=limit)return Infinity;
+        }
+        return hit.size*10+name.size;
+      };
+      let best=base,least=cost(base,Infinity);
+      for(let step=16;least>0&&work<WORK_MAX&&step<=(least<10?64:Math.min(nodes.length>80?320:Infinity,len*1.2+80));step+=16)for(const size of [base+step,base-step]){const value=cost(size,least);if(value<least){best=size;least=value;}}
+      bend[p.id]=best;
+    }
+    return {width,height,cx,cy,rings,pos,box,bend};
+  }
+
+  function personRelationSvg(graph,layout,view){
+    const {pos,cx,cy,box}=layout,r=n=>Math.round(n*10)/10,query=String(view.query||'').trim().toLocaleLowerCase('ko-KR');
+    const shown=p=>view.filter==='rel'?p.relations.length>0:view.filter==='secret'?p.secrets.length>0:true;
+    const lit=p=>view.pair?p.id===view.pair:shown(p)&&(p.a===view.sel||p.b===view.sel);
+    const focused=!!(view.sel||view.pair),live=new Set(view.pair?[]:[view.sel]);
+    const edges=[],locks=[],role=new Map();
+    for(const p of graph.pairs){
+      if(!shown(p)&&!(view.pair===p.id))continue;
+      const [ax,ay]=pos[p.a],[bx,by]=pos[p.b],len=Math.hypot(bx-ax,by-ay)||1;
+      const bend=layout.bend[p.id];
+      const qx=(ax+bx)/2-(by-ay)/len*bend,qy=(ay+by)/2+(bx-ax)/len*bend,mx=(ax+2*qx+bx)/4,my=(ay+2*qy+by)/4,on=lit(p);
+      // 자물쇠는 가운데에 가까운 쪽(38%)에 둬서 상대 이름·관계명과 겹치지 않게 한다.
+      const t=Math.hypot(ax-cx,ay-cy)<=Math.hypot(bx-cx,by-cy)?0.38:0.62,kx=(1-t)*(1-t)*ax+2*t*(1-t)*qx+t*t*bx,ky=(1-t)*(1-t)*ay+2*t*(1-t)*qy+t*t*by;
+      if(on){live.add(p.a);live.add(p.b);}
+      edges.push(`<path class="rpcm-map-edge ${p.relations.length?'is-rel':p.speech.length?'is-speech':'is-secret'}${p.kind?' k-'+p.kind:''}${on?' is-lit':focused?' is-dim':''}" d="M${r(ax)} ${r(ay)} Q${r(qx)} ${r(qy)} ${r(bx)} ${r(by)}"/>`);
+      if(on)for(const who of [p.a,p.b])if(p.roles[who]&&(view.pair||who!==view.sel))role.set(who,{label:p.roles[who],kind:p.kind});
+      if(p.secrets.length)locks.push(`<g class="rpcm-map-lock${on||!focused?'':' is-dim'}" data-map-pair="${esc(p.id)}" transform="translate(${r(kx)} ${r(ky)})" tabindex="0" role="button" aria-label="${esc(p.a)}·${esc(p.b)} 비밀 보기"><circle r="9"/><path d="M-2.5 -1v-2a2.5 2.5 0 0 1 5 0v2"/><rect x="-3.6" y="-1.2" width="7.2" height="5.2" rx="1.2"/></g>`);
+    }
+    const nodes=graph.nodes.map(n=>{
+      const [x,y]=pos[n.name],{text,d}=box[n.name];
+      const cls=(n.pc?' is-pc':'')+(n.name===view.sel&&!view.pair?' is-sel':live.has(n.name)?' is-link':focused?' is-dim':'')+(query&&n.name.toLocaleLowerCase('ko-KR').includes(query)?' is-hit':'');
+      return `<g class="rpcm-map-node${cls}" data-map-node="${esc(n.name)}" transform="translate(${r(x)} ${r(y)})" tabindex="0" role="button" aria-label="${esc(n.name)} 관계 보기"><circle class="rpcm-map-halo" r="${d/2+5}"/><circle r="${d/2}"/><text class="rpcm-map-initial">${esc(Array.from(n.name)[0]||'')}</text><text class="rpcm-map-name" y="${d/2+14}">${esc(text)}</text>${role.has(n.name)?`<text class="rpcm-map-role${role.get(n.name).kind?' k-'+role.get(n.name).kind:''}" y="${d/2+29}">${esc(role.get(n.name).label)}</text>`:''}<title>${esc(n.name)}</title></g>`;
+    });
+    return `<svg class="rpcm-map-svg" role="img" aria-label="인물 관계도"><g class="rpcm-map-world" transform="translate(${r(view.x)} ${r(view.y)}) scale(${Math.round(view.k*1000)/1000})">${edges.join('')}${locks.join('')}${nodes.join('')}</g></svg>`;
+  }
+
+  function personRelationDetails(graph,view){
+    const shown=p=>view.filter==='rel'?p.relations.length>0:view.filter==='secret'?p.secrets.length>0:true;
+    const kindName={family:'가족',hierarchy:'지휘·고용',peer:'친구·동료',romance:'연인',other:'기타'};
+    const avatar=(name,cls='')=>`<span class="rpcm-map-avatar${cls}" aria-hidden="true">${esc(Array.from(name)[0]||'')}</span>`;
+    const edit=(kind,id)=>`<button type="button" class="rpcm-map-edit" data-map-edit="${kind}" data-map-id="${esc(id)}">편집</button>`;
+    const row=(title,text)=>String(text||'').trim()?`<dt>${title}</dt><dd class="rpcm-map-clamp">${esc(text)}</dd>`:'';
+    const body=p=>p.relations.map(x=>`<div class="rpcm-map-record"><h5>${esc(x.person)} → ${esc(x.target)}<span>관계</span>${edit('relationship',x.id)}</h5><dl>${row('공식 관계',x.official)}${row('태도',x.stance)}${row('남은 갈등',x.conflict)}</dl></div>`).join('')
+      +p.speech.map(x=>`<div class="rpcm-map-record"><h5>${esc(x.person)} → ${esc(x.target)}<span>호칭</span>${edit('speech',x.id)}</h5><dl>${row('호칭',x.address)}${row('말투',x.tone)}</dl></div>`).join('')
+      +p.secrets.map(s=>`<div class="rpcm-map-secret"><h5>${esc(s.holder)} → ${esc(s.target)}<span>숨김</span></h5><p>${esc(s.title)}${s.scope?`<small>${esc(s.scope)}</small>`:''}</p></div>`).join('');
+    const tag=(p,who)=>p.roles[who]||p.kind?`<span class="rpcm-map-tag${p.kind?' k-'+p.kind:''}"><i></i>${esc(p.roles[who]||kindName[p.kind])}</span>`:p.relations.length?'':'<span class="rpcm-map-tag is-plain">호칭만</span>';
+    if(view.pair){const p=graph.pairs.find(x=>x.id===view.pair);return p?`<header class="rpcm-map-who">${avatar(p.a,' is-lg')}${avatar(p.b,' is-lg is-second')}<div><h3>${esc(p.a)}, ${esc(p.b)}</h3><p class="rpcm-map-sub">두 사람 사이의 기록</p></div></header><div class="rpcm-map-pair">${body(p)}</div>`:'';}
+    const pairs=graph.pairs.filter(p=>shown(p)&&(p.a===view.sel||p.b===view.sel)),other=p=>p.a===view.sel?p.b:p.a;
+    return `<header class="rpcm-map-who">${avatar(view.sel,' is-lg')}<div><h3>${esc(view.sel)}</h3><p class="rpcm-map-sub">연결 ${pairs.length}개</p></div></header>`+(pairs.length?`<ul class="rpcm-map-list">${pairs.map((p,i)=>`<li><details class="rpcm-map-partner"${i<2?' open':''}><summary>${avatar(other(p))}<b>${esc(other(p))}</b>${tag(p,other(p))}${p.secrets.length?'<span class="rpcm-map-locktag" title="비밀 있음">비밀</span>':''}</summary>${body(p)}</details></li>`).join('')}</ul>`:`<p class="rpcm-map-empty">${esc(view.sel)}의 저장된 연결이 없습니다.</p>`);
+  }
+
+  function openPersonRelationMap(room,overlay){
+    document.querySelector('#rpcm-person-map-dialog')?.remove();
+    const graph=personRelationGraph(personCoreViewModel(room)),layout=personRelationLayout(graph);
+    const view={sel:graph.nodes.find(n=>n.pc)?.name||graph.nodes[0]?.name||'',filter:'all',query:'',pair:'',x:0,y:0,k:1};
+    const kinds=[['family','가족'],['hierarchy','지휘·고용'],['peer','친구·동료'],['romance','연인']];
+    const backdrop=document.createElement('div');backdrop.id='rpcm-person-map-dialog';
+    backdrop.innerHTML=`<div class="rpcm-map-card" tabindex="-1" role="dialog" aria-modal="true" aria-label="인물 관계도"><header><div><b>관계도</b><small>인물 ${graph.nodes.length}명, 연결 ${graph.pairs.length}개</small></div><button type="button" class="rpcm-map-close" data-map-close aria-label="닫기" data-rpcm-close="icon">✕</button></header><div class="rpcm-map-body"><section class="rpcm-map-stage"><div class="rpcm-map-canvas" data-map-svg></div><div class="rpcm-map-top"><div class="rpcm-map-filters" role="group" aria-label="연결 종류">${[['all','전체'],['rel','관계'],['secret','비밀']].map(([value,label])=>`<button type="button" data-map-filter="${value}" aria-pressed="${value==='all'}">${label}</button>`).join('')}</div><label class="rpcm-map-search"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg><input type="search" data-map-query placeholder="인물 찾기" aria-label="인물 찾기"></label></div><div class="rpcm-map-legend">${kinds.map(([kind,label])=>`<span class="k-${kind}"><i></i>${label}</span>`).join('')}<span class="is-dash"><i></i>호칭만</span><span class="is-lock"><i></i>비밀</span></div><div class="rpcm-map-zoom" role="group" aria-label="확대·축소"><button type="button" data-map-zoom="in" aria-label="확대">+</button><button type="button" data-map-zoom="out" aria-label="축소">−</button><button type="button" data-map-zoom="fit" aria-label="전체 보기"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg></button></div><p class="rpcm-map-hint">휠로 확대·축소, 끌어서 이동</p></section><section class="rpcm-map-detail" data-map-detail></section></div></div>`;
+    const svgHost=backdrop.querySelector('[data-map-svg]'),detail=backdrop.querySelector('[data-map-detail]'),query=backdrop.querySelector('[data-map-query]');
+    const world=()=>svgHost.querySelector('.rpcm-map-world');
+    const place=()=>world()?.setAttribute('transform',`translate(${Math.round(view.x*10)/10} ${Math.round(view.y*10)/10}) scale(${Math.round(view.k*1000)/1000})`);
+    const zoomAt=(k,mx,my)=>{k=Math.min(3,Math.max(0.25,k));view.x=mx-(mx-view.x)*k/view.k;view.y=my-(my-view.y)*k/view.k;view.k=k;place();};
+    const fit=(least=0)=>{const w=svgHost.clientWidth,h=svgHost.clientHeight;view.k=Math.max(least,Math.min(1.4,Math.min(w/layout.width,h/layout.height)*0.94));view.x=(w-layout.width*view.k)/2;view.y=(h-layout.height*view.k)/2;place();};
+    let shownDetails=null;
+    const paint=()=>{
+      const was=document.activeElement?.closest?.('[data-map-node],[data-map-pair]'),focusNode=was?.dataset.mapNode,focusPair=was?.dataset.mapPair;
+      svgHost.innerHTML=graph.nodes.length?personRelationSvg(graph,layout,view):'<p class="rpcm-map-empty">저장된 인물이 없습니다. 인물정보를 먼저 정리해 주세요.</p>';
+      // 상세 내용이 그대로면 다시 그리지 않아 펼침·접힘과 스크롤을 지킨다(이름 찾기 등).
+      const details=graph.nodes.length?personRelationDetails(graph,view):'';
+      if(details!==shownDetails)detail.innerHTML=shownDetails=details;
+      backdrop.querySelectorAll('[data-map-filter]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.mapFilter===view.filter)));
+      if(document.activeElement===document.body)backdrop.querySelector('.rpcm-map-card').focus({preventScroll:true});
+      if(was)([...svgHost.querySelectorAll('[data-map-node],[data-map-pair]')].find(el=>focusNode!==undefined?el.dataset.mapNode===focusNode:el.dataset.mapPair===focusPair)||backdrop.querySelector('[data-map-close]')).focus();
+    };
+    const close=()=>backdrop.remove();
+    const act=target=>{
+      if(target.closest('[data-map-close]')){close();return;}
+      const clamp=target.closest('.rpcm-map-clamp');if(clamp){clamp.classList.toggle('is-open');return;}
+      const zoom=target.closest('[data-map-zoom]');if(zoom){if(zoom.dataset.mapZoom==='fit')fit();else zoomAt(view.k*(zoom.dataset.mapZoom==='in'?1.25:0.8),svgHost.clientWidth/2,svgHost.clientHeight/2);return;}
+      const node=target.closest('[data-map-node]');if(node){view.sel=node.dataset.mapNode;view.pair='';paint();return;}
+      const lock=target.closest('[data-map-pair]');if(lock){view.pair=lock.dataset.mapPair;paint();return;}
+      const filter=target.closest('[data-map-filter]');if(filter){view.filter=filter.dataset.mapFilter;view.pair='';paint();return;}
+      const edit=target.closest('[data-map-edit]');if(edit){close();openPersonCoreCardEditor(room,overlay,edit.dataset.mapEdit,edit.dataset.mapId);}
+    };
+    // 휠 = 커서 기준 확대·축소, 끌기 = 이동, 두 손가락 = 확대·축소. 4px 넘게 움직이면 클릭으로 보지 않는다.
+    const pointers=new Map();let drag=null,moved=false;
+    svgHost.onwheel=event=>{event.preventDefault();const box=svgHost.getBoundingClientRect();zoomAt(view.k*Math.exp(-event.deltaY*(event.deltaMode===1?16:1)*0.0015),event.clientX-box.left,event.clientY-box.top);};
+    svgHost.onpointerdown=event=>{pointers.set(event.pointerId,[event.clientX,event.clientY]);moved=false;drag={x:event.clientX,y:event.clientY,vx:view.x,vy:view.y,dist:0};if(pointers.size===2){const [a,b]=[...pointers.values()];drag.dist=Math.hypot(a[0]-b[0],a[1]-b[1]);drag.k=view.k;}};
+    svgHost.onpointermove=event=>{
+      if(!drag||!pointers.has(event.pointerId))return;
+      if(event.pointerType!=='touch'&&!event.buttons){svgHost.onpointerup(event);return;} // 지도 밖에서 버튼을 떼면 pointerup이 오지 않는다
+      pointers.set(event.pointerId,[event.clientX,event.clientY]);
+      if(pointers.size===2&&drag.dist){const [a,b]=[...pointers.values()],box=svgHost.getBoundingClientRect();moved=true;zoomAt(drag.k*Math.hypot(a[0]-b[0],a[1]-b[1])/drag.dist,(a[0]+b[0])/2-box.left,(a[1]+b[1])/2-box.top);return;}
+      const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
+      if(!moved&&Math.hypot(dx,dy)<4)return;
+      if(!moved){moved=true;svgHost.setPointerCapture(event.pointerId);svgHost.classList.add('is-dragging');}
+      view.x=drag.vx+dx;view.y=drag.vy+dy;place();
+    };
+    svgHost.onpointerup=svgHost.onpointercancel=event=>{pointers.delete(event.pointerId);if(pointers.size===1){const [rest]=[...pointers.values()];drag={x:rest[0],y:rest[1],vx:view.x,vy:view.y,dist:0};}if(!pointers.size){drag=null;svgHost.classList.remove('is-dragging');}};
+    svgHost.ondblclick=event=>{if(!event.target.closest('[data-map-node],[data-map-pair]'))fit();};
+    backdrop.onclick=event=>{if(event.target===backdrop){close();return;}if(moved&&svgHost.contains(event.target)){moved=false;return;}act(event.target);};
+    backdrop.onkeydown=event=>{
+      if(event.key==='Escape'&&!event.isComposing){event.preventDefault();event.stopPropagation();close();return;}
+      if(event.key==='Enter'&&!event.isComposing&&event.target===query){const hit=graph.nodes.find(n=>view.query&&n.name.toLocaleLowerCase('ko-KR').includes(view.query.trim().toLocaleLowerCase('ko-KR')));if(hit){view.sel=hit.name;view.pair='';paint();const [hx,hy]=layout.pos[hit.name];view.x=svgHost.clientWidth/2-hx*view.k;view.y=svgHost.clientHeight/2-hy*view.k;place();}return;}
+      if((event.key==='Enter'||event.key===' ')&&event.target.closest('[data-map-node],[data-map-pair]')){event.preventDefault();act(event.target);}
+    };
+    query.oninput=()=>{view.query=query.value;paint();};
+    document.body.appendChild(backdrop);
+    paint();fit(Math.min(0.9,svgHost.clientWidth/640));
+    backdrop.querySelector('[data-map-close]').focus();
+  }
+  // 큰 창은 기존 카드 편집 영역을 같은 자리에서 CSS로 키운 것이다. 입력·저장 코드는 그대로 쓴다.
+  function openPersonBigEditor(room,overlay,name){
+    const advanced=overlay.querySelector('.rpcm-person-advanced');if(!advanced)return;
+    state.personAdvancedOpen=true;state.personFilter=name;state.personPane=state.personCorePane;
+    advanced.hidden=false;advanced.open=true;
+    renderPersonPanel(room,overlay);
+  }
+
+  function renderPersonBigNav(section,room,overlay,names,filter,records,knowledge){
+    const nav=section.querySelector('#rpcm-person-big-nav');if(!nav)return;
+    const count=(rows,name)=>rows.filter(row=>String(row.person||'').trim()===name).length;
+    const relationships=records.filter(row=>row.active&&row.type==='relationship'),speech=records.filter(row=>row.active&&row.type==='speech'),known=knowledge.filter(card=>!card.archived);
+    nav.innerHTML=['',...names].map(name=>`<button type="button" data-person-big-pick="${esc(name)}"${filter===name?' class="is-on"':''} aria-pressed="${filter===name}"><b>${esc(name||'전체 인물')}</b><small>${name?`관계 ${count(relationships,name)} · 호칭 ${count(speech,name)} · 인지 ${count(known,name)}`:`인물 ${names.length}명`}</small></button>`).join('');
+    nav.onclick=event=>{const pick=event.target.closest('[data-person-big-pick]');if(!pick)return;state.personFilter=pick.dataset.personBigPick;renderPersonPanel(room,overlay);section.querySelector('#rpcm-person-big-nav .is-on')?.focus({preventScroll:true});};
   }
 
   function openPersonCoreCardEditor(room,overlay,kind,id = '') {
@@ -10995,8 +11244,8 @@ ${dialogueText}`;
     const profiles=(room.slots||[]).filter(slot=>slot.group==='character'&&same(slot.title)).length;
     const old=document.querySelector('#rpcm-person-delete-dialog');old?.remove();
     const backdrop=document.createElement('div');backdrop.id='rpcm-person-delete-dialog';
-    backdrop.innerHTML=`<div class="rpcm-person-dialog-card m3-ui" role="dialog" aria-modal="true" aria-label="인물 삭제 확인"><div class="m3-sheet"><header><div class="m3-t"><b>${esc(name)} · 인물 삭제</b><small>삭제 범위를 확인한 뒤 완료하세요.</small></div><button type="button" class="m3-btn" data-delete-close aria-label="닫기" data-rpcm-close="icon">×</button></header><div class="m3-dialog-body"><p>인물 표시·별칭과 캐릭터 설정 ${profiles}개, 해당 인물이 주체인 인지 ${ownKnowledge}개·호칭/관계 ${ownRecords}개를 삭제합니다.</p><p>다른 인물이 이 인물을 대상으로 가진 정보 ${incoming}개는 기본으로 유지합니다. 현재상태·날짜로그·타임라인·물품·자료집·장기기억의 본문도 유지합니다.</p><label class="m3-toggle"><span>다른 인물의 대상 카드 ${incoming}개도 함께 삭제</span><input type="checkbox" data-delete-incoming></label></div><footer><button type="button" class="m3-btn" data-delete-close>취소</button><button type="button" class="m3-btn primary" data-delete-confirm>삭제 완료</button></footer></div></div>`;
-    const close=()=>backdrop.remove();
+    backdrop.innerHTML=`<div class="rpcm-person-dialog-card m3-ui" role="dialog" aria-modal="true" aria-label="인물 삭제 확인"><div class="m3-sheet"><header><div class="m3-t"><b>${esc(name)} · 인물 삭제</b><small>‘${esc(rpcmRoomDisplayName(room))}’ 방에서 삭제합니다. 삭제 범위를 확인한 뒤 완료하세요.</small></div><button type="button" class="m3-btn" data-delete-close aria-label="닫기" data-rpcm-close="icon">×</button></header><div class="m3-dialog-body"><p>인물 표시·별칭과 캐릭터 설정 ${profiles}개, 해당 인물이 주체인 인지 ${ownKnowledge}개·호칭/관계 ${ownRecords}개를 삭제합니다.</p><p>다른 인물이 이 인물을 대상으로 가진 정보 ${incoming}개는 기본으로 유지합니다. 현재상태·날짜로그·타임라인·물품·자료집·장기기억의 본문도 유지합니다.</p><label class="m3-toggle"><span>다른 인물의 대상 카드 ${incoming}개도 함께 삭제</span><input type="checkbox" data-delete-incoming></label></div><footer><button type="button" class="m3-btn" data-delete-close>취소</button><button type="button" class="m3-btn primary" data-delete-confirm>삭제 완료</button></footer></div></div>`;
+    const close=()=>{backdrop.remove();if(opener?.isConnected)opener.focus?.({preventScroll:true});};
     backdrop.querySelectorAll('[data-delete-close]').forEach(button=>button.onclick=close);
     backdrop.onclick=event=>{if(event.target===backdrop)close();};
     backdrop.onkeydown=event=>{if(event.key==='Escape')close();};
@@ -11028,7 +11277,9 @@ ${dialogueText}`;
         notify(`${name} 인물 삭제를 저장했습니다.`,'success');
       }catch(error){notify(`인물 삭제 실패: ${error.message}`,'error');button.disabled=false;}
     };
+    const opener=document.activeElement;
     document.body.appendChild(backdrop);
+    backdrop.querySelector('[data-delete-close]').focus({preventScroll:true});
   }
 
   function openPersonHiddenDialog(room,overlay){
@@ -11060,9 +11311,20 @@ ${dialogueText}`;
     const backdrop = document.createElement('div'); backdrop.id = 'rpcm-person-core-dialog';
     backdrop.innerHTML = `<div class="rpcm-person-dialog-card m3-ui" role="dialog" aria-modal="true" aria-label="인물 ${existing ? '편집' : '추가'}"><div class="m3-sheet"><header><div class="m3-t"><b>인물 ${existing ? '편집' : '추가'}</b><small>인물 카드 표시 정보 · 인지·관계 원문은 변경하지 않습니다.</small></div><button type="button" class="m3-btn" data-core-close aria-label="닫기" data-rpcm-close="icon">×</button></header><div class="m3-dialog-body"><label class="m3-fld"><span>이름</span><input data-core-name value="${esc(existing?.name || '')}" ${existing ? 'readonly' : ''} placeholder="인물 이름"></label><label class="m3-fld"><span>별칭</span><input data-core-aliases value="${esc(existing?.aliases.join(', ') || '')}" placeholder="쉼표로 구분"></label><label class="m3-fld"><span>소속·모임</span><input data-core-group value="${esc((room.personUiActors||[]).find(row=>row.name===existing?.name)?.groupName||'')}" placeholder="명시된 팀·가족·조직·친구 모임"></label><label class="m3-toggle"><span>PC</span><input type="checkbox" data-core-pc ${existing?.pc ? 'checked' : ''}></label><label class="m3-toggle"><span>주요·고정 인물</span><input type="checkbox" data-core-pinned ${existing?.pinned ? 'checked' : ''}></label></div><footer>${existing?'<button type="button" class="m3-btn" data-core-hide>상단 카드 숨기기</button>':''}${existing&&!existing.pc?'<button type="button" class="m3-btn" data-core-delete>인물 삭제</button>':''}<button type="button" class="m3-btn" data-core-close>취소</button><button type="button" class="m3-btn primary" data-core-save>저장</button></footer></div></div>`;
     const close = () => backdrop.remove();
-    backdrop.querySelector('[data-core-delete]')?.addEventListener('click',()=>openPersonDeleteConfirm(room,overlay,existing?.name||'',close));
+    const mayOverwrite = rpcmDraftGuard(() => existing && [(room.personUiActors || []).find(item => item.name === existing.name), room.personPlayerName]);
+    // 방을 옮겼다 돌아오면 방 객체가 새로 만들어져 옛 객체로는 저장이 거부된다. 편집을 시작한 방의 지금 자료에 저장한다.
+    const useCurrentRoom = async () => {
+      if (state.currentRoom === room) return true;
+      try { room = state.currentRoom?.chatId === room.chatId ? state.currentRoom : await getRoom(room.chatId, room.apiChatId); }
+      catch (error) { notify(`방 자료를 읽지 못했습니다: ${error.message}`,'error',6000); return false; }
+      overlay = state.currentRoom === room && state.modal || overlay;
+      return true;
+    };
+    const inputState = () => JSON.stringify([...backdrop.querySelectorAll('input')].map(input => input.type === 'checkbox' ? input.checked : input.value)), initialInput = inputState();
+    backdrop._rpcmClose = () => { if (inputState() === initialInput || confirm('저장하지 않은 인물 정보를 버리고 닫을까요?\n취소하면 창이 남고, 저장하면 편집을 시작한 방에 저장됩니다.')) close(); };
+    backdrop.querySelector('[data-core-delete]')?.addEventListener('click',async()=>{if(await useCurrentRoom())openPersonDeleteConfirm(room,overlay,existing?.name||'',close);});
     backdrop.querySelector('[data-core-hide]')?.addEventListener('click',async()=>{
-      if(!existing)return;
+      if(!existing||!await useCurrentRoom())return;
       const prior=[...(room.personHiddenActors||[])];
       room.personHiddenActors=[...new Set([...prior,existing.name])];
       try{await saveRoom(room);close();state.personCoreSelectedActor='';renderPersonCoreUi(room,overlay);notify(`${existing.name} 상단 카드만 숨겼습니다.`,'success');}
@@ -11074,7 +11336,9 @@ ${dialogueText}`;
     backdrop.querySelector('[data-core-save]').onclick = async () => {
       const actorName = String(backdrop.querySelector('[data-core-name]').value || '').trim();
       if (!actorName) { notify('인물 이름을 입력해 주세요.','warn'); return; }
+      if (!await useCurrentRoom()) return;
       if (!existing && personCoreViewModel(room).actors.some(actor => actor.name.toLocaleLowerCase('ko-KR') === actorName.toLocaleLowerCase('ko-KR'))) { notify('같은 이름의 인물이 이미 있습니다.','warn'); return; }
+      if (!mayOverwrite()) return;
       const aliases = [...new Set(String(backdrop.querySelector('[data-core-aliases]').value || '').split(',').map(value => value.trim()).filter(Boolean))];
       const groupName=String(backdrop.querySelector('[data-core-group]').value||'').trim();
       const pinned = backdrop.querySelector('[data-core-pinned]').checked;
@@ -11104,6 +11368,44 @@ ${dialogueText}`;
     return `<details class="rpcm-person-graph-editor"><summary>관계도 표시 설정</summary><p>부모·상관은 실제 인물을 지정하세요. 친구·연인과 인물 방향만으로 상하 관계를 만들지 않습니다.</p><label>짧은 관계명<input data-person-graph="label" maxlength="18" value="${esc(graph.label)}" placeholder="친구, 연인, 양부·양녀"></label><label>관계 형태<select data-person-graph="kind">${[['','기존 관계 기록에서 표시'],['family','가족'],['hierarchy','지휘·고용 관계'],['peer','친구·동료·협력'],['romance','연인·배우자'],['other','기타']].map(([value,label])=>`<option value="${value}" ${graph.kind===value?'selected':''}>${label}</option>`).join('')}</select></label><label>부모 또는 상관<select data-person-graph="anchor"><option value="">해당 없음·미확인</option>${[record.person,record.target].map(name=>`<option value="${esc(name)}" ${(graph.parent||graph.superior)===name?'selected':''}>${esc(name)}</option>`).join('')}</select></label><label>명시된 소속·모임<input data-person-graph="group" value="${esc(graph.group)}"></label><label>확인된 구성원<input data-person-graph="members" value="${esc(graph.members.join(', '))}" placeholder="쉼표로 구분 · 실제 소속 인물만"></label></details>`;
   }
 
+  // 관리 창 위에 다른 창이 떠 있으면 true. 뒤에서 다시 그릴 때 그 창의 입력 초점을 빼앗지 않는다.
+  function rpcmDialogAbove(root) {
+    return [...document.querySelectorAll('[role="dialog"][aria-modal="true"],[id^="rpcm-"][id$="-backdrop"],[class*="rpcm-"][class*="-backdrop"]')].findLast(dialog => !root.contains(dialog) && !dialog.contains(root) && dialog.getClientRects().length > 0);
+  }
+
+  // 위에 떠 있던 창이 닫히거나 창 바깥을 누르면 초점이 body로 빠져 아래 큰 편집 창의 Esc가 듣지 않는다. 그때 초점을 큰 편집 창으로 돌려준다.
+  let personEditorFocusReturn = null;
+  function keepPersonEditorFocus() {
+    if (personEditorFocusReturn) return;
+    const giveBack = () => {
+      const shell = document.activeElement === document.body && state.modal?.querySelector('.rpcm-person-advanced[open]:not([hidden])');
+      if (shell && !rpcmDialogAbove(state.modal)) shell.focus({preventScroll:true});
+    };
+    personEditorFocusReturn = new MutationObserver(records => {
+      giveBack();
+      // 큰 편집 창에 초점을 둔 채 위에 새 창이 뜨면 Esc가 아래 창으로 간다. 초점을 새 창으로 옮긴다.
+      const shell = document.activeElement?.closest?.('.rpcm-person-advanced[open]');
+      const top = shell && rpcmDialogAbove(state.modal);
+      if (top && records.some(record => [...record.addedNodes].some(node => node.contains(top)))) top.querySelector('[data-rpcm-close],button')?.focus({preventScroll:true});
+    });
+    personEditorFocusReturn.observe(document.body,{childList:true});
+    document.addEventListener('click',giveBack);
+  }
+
+  // 다시 그린 뒤 같은 카드의 같은 칸으로 초점과 커서를 돌려준다.
+  function personFocusKeeper(section) {
+    const node = document.activeElement, record = node?.closest?.('[data-person-record]');
+    if (!record || !section.contains(node)) return () => {};
+    const attr = ['data-person-field','data-person-graph','data-person-action'].find(name => node.hasAttribute(name));
+    const selector = `[data-person-record="${CSS.escape(record.dataset.personRecord)}"] ${attr ? `[${attr}="${node.getAttribute(attr)}"]` : 'summary'}`;
+    let range = null; try { range = [node.selectionStart, node.selectionEnd]; } catch (_) {}
+    return () => {
+      const next = section.querySelector(selector); if (!next) return;
+      next.focus({preventScroll:true});
+      if (range && range[0] != null) try { next.setSelectionRange(...range); } catch (_) {}
+    };
+  }
+
   function renderPersonPanel(room, overlay) {
     rpcmNewBadgeSchedule();
     const section = overlay.querySelector('#rpcm-section-people');
@@ -11113,7 +11415,14 @@ ${dialogueText}`;
     const names = [...new Set([...knowledge.filter(card => !card.archived).map(card => card.person.trim()), ...records.filter(record => record.active).map(record => record.person.trim())].filter(Boolean))].sort((a,b) => a.localeCompare(b,'ko'));
     const pane = ['knowledge','speech','relationship','review'].includes(state.personPane) ? state.personPane : 'knowledge';
     state.personPane = pane;
-    const filter = names.includes(state.personFilter) ? state.personFilter : '';
+    // 큰 편집 창은 남의 기록에 상대로만 나오거나 이름만 추가한 인물도 고를 수 있어야 한다.
+    const nameKey = value => String(value || '').trim().toLocaleLowerCase('ko-KR');
+    if (section.querySelector('.rpcm-person-advanced')?.open) {
+      const known = new Set(names.map(nameKey));
+      names.push(...personCoreViewModel(room).actors.map(actor => actor.name).filter(name => !known.has(nameKey(name))));
+      names.sort((a,b) => a.localeCompare(b,'ko'));
+    }
+    const filter = names.includes(state.personFilter) ? state.personFilter : state.personFilter && names.find(name => nameKey(name) === nameKey(state.personFilter)) || '';
     const editContext = section.querySelector('#rpcm-person-edit-context');
     const returnSource = state.personReturnSource?.chatId === String(room.chatId) ? state.personReturnSource : null;
     if (editContext) {
@@ -11160,6 +11469,7 @@ ${dialogueText}`;
     }
     picker.querySelector('select').innerHTML = '<option value="">전체 인물</option>' + names.map(name => `<option value="${esc(name)}"${filter === name ? ' selected' : ''}>${esc(name)}</option>`).join('');
     picker.querySelector('select').onchange = event => { state.personFilter = event.target.value; renderPersonPanel(room, overlay); };
+    renderPersonBigNav(section,room,overlay,names,filter,records,knowledge);
 
     const editorShell=section.querySelector('.rpcm-person-advanced');
     const buildEditor=!!editorShell && !editorShell.hidden && editorShell.open;
@@ -11176,13 +11486,18 @@ ${dialogueText}`;
         grouped.get(name).push(record);
       }
       const editing = new Set([...parent.querySelectorAll('.rpcm-person-fields:not([hidden])')].map(node => node.closest('[data-person-record]')?.dataset.personRecord));
+      const opened = new Set([...parent.querySelectorAll('.rpcm-person-record[open]')].map(node => node.dataset.personRecord));
+      const graphOpened = new Set([...parent.querySelectorAll('.rpcm-person-graph-editor[open]')].map(node => node.closest('[data-person-record]')?.dataset.personRecord));
+      let newCardPerson = filter;
       parent.innerHTML = `<div class="rpcm-person-type-head"><div><strong>${label(type)} · ${active.length}개</strong><span>${type === 'speech' ? '누가 누구를 어떻게 부르는지, 상황별 말투를 구분합니다.' : '공식 관계와 각 인물의 감정·경계를 방향별로 구분합니다.'}</span></div><label><input type="checkbox" class="rpcm-person-injection" ${personInjectionEnabled(room,type) ? 'checked' : ''}> ${type==='speech'?'호칭':'관계'} 주입 ${personInjectionEnabled(room,type) ? 'ON' : 'OFF'}</label><button type="button" class="rpcm-add-btn rpcm-person-add">＋ 카드</button></div>`
         + ([...grouped].map(([name, entries]) => `<div class="rpcm-person-group" data-person="${esc(name)}"><h3>👤 ${esc(name)} <small>${entries.length}개</small></h3>${entries.map(record => {
-          const detail = record.type === 'speech' ? [record.address && '호칭 ' + record.address, record.tone && '말투 ' + record.tone, record.context && '조건 ' + record.context].filter(Boolean).join(' · ') : [record.official && '공식 ' + record.official, record.stance && '태도 ' + record.stance, record.conflict && '갈등 ' + record.conflict, record.trajectory && `핵심 전환 ${record.trajectory.length}자`].filter(Boolean).join(' · ');
+          const detail = record.type === 'speech' ? [record.address && '호칭 ' + record.address, record.tone && '말투 ' + record.tone, record.context && '조건 ' + record.context].filter(Boolean).join(' · ') : [record.official && (/^공식/.test(record.official) ? record.official : '공식 ' + record.official), record.stance && '태도 ' + record.stance, record.conflict && '갈등 ' + record.conflict, record.trajectory && `핵심 전환 ${record.trajectory.length}자`].filter(Boolean).join(' · ');
           const fields = record.type === 'speech' ? `<label>호칭<input data-person-field="address" value="${esc(record.address)}"></label><label>말투<input data-person-field="tone" value="${esc(record.tone)}"></label><label>적용 조건<input data-person-field="context" value="${esc(record.context)}"></label>` : `<label>공식 관계<input data-person-field="official" value="${esc(record.official)}"></label><label>이 인물의 태도<textarea data-person-field="stance" rows="2">${esc(record.stance)}</textarea></label><label>남은 갈등·경계<textarea data-person-field="conflict" rows="2">${esc(record.conflict)}</textarea></label><label>핵심 전환<textarea data-person-field="trajectory" rows="3">${esc(record.trajectory || '')}</textarea></label>`;
           return `<details class="rpcm-person-record" data-person-record="${esc(record.id)}"><summary><strong>${esc(record.person || '인물')} → ${esc(record.target || '상대')}</strong><span>${esc(detail || '내용 입력')}</span><em>${record.inject ? '주입 포함' : '보관만'}</em></summary><div class="rpcm-person-read"><p>${esc(detail || '내용 입력')}</p><small>${esc(record.evidence || '근거 미기록')}</small><button type="button" data-person-action="edit">편집</button></div><div class="rpcm-person-fields" hidden><label>인물<input data-person-field="person" value="${esc(record.person)}"></label><label>상대<input data-person-field="target" value="${esc(record.target)}"></label>${fields}${record.type==='relationship'?relationshipGraphFieldsHtml(record):''}<label>확인 근거<textarea data-person-field="evidence" rows="2">${esc(record.evidence)}</textarea></label><div class="rpcm-person-record-actions"><label><input data-person-field="inject" type="checkbox" ${record.inject ? 'checked' : ''}> 주입에 포함</label><button type="button" data-person-action="archive">종료 · 보관</button><button type="button" data-person-action="${record.type==='speech'?'delete-speech':'delete-relationship'}">삭제</button><button type="button" data-person-action="close">접기</button></div></div></details>`;
         }).join('')}</div>`).join('') || '<div class="rpcm-person-empty">등록된 카드가 없습니다. 전용 방 결과물을 가져오거나 직접 추가하세요.</div>');
       for (const node of parent.querySelectorAll('.rpcm-person-record')) {
+        if (opened.has(node.dataset.personRecord)) node.open = true;
+        if (graphOpened.has(node.dataset.personRecord)) node.querySelector('.rpcm-person-graph-editor').open = true;
         if (editing.has(node.dataset.personRecord)) { node.open = true; node.querySelector('.rpcm-person-fields').hidden = false; node.querySelector('.rpcm-person-read').hidden = true; }
       }
       parent.querySelector('.rpcm-person-injection').onchange = async event => {
@@ -11192,7 +11507,7 @@ ${dialogueText}`;
         renderModalIfOpen();
       };
       parent.querySelector('.rpcm-person-add').onclick = async () => {
-        const record = {id:'ps_' + Date.now().toString(36) + Math.random().toString(36).slice(2,8),key:'',type,person:filter,target:'',address:'',tone:'',context:'',official:'',stance:'',conflict:'',trajectory:'',evidence:'',active:true,inject:false};
+        const record = {id:'ps_' + Date.now().toString(36) + Math.random().toString(36).slice(2,8),key:'',type,person:newCardPerson,target:'',address:'',tone:'',context:'',official:'',stance:'',conflict:'',trajectory:'',evidence:'',active:true,inject:false};
         room.personStateRecords.push(record);
         await saveRoom(room);
         renderModalIfOpen();
@@ -11209,11 +11524,14 @@ ${dialogueText}`;
           const show = action.dataset.personAction === 'edit';
           node.querySelector('.rpcm-person-read').hidden = show;
           node.querySelector('.rpcm-person-fields').hidden = !show;
-          if (show) node.querySelector('[data-person-field="person"]')?.focus();
+          // 접으면 누른 버튼이 사라져 Esc가 듣지 않으므로 그 카드의 제목으로 초점을 옮긴다.
+          node.querySelector(show ? '[data-person-field="person"]' : 'summary')?.focus({preventScroll:!show});
         } else if ((action.dataset.personAction === 'delete-speech' && record.type==='speech'||action.dataset.personAction === 'delete-relationship' && record.type==='relationship')) {
           if(action.disabled||!confirm(`${record.person || '인물'} → ${record.target || '상대'} ${record.type==='speech'?'호칭':'관계·감정선'} 카드를 삭제할까요?\n이 카드 하나만 삭제하며 인물·인지와 다른 카드는 유지합니다.`))return;
           action.disabled=true;
-          void deletePersonStateRecord(room,record.id,record.type).then(async()=>{
+          // 방금 고친 내용이 자동 저장을 기다리는 중이면 먼저 저장한다. 그러지 않으면 저장본과 달라 삭제가 거절된다.
+          const waiting=state.autoSaveTimers.get(String(room.chatId));clearTimeout(waiting);state.autoSaveTimers.delete(String(room.chatId));
+          void (waiting?saveRoom(room).catch(error=>{queueRoomAutoSave(room);throw error;}):Promise.resolve()).then(()=>deletePersonStateRecord(room,record.id,record.type)).then(async()=>{
             renderModalIfOpen();
             try{await rebuildPendingKnowledgeItem(room);notify('인물정보 카드를 삭제했습니다.','success');}
             catch(error){notify(`인물정보 카드는 로컬에서 삭제됐지만 현재 주입 갱신에 실패했습니다: ${error.message}`,'error',6500);}
@@ -11238,7 +11556,7 @@ ${dialogueText}`;
         section._rpcmPersonSync = setTimeout(syncPerson, 850);
       };
       parent.oninput = update;
-      parent.onchange = event => { if (event.target.matches('[data-person-field],[data-person-graph]')) { update(event); if (event.target.dataset.personField === 'person') state.personFilter = event.target.value.trim(); renderPersonPanel(room, overlay); state.capacityUiRefresh?.(); } };
+      parent.onchange = event => { if (event.target.matches('[data-person-field],[data-person-graph]')) { update(event); if (filter && event.target.dataset.personField === 'person') newCardPerson = state.personFilter = event.target.value.trim(); rpcmAfterPress(() => { if (!parent.isConnected || state.currentRoom !== room) return; const refocus = personFocusKeeper(section); renderPersonPanel(room, overlay); refocus(); state.capacityUiRefresh?.(); }); } };
     }
 
     const review = section.querySelector('#rpcm-person-review');
@@ -11301,7 +11619,10 @@ ${dialogueText}`;
     };
     renderPersonCoreUi(room, overlay);
     if (editorShell && editorShell.dataset.rpcmLazyEditorBound !== '1') {
-      editorShell.dataset.rpcmLazyEditorBound='1';
+      editorShell.dataset.rpcmLazyEditorBound='1';keepPersonEditorFocus();
+      editorShell.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.isComposing&&editorShell.open){event.preventDefault();event.stopPropagation();editorClose?.click();}});
+      editorShell.addEventListener('toggle',()=>{if(editorShell.open&&!editorShell.hidden&&!editorShell.contains(document.activeElement)&&!rpcmDialogAbove(overlay))editorShell.querySelector('summary').focus({preventScroll:true});});
+      editorShell.querySelector('summary').addEventListener('click',event=>{if(editorShell.open)event.preventDefault();});
       editorShell.addEventListener('toggle',()=>{
         if (!overlay.isConnected || state.currentRoom !== room) return;
         const active=editorShell.open && !editorShell.hidden;
@@ -11318,6 +11639,8 @@ ${dialogueText}`;
       });
     }
     if (editorShell) editorShell.dataset.rpcmLazyEditorReady=buildEditor?'1':'0';
+    // 누른 버튼이 다시 그려지며 사라져도 Esc가 듣도록 초점을 창 안에 남긴다.
+    if (buildEditor && document.activeElement === document.body && !rpcmDialogAbove(overlay)) editorShell.focus({preventScroll:true});
   }
 
   function openPersonStateImportPreview(room, text) {
@@ -11960,7 +12283,7 @@ ${dialogueText}`;
     for (let formatAttempt = 0; formatAttempt < 2; formatAttempt++) {
       const correction = formatAttempt ? `\n\n[FORMAT_CORRECTION]\n이전 응답의 형식 검증에 실패했습니다: ${String(lastError?.message || lastError || '').slice(0, 500)}\n처음 제공된 C번호만 사용하고, 기존 카드에는 정확한 C번호를, 신규 카드에만 NEW를 사용하세요. 실제 TL ID를 만들지 마세요. 지정 JSON schema 밖의 텍스트를 출력하지 마세요. CHANGED 또는 FAIL 수정본은 최신 전체 카드 배열이어야 합니다.\n[/FORMAT_CORRECTION]` : '';
       if (formatAttempt) onStatus('응답 형식 오류 · JSON 규격을 강조해 1회 자동 재요청 중…');
-      const result = await callAiSummaryProvider(provider, settings, secret, systemInstruction, `${prompt}${correction}`, 32768, onStatus, { feature:'timeline', room:settings.__timelineRoom, responseJsonSchema:schema });
+      const result = await callAiSummaryProvider(provider, settings, secret, systemInstruction, `${prompt}${correction}`, 32768, onStatus, { feature:'timeline', room:settings.__timelineRoom, responseJsonSchema:schema, effort:aiMemoryEffort(['timeline'],settings) });
       addStoryApiUsage(usage, result);
       lastRaw = String(result.text || '').trim();
       try { return { parsed:parser(lastRaw), result, raw:lastRaw, formatRetried:formatAttempt > 0 }; }
@@ -12801,7 +13124,7 @@ ${dialogueText}`;
   function semanticCosine(a,b){if(a.length!==b.length)return 0;return Math.max(-1,Math.min(1,a.reduce((sum,value,index)=>sum+value*b[index],0)));}
   function semanticOpenDb(){
     if(semanticRuntime.db)return semanticRuntime.db;
-    semanticRuntime.db=new Promise((resolve,reject)=>{const request=indexedDB.open('wish-rp-semantic-derived-v1',1);request.onupgradeneeded=()=>{const store=request.result.createObjectStore('vectors',{keyPath:'id'});store.createIndex('roomId','roomId');};request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);request.onblocked=()=>reject(new Error('의미 검색 저장소가 다른 탭에서 준비 중입니다.'));});
+    semanticRuntime.db=new Promise((resolve,reject)=>{const request=indexedDB.open('wish-rp-semantic-derived-v1',1);request.onupgradeneeded=()=>{const store=request.result.createObjectStore('vectors',{keyPath:'id'});store.createIndex('roomId','roomId');};request.onsuccess=()=>{request.result.onclose=()=>{semanticRuntime.db=null;};resolve(request.result);};request.onerror=()=>reject(request.error);request.onblocked=()=>reject(new Error('의미 검색 저장소가 다른 탭에서 준비 중입니다.'));});
     semanticRuntime.db.catch(()=>{semanticRuntime.db=null;});return semanticRuntime.db;
   }
   async function semanticLoad(room,refresh=false){
@@ -14033,39 +14356,140 @@ ${dialogueText}`;
     try{same=await rpcmAfterMatches(text,entry);}catch(_){}
     return {value:JSON.parse(text),label:same?'적용 후':'현재(수동 변경 포함)'};
   }
+  // 적용 전후 스냅샷의 항목을 짝지어 바뀐 것만 글로 돌려준다. 카드에 보이지 않는 값은 종류별로 바뀐 항목 수만 센다.
+  function aiMemoryUndoCards(area,before,after) {
+    const list=value=>(Array.isArray(value)?value:[]).filter(row=>row&&typeof row==='object');
+    const name=(parts,mark)=>parts.map(part=>String(part||'').trim()).filter(Boolean).join(mark)||'제목 없음';
+    // id가 같은 것끼리, 남은 것은 alt가 같은 것끼리 짝짓는다(날짜 미상은 날짜로 짝지을 수 없어 본문이 같을 때만). place가 달라진 짝은 양쪽 첫 줄에 head를 적는다.
+    const read=data=>{
+      if(area==='currentState')return data&&'content' in data?[{id:'currentState',title:'현재상태',card:data}]:[];
+      if(area==='logSummary'){
+        const text=normalizeLineBreaks(data?.slot?.content||''),blocks=parseDatedLogBlocks(text),lead=text.slice(0,blocks[0]?.sourceStart??text.length).trim();
+        return [...(lead?[{id:'날짜 제목이 없는 글',title:'날짜 제목이 없는 글',text:lead}]:[]),
+          ...blocks.map(block=>({id:block.heading,alt:block.isUnknown?`본문|${block.body}`:block.dateKey,place:block.heading,head:block.heading,title:block.heading,text:block.body||'내용 없음',logKey:block.key}))];
+      }
+      if(area==='importantItems')return list(data).map(card=>({id:card.id,title:name([card.title]),card}));
+      if(area==='personInfo')return [...list(data?.knowledge).map(card=>({id:`인지|${card.id}`,title:name([card.person,card.fact],' · '),card})),
+        ...list(data?.records).map(card=>({id:`기록|${card.id}`,title:`${name([card.person,card.target],' → ')} · ${card.type==='speech'?'호칭':'관계'}`,card}))];
+      if(area==='timeline')return list(data?.cards).map(card=>({id:card.cardId,title:`${storyCardDateLabel(card)} · ${name([card.title])}`,card}));
+      return list(data).flatMap(pack=>list(pack.cards).map(card=>({id:`${pack.id}|${card.id}`,alt:card.id,place:pack.id,head:`묶음: ${name([pack.title])}`,title:`${name([pack.title])} › ${name([card.title])}`,card})));
+    };
+    const old=read(before),now=read(after),pairs=new Map(),paired=new Map();
+    for(const field of ['id','alt']){
+      const waiting=new Map();
+      for(const row of old)if(!paired.has(row)&&row[field]!=null)waiting.set(row[field],[...(waiting.get(row[field])||[]),row]);
+      for(const row of now){const match=!pairs.has(row)&&waiting.get(row[field])?.shift();if(match){pairs.set(row,match);paired.set(match,row);}}
+    }
+    const counts=new Map(),count=(label,size=1)=>counts.set(label,(counts.get(label)||0)+size);
+    // 없음·null·''·false·[]는 서로 같은 값이고, 객체의 키 순서는 보지 않는다.
+    const plain=value=>JSON.stringify(value,(_,v)=>v==null||v===''||v===false||(Array.isArray(v)&&!v.length)?undefined:typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(key=>[key,v[key]])):v);
+    const labels={autoPinned:'자동 고정·제외',autoExcluded:'자동 고정·제외',inject:'주입 설정',enabled:'주입 설정',mode:'주입 설정',manualSelected:'주입 설정',manualInjectionOverride:'주입 설정',graph:'관계도'};
+    // 자동 기록 값과 content·summary 사본은 사용자가 정한 값이 아니어서 세지 않는다.
+    const automatic=/^(?:updatedAt|createdAt|lastAuto.*|autoChosenByRp|reviewed|sourceTurnKey|sortOrder|key|id|cardId|group)$/;
+    const changedSettings=(a,b,shown)=>new Set([...new Set([...Object.keys(a),...Object.keys(b)])]
+      .filter(key=>!shown.includes(key)&&!automatic.test(key)&&plain(a[key])!==plain(b[key])).map(key=>labels[key]||'기타 설정'));
+    const shownFields=card=>{const kind=aiMemoryCardKind(card);return [...Object.keys(AI_MEMORY_CARD_LABELS[kind]),...(kind==='person'?['type','archived','active']:kind==='lore'?['content','summary']:[])];};
+    const show=(row,moved)=>(moved?`${row.head}\n`:'')+(row.text??normalizeLineBreaks(aiMemoryReadableCard(row.card)));
+    const changed=[],added=[];let unchanged=0;
+    for(const row of now){
+      const match=pairs.get(row);
+      if(!match){added.push({kind:'추가',title:row.title,before:'',after:show(row)});continue;}
+      const moved=match.place!==row.place,oldText=show(match,moved),newText=show(row,moved);
+      if(!moved&&oldText===newText)unchanged++;else changed.push({kind:'수정',title:row.title,before:oldText,after:newText});
+      if(row.card)changedSettings(match.card,row.card,shownFields(row.card)).forEach(label=>count(label));
+    }
+    const removed=old.filter(row=>!paired.has(row)).map(row=>({kind:'제거',title:row.title,before:show(row),after:''}));
+    if(area==='logSummary'){
+      if(before?.slot&&after?.slot)changedSettings(before.slot,after.slot,['content']).forEach(label=>count(label));
+      // 날짜 제목이 바뀌면 고정·선택 열쇠도 바뀐다. 짝지은 날짜로 바꿔 비교하고, 추가·제거된 날짜는 뺀다.
+      const marks=(data,rows,partner)=>{
+        const byKey=new Map(rows.map(row=>[row.logKey,partner(row)]).reverse()),out=new Map(); // 제목이 같은 날짜끼리는 열쇠도 같아 앞의 것을 쓴다
+        [data?.pinned,data?.selected].forEach((keys,index)=>{for(const key of Array.isArray(keys)?keys.map(String):[]){const date=byKey.has(key)?byKey.get(key):key;if(date)out.set(date,(out.get(date)||0)|(index+1));}});
+        return out;
+      };
+      const oldMarks=marks(before,old,row=>paired.get(row)),newMarks=marks(after,now,row=>pairs.has(row)&&row);
+      const dates=[...new Set([...oldMarks.keys(),...newMarks.keys()])].filter(date=>oldMarks.get(date)!==newMarks.get(date)).length;
+      if(dates)count('고정·선택한 날짜',dates);
+    }
+    const timeline=data=>area==='logSummary'?data?.timeline:area==='timeline'?data?.label:'';
+    if(timeline(before)&&timeline(after)&&timeline(before)!==timeline(after))count('활성 시간선');
+    if(area==='lore'){
+      const oldPacks=new Map(list(before).map(pack=>[pack.id,pack])),newPacks=new Map(list(after).map(pack=>[pack.id,pack]));
+      const packs=[...new Set([...oldPacks.keys(),...newPacks.keys()])].filter(id=>!oldPacks.has(id)||!newPacks.has(id)||changedSettings(oldPacks.get(id),newPacks.get(id),['cards']).size).length;
+      if(packs)count('자료집 묶음',packs);
+    }
+    return {rows:[...changed,...removed,...added],unchanged,
+      hidden:['자동 고정·제외','주입 설정','관계도','고정·선택한 날짜','활성 시간선','자료집 묶음','기타 설정'].filter(label=>counts.has(label)).map(label=>({label,count:counts.get(label)}))};
+  }
   async function rpcmAiMemoryAppliedDiff(room,area,receiptAt=''){
     if(state.currentRoom!==room||!AI_MEMORY_AREAS[area])return;
-    const undo=aiMemoryConfig(room).undo;
-    const mostRecent=[...undo].reverse().find(x=>x.area===area);
-    const entry=[...undo].reverse().find(x=>x.area===area&&(!receiptAt||x.at===receiptAt));
-    const canUndo=!!entry&&entry===mostRecent;
-    const backdrop=document.createElement('div');backdrop.id='rpcm-ai-applied-diff';
-    backdrop.style.cssText='position:fixed;inset:0;z-index:2147483640;background:rgba(0,0,0,.72);display:grid;place-items:center;padding:16px';
-    const dialog=document.createElement('section');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');
-    dialog.style.cssText='box-sizing:border-box;width:min(1100px,96vw);max-height:90vh;overflow:auto;padding:22px;background:var(--wish-sheet,#161823);color:var(--wish-fg,#fff);border:1px solid var(--wish-line,#596170);border-radius:16px';
-    dialog.innerHTML=`<header style="display:flex;align-items:center;justify-content:space-between;gap:12px"><h2>${esc(AI_MEMORY_AREAS[area].label)} · 변경 전후 비교</h2><button type="button" class="rpcm-btn secondary" data-applied-close>닫기</button></header><p data-applied-info></p><div data-applied-diff></div><footer style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button type="button" class="rpcm-btn secondary" data-applied-undo ${canUndo?'':'disabled'}>이 영역의 직전 적용 되돌리기</button></footer>`;
-    const info=dialog.querySelector('[data-applied-info]'),body=dialog.querySelector('[data-applied-diff]');
-    const close=()=>backdrop.remove();dialog.querySelector('[data-applied-close]').onclick=close;
-    if(!entry){info.textContent='해당 적용의 상세 스냅샷 보존 기간이 지났거나 되돌린 기록입니다. 저장된 결과는 변경되지 않습니다.';}
-    else{
-      const afterView=await aiMemoryAppliedAfterView(room,area,entry);
-      const before=JSON.stringify(entry.previous,null,2),after=JSON.stringify(afterView.value,null,2);
-      info.textContent=`적용 기록 ${entry.at} · 전 ${before.length.toLocaleString()}자 / 후 ${after.length.toLocaleString()}자 · ${canUndo?'최신 적용 기록만 되돌릴 수 있으며 이후 수동 변경이 있으면 차단됩니다.':'이후에 다른 적용이 있어 이 기록은 비교 전용입니다.'}`;
-      body.innerHTML='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr));gap:12px"><label>적용 전<textarea readonly data-before style="display:block;box-sizing:border-box;width:100%;height:44vh;resize:vertical;background:var(--wish-bg);color:var(--wish-fg);border:1px solid var(--wish-line)"></textarea></label><label><span data-after-label>적용 후</span><textarea readonly data-after style="display:block;box-sizing:border-box;width:100%;height:44vh;resize:vertical;background:var(--wish-bg);color:var(--wish-fg);border:1px solid var(--wish-line)"></textarea></label></div><details><summary>변경된 줄 보기 (클릭 시 계산)</summary><div data-changed-lines></div></details>';
-      body.querySelector('[data-before]').value=before;body.querySelector('[data-after]').value=after;body.querySelector('[data-after-label]').textContent=afterView.label;
-      const details=body.querySelector('details');details.addEventListener('toggle',()=>{
-        if(!details.open||details.dataset.built)return;details.dataset.built='1';
-        const diff=buildAiSideBySideDiff(before,after),rows=diff.rows.filter(x=>x.type!=='same');
-        body.querySelector('[data-changed-lines]').innerHTML=`<p>변경 ${diff.stats.changed} · 추가 ${diff.stats.added} · 삭제 ${diff.stats.removed} · 처음 120줄만 미리보기</p>${rows.slice(0,120).map(x=>`<pre style="white-space:pre-wrap;overflow-wrap:anywhere;border-bottom:1px solid #7775">이전: ${esc(x.old)}\n이후: ${esc(x.next)}</pre>`).join('')}`;
-      });
-    }
-    dialog.querySelector('[data-applied-undo]').onclick=async event=>{
-      const button=event.currentTarget;button.disabled=true;
-      try{await aiMemoryUndo(room,area);close();renderModalIfOpen();notify('기억 영역과 AI 처리 기준점을 함께 복원했습니다.','success');}
-      catch(error){notify(`되돌리기 보류: ${error.message}`,'error');if(button.isConnected)button.disabled=false;}
+    const find=at=>[...aiMemoryConfig(room).undo].reverse().find(x=>x.area===area&&(!at||x.at===at));
+    const entry=find(receiptAt);
+    // 되돌릴 수 없는 이유. 빈 글이면 되돌릴 수 있다.
+    const blockedReason=same=>{
+      const latest=find('');
+      if(!entry||!latest||latest.at<entry.at)return '해당 적용의 상세 스냅샷 보존 기간이 지났거나 되돌린 기록입니다. 저장된 결과는 변경되지 않습니다.';
+      if(latest.at!==entry.at)return '이후에 다른 적용이 있어 비교만 할 수 있습니다.';
+      return same?'':'적용한 뒤 이 영역이 바뀌어 되돌릴 수 없습니다. 바뀐 내용을 지키기 위한 것입니다.';
     };
-    backdrop.appendChild(dialog);backdrop.addEventListener('click',event=>{if(event.target===backdrop)close();});
-    backdrop.addEventListener('keydown',event=>{if(event.key==='Escape')close();});document.getElementById('rpcm-ai-applied-diff')?.remove();document.body.appendChild(backdrop);dialog.querySelector('[data-applied-close]').focus();
+    const matches=()=>rpcmAfterMatches(aiMemoryAreaSnapshot(room,area),entry);
+    const change=entry?aiMemoryUndoCards(area,entry.previous,(await aiMemoryAppliedAfterView(room,area,entry)).value):{rows:[],unchanged:0,hidden:[]};
+    const same=!!entry&&await matches();
+    const reason=blockedReason(same),afterLabel=same?'지금 (AI 적용 후)':typeof entry?.afterHash==='string'?'지금 (적용 뒤 바뀐 내용 포함)':'AI 적용 후 (지금은 더 바뀜)';
+    const backdrop=document.createElement('div');backdrop.id='rpcm-ai-applied-diff';
+    const kinds=['전체','추가','수정','제거'],rowsOf=kind=>kind==='전체'?change.rows:change.rows.filter(row=>row.kind===kind);
+    const appliedAt=new Date(entry?.at||receiptAt||NaN),two=value=>String(value).padStart(2,'0');
+    const hiddenText=[change.unchanged&&`바뀌지 않은 항목 ${change.unchanged.toLocaleString()}개는 숨겼습니다.`,change.hidden.length&&`카드에 보이지 않는 설정도 바뀌었습니다: ${change.hidden.map(row=>`${row.label} ${row.count}`).join(' · ')}`].filter(Boolean).join(' ');
+    backdrop.innerHTML=`<section class="rpcm-update-dialog rpcm-update-result-dialog" role="dialog" aria-modal="true" aria-labelledby="rpcm-undo-title" tabindex="-1"><header><div><span class="rpcm-ai-review-eyebrow">AI 기억정리 · 직전 적용 되돌리기</span><h2 id="rpcm-undo-title">${esc(AI_MEMORY_AREAS[area].label)} 변경 내용</h2><p data-applied-info>${Number.isNaN(appliedAt.getTime())?'':`${appliedAt.getMonth()+1}월 ${appliedAt.getDate()}일 ${two(appliedAt.getHours())}:${two(appliedAt.getMinutes())}에 적용`}</p></div><button type="button" class="rpcm-update-dialog-close" data-applied-close aria-label="닫기" data-rpcm-close="icon">${rpcmUiIcon('close')}</button></header><div class="rpcm-update-result-body"><div class="rpcm-update-result-status" data-undo-guide ${reason?'hidden':''}>되돌리면 이 영역 전체가 AI 적용 전으로 돌아갑니다. 되돌린 뒤에는 이 적용 내용을 다시 불러올 수 없습니다.</div><div class="rpcm-update-result-status" role="status" data-undo-reason ${reason?'':'hidden'}>${reason}</div>${change.rows.length?`<div class="rpcm-undo-filter" role="group" aria-label="변경 종류">${kinds.map(kind=>`<button type="button" data-undo-filter="${kind}" aria-pressed="${kind==='전체'}">${kind} ${rowsOf(kind).length}</button>`).join('')}</div>`:''}<div class="rpcm-ai-memory-selection"></div><button type="button" class="rpcm-btn secondary" data-undo-more hidden></button><p class="rpcm-ai-review-note" data-undo-hidden ${hiddenText?'':'hidden'}>${esc(hiddenText)}</p></div><footer><button type="button" class="rpcm-btn secondary" data-applied-close>닫기</button><button type="button" class="rpcm-btn primary" data-applied-undo ${reason?'disabled':''}>적용 전으로 되돌리기</button></footer></section>`;
+    const dialog=backdrop.firstElementChild,cards=dialog.querySelector('.rpcm-ai-memory-selection'),more=dialog.querySelector('[data-undo-more]'),undo=dialog.querySelector('[data-applied-undo]');
+    const close=()=>backdrop.remove();
+    const cardHtml=row=>{
+      const results={수정:'되돌리면 이전 내용으로',제거:'되돌리면 다시 생김',추가:'되돌리면 사라짐'},none='<span class="rpcm-undo-none">이 항목이 없습니다.</span>';
+      const lines=row.kind==='수정'?buildAiSideBySideDiff(row.before,row.after).rows:null;
+      const side=(text,key,tag,skip)=>(lines?lines.filter(line=>line.type!==skip):text.split('\n').map(line=>({[key]:line}))).map(line=>line.type==='same'?esc(line[key]):`<${tag}>${esc(line[key])}</${tag}>`).join('\n');
+      return `<article class="rpcm-ai-review-change" data-undo-kind="${row.kind}"><header><strong>${esc(row.title)}</strong><span class="rpcm-ai-review-kind">${row.kind} · ${results[row.kind]}</span></header><div class="rpcm-ai-review-compare"><section><h4>되돌리면 (AI 적용 전)</h4><pre>${row.kind==='추가'?none:side(row.before,'old','del','added')}</pre></section><section><h4 data-after-label>${afterLabel}</h4><pre>${row.kind==='제거'?none:side(row.after,'next','ins','removed')}</pre></section></div></article>`;
+    };
+    let kind='전체',shown=0;
+    const showMore=()=>{
+      const rows=rowsOf(kind),next=rows.slice(shown,shown+50);shown+=next.length;
+      cards.insertAdjacentHTML('beforeend',next.map(cardHtml).join(''));
+      if(entry&&!rows.length)cards.innerHTML=`<p class="rpcm-ai-review-note">${change.rows.length?'이 종류로 바뀐 항목이 없습니다.':'내용이 바뀐 항목이 없습니다.'}</p>`;
+      more.hidden=shown>=rows.length;more.textContent=`50개 더 보기 · ${rows.length-shown}개 남음`;
+    };
+    // 버튼이 사라지거나 잠기면 초점이 창 밖으로 나가 Esc가 듣지 않으므로 창으로 옮긴다.
+    more.onclick=()=>{showMore();if(more.hidden)dialog.focus({preventScroll:true});};
+    dialog.querySelectorAll('[data-undo-filter]').forEach(button=>button.onclick=()=>{
+      kind=button.dataset.undoFilter;shown=0;cards.innerHTML='';showMore();
+      dialog.querySelectorAll('[data-undo-filter]').forEach(other=>other.setAttribute('aria-pressed',String(other===button)));
+    });
+    dialog.querySelectorAll('[data-applied-close]').forEach(button=>button.onclick=close);
+    undo.onclick=async()=>{
+      // 방을 옮긴 뒤 남은 창은 이전 방의 것이다.
+      const moved=()=>{if(state.currentRoom===room)return false;close();notify('되돌리기 보류: 채팅방이 바뀌었습니다. 원래 방에서 되돌리기 창을 다시 열어 주세요.','warn');return true;};
+      if(moved())return;
+      undo.disabled=true;dialog.focus({preventScroll:true});
+      // 열어 둔 창의 오른쪽은 이제 '지금'이 아니다. 지금 내용과 이유로 다시 연다.
+      const stop=text=>{notify(`되돌리기 보류: ${text}`,'warn');return backdrop.isConnected&&rpcmAiMemoryAppliedDiff(room,area,entry.at);};
+      const retry=()=>{undo.disabled=false;if(document.activeElement===dialog)undo.focus({preventScroll:true});};
+      try{
+        // aiMemoryUndo는 가장 최근 기록을 되돌린다. 창에 보인 기록이 아니면 부르지 않는다.
+        const replaced=blockedReason(true);if(replaced){await stop(replaced);return;}
+        if(await aiMemoryUndo(room,area,()=>state.currentRoom===room)!==true){retry();return;}
+        close();renderModalIfOpen();notify('기억 영역과 AI 처리 기준점을 함께 복원했습니다.','success');
+      }catch(error){
+        if(error.code==='RPCM_HISTORY_STALE'&&moved())return;
+        // 되돌린 뒤의 단계에서 실패하면 기록이 이미 없다. 이때는 실제 오류를 알린다.
+        const latest=find(''),blocked=latest&&latest.at>=entry.at?blockedReason(await matches()):'';
+        if(blocked)await stop(blocked);else{notify(`되돌리기 보류: ${error.message}`,'error');retry();}
+      }
+    };
+    // 글을 끌어 고르다 창 밖에서 손을 떼도 닫히지 않게, 누른 곳도 바깥일 때만 닫는다.
+    let pressedInside=false;
+    backdrop.addEventListener('pointerdown',event=>{pressedInside=event.target!==backdrop;});
+    backdrop.addEventListener('click',event=>{if(event.target===backdrop&&!pressedInside)close();pressedInside=false;});
+    backdrop.addEventListener('keydown',event=>{if(event.key==='Escape')close();});
+    showMore();
+    document.getElementById('rpcm-ai-applied-diff')?.remove();document.body.appendChild(backdrop);dialog.querySelector('[data-applied-close]').focus();
   }
   function noticeDismissSelected(room,ids){
     const center=noticeState(room),selected=new Set(ids),removed=center.items.filter(item=>!item.resolved&&selected.has(item.id));
@@ -14316,7 +14740,7 @@ ${dialogueText}`;
       work('tools');
       if(aiMemoryConfig(room).areas[ref]?.draft){
         aiMemoryReviewDialog(room,ref);
-        show({root:'#rpcm-ai-memory-backdrop',target:'.rpcm-update-result-body',next:aiMemoryConfig(room).areas[ref].draft.invalid?.changed?'바뀐 내용 경고를 확인하고 적용하거나 초안을 버려 주세요.':aiMemoryConfig(room).areas[ref].draft.invalid?'오류 이유를 확인하고 초안 원문을 고치거나 ‘AI로 결과 고치기’를 누른 뒤 ‘변경 내용 확인’을 눌러 주세요. 필요 없으면 ‘초안 버리기’를 눌러 주세요.':'변경 내용을 확인하고 적용할 항목을 선택한 뒤, 아래의 ‘선택한 항목 적용’을 눌러 주세요. 원문 수정 후에는 ‘변경 내용 확인’을 다시 눌러 주세요.',action:'[data-ai-memory-check]'});
+        show({root:'#rpcm-ai-memory-backdrop',target:'.rpcm-update-result-body',next:aiMemoryConfig(room).areas[ref].draft.invalid?.changed?'바뀐 내용 경고를 확인하고 적용하거나 초안을 버려 주세요.':aiMemoryConfig(room).areas[ref].draft.invalid?.truncated?'뒷부분이 끊긴 결과입니다. 초안 원문을 직접 완성하거나, ‘초안 버리기’를 누른 뒤 ‘바로 실행’으로 다시 만들어 주세요.':aiMemoryConfig(room).areas[ref].draft.invalid?'오류 이유를 확인해 주세요. 형식만 틀렸으면 초안 원문을 고치거나 ‘AI로 결과 고치기’를 누른 뒤 ‘변경 내용 확인’을 눌러 주세요. 거절문이거나 내용이 틀렸으면 ‘RP 원문으로 다시 만들기’를 눌러 주세요. 필요 없으면 ‘초안 버리기’를 눌러 주세요.':'변경 내용을 확인하고 적용할 항목을 선택한 뒤, 아래의 ‘선택한 항목 적용’을 눌러 주세요. 원문 수정 후에는 ‘변경 내용 확인’을 다시 눌러 주세요.',action:'[data-ai-memory-check]'});
       }else show({target:`[data-ai-memory-area="${CSS.escape(ref)}"]`,next:'이 초안은 이미 처리됐거나 삭제됐습니다. 현재 상태를 확인하고 새 검토가 필요할 때만 ‘바로 실행’을 눌러 주세요.',action:'[data-ai-memory-run]'});
       return;
     }
@@ -14655,7 +15079,14 @@ ${dialogueText}`;
       const selectedBoxes = () => [...list.querySelectorAll('[data-manager-select]')];
       const refreshSelectedCount = () => { selectedCountEl.textContent = `${selectedBoxes().filter(box => box.checked).length}개 선택`; };
 
+      let rendered = [], regroup = false;
       const renderItems = () => {
+        regroup = false;
+        const cards = [...list.querySelectorAll('.rpcm-library-item-card')], itemOf = card => rendered[Number(card.dataset.managerItem)];
+        const checked = new Set(cards.filter(card => card.querySelector('[data-manager-select]').checked).map(itemOf)), opened = new Set(cards.filter(card => card.open).map(itemOf));
+        const active = list.contains(document.activeElement) ? document.activeElement : null, activeItem = active?.closest('.rpcm-library-item-card') && itemOf(active.closest('.rpcm-library-item-card')), activeAttr = [...(active?.attributes || [])].find(attr => attr.name.startsWith('data-manager-'))?.name;
+        const caret = active?.matches('textarea,input[type=text]') ? [active.selectionStart, active.selectionEnd, active.scrollTop] : null;
+        rendered = [...draft];
         countEl.textContent = `${draft.length}${isExtra ? '개' : '명'}`;
         if (!draft.length) {
           list.innerHTML = '<div class="rpcm-empty">설정집에 남은 항목이 없습니다. 전체 삭제하거나 취소해 주세요.</div>';
@@ -14676,6 +15107,13 @@ ${dialogueText}`;
         list.querySelectorAll('.rpcm-library-item-card').forEach(card => {
           const index = Number(card.dataset.managerItem);
           const item = draft[index];
+          card.open = opened.has(item);
+          card.querySelector('[data-manager-select]').checked = checked.has(item);
+          if (activeAttr && item === activeItem) {
+            const field = card.querySelector(`[${activeAttr}]`);
+            field?.focus({preventScroll:true});
+            if (field && caret) { field.setSelectionRange(caret[0], caret[1]); field.scrollTop = caret[2]; }
+          }
           const titleInput = card.querySelector('[data-manager-title]');
           const aliasInput = card.querySelector('[data-manager-aliases]');
           const categoryInput = card.querySelector('[data-manager-category]');
@@ -14684,7 +15122,7 @@ ${dialogueText}`;
           const summaryTitle = card.querySelector('[data-manager-summary-title]');
           titleInput.oninput = () => { item.title = titleInput.value; summaryTitle.textContent = titleInput.value || (isExtra ? '기타' : '캐릭터'); };
           if (aliasInput) aliasInput.oninput = () => { item.aliases = aliasInput.value.split(',').map(value => value.trim()).filter(Boolean); };
-          if (categoryInput) { categoryInput.oninput = () => { item.category = categoryInput.value.trim(); }; categoryInput.onchange = () => renderItems(); }
+          if (categoryInput) { categoryInput.oninput = () => { item.category = categoryInput.value.trim(); }; categoryInput.onchange = () => { regroup = true; rpcmAfterPress(() => { if (regroup) renderItems(); }); }; }
           retentionInput.onchange = () => { item.retentionTurns = normalizeRetentionTurns(retentionInput.value); };
           contentInput.oninput = () => { item.content = contentInput.value; };
           card.addEventListener('toggle', () => { card.querySelector('.rpcm-chevron').textContent = card.open ? '▼' : '▶'; });
@@ -15691,7 +16129,13 @@ ${dialogueText}`;
           db.createObjectStore(APP.libraryStoreName, { keyPath: 'scopeId' });
         }
       };
-      req.onsuccess = () => {const db=req.result;db.onversionchange=()=>{db.close();notify('저장소가 다른 탭에서 변경되었습니다. 새로고침 후 다시 저장하세요.','warn',8000);};resolve(db);};
+      req.onsuccess = () => {
+        const db=req.result,begin=db.transaction.bind(db);
+        // 브라우저가 연결을 끊으면(iOS 백그라운드·사이트 데이터 정리) 새로고침 전까지 모든 저장이 실패한다. 끊긴 것을 안 때 다시 연결한다.
+        const reopen=()=>{if(state.db===db)state.dbReopening||=Promise.race([openDb(),sleep(8000).then(()=>{throw new Error('저장소가 답하지 않습니다.');})]).then(next=>{state.db=next;},reason=>console.warn('[RP매니저] 저장소 재연결 실패',reason)).finally(()=>{state.dbReopening=null;});};
+        db.onclose=reopen;
+        db.transaction=(...args)=>{try{return begin(...args);}catch(error){if(error?.name==='InvalidStateError')reopen();throw error;}};
+        db.onversionchange=()=>{db.close();notify('저장소가 다른 탭에서 변경되었습니다. 새로고침 후 다시 저장하세요.','warn',8000);};resolve(db);};
       req.onblocked=()=>notify('다른 RP Manager 탭이 저장소를 사용 중입니다. 다른 탭을 닫고 다시 시도하세요.','warn',8000);
       req.onerror = () => reject(req.error);
     });
@@ -15729,7 +16173,7 @@ ${dialogueText}`;
       room.maxChars = APP.defaultMaxChars;
       room.apiChatId = room.apiChatId || apiChatId || String(chatId).split('::')[0];
       pendingNormalizeFor(room);
-      if (restoredPolicy || needsStoryLogMigration || oldPersonBuiltin || oldLoreBuiltin || oldTimelineBuiltin) await saveRoom(room);
+      if (restoredPolicy || needsStoryLogMigration || oldPersonBuiltin || oldLoreBuiltin || oldTimelineBuiltin) await saveRoomUnlessFull(room);
       if(restoredPolicy&&room.rpcmTemp48PolicyRestore.missing.length)notify('이 방의 이전 설정 백업이 일부 없어 저장된 방별 설정을 유지했습니다. 자동 반영·알림 설정을 확인해 주세요.','warn',8000,{label:'설정 열기',run:()=>rpcmOpenManagerView('preferences')});
       return room;
     }
@@ -15842,14 +16286,27 @@ ${dialogueText}`;
     else rpcmClearErrorHelp(el);
     // The top strip is rendered from pending.verified alone; keep it in step with the sync phase.
     const stripMain=state.modal?.querySelector('.rpcm-pending-main'),strip=stripMain?.closest('.rpcm-pending'),stripLabel=stripMain?.querySelector('strong');
-    if(strip&&stripLabel){const failed=entry.phase==='error',retrying=!!room.pending.reanchorRetry,verified=!failed&&!retrying&&!!room.pending.verified;stripLabel.textContent=failed?'반영 오류':entry.phase==='syncing'||entry.phase==='queued'?'재검증 중':retrying?'복구 대기':verified?'주입 확인됨':'서버 확인 필요';strip.classList.toggle('is-verified',verified);strip.classList.toggle('is-retrying',!failed&&retrying);strip.classList.toggle('needs-check',failed||(!retrying&&!verified));}
+    const locked=!!rpcmCarrierRestoreLock(room),busyLabel=entry.phase==='syncing'||entry.phase==='queued'?'재검증 중':entry.phase==='error'&&!locked?'반영 오류':'';
+    if(strip&&stripLabel){const failed=locked||entry.phase==='error',retrying=!!room.pending.reanchorRetry,verified=!failed&&!retrying&&!!room.pending.verified;stripLabel.textContent=busyLabel||rpcmPendingStateLabel(room,'주입 확인됨');strip.classList.toggle('is-verified',verified);strip.classList.toggle('is-retrying',!failed&&retrying);strip.classList.toggle('needs-check',failed||(!retrying&&!verified));}
+    const homeState = state.modal?.querySelector('[data-carrier-state]');
+    if (homeState) homeState.textContent = rpcmPendingStateLabel(room,'주입 중');
     const arm = state.modal?.querySelector('#rpcm-arm');
     const armLabel = arm?.querySelector('.rpcm-footer-arm-label');
     if (armLabel) {
-      armLabel.textContent = entry.phase === 'error' ? '반영 오류' : entry.phase === 'syncing' || entry.phase === 'queued' ? '재검증 중' : room.pending.reanchorRetry ? '복구 대기' : room.pending.verified ? '주입 중' : '서버 확인 필요';
+      armLabel.textContent = busyLabel || rpcmPendingStateLabel(room,'주입 중');
       arm.title = `${armLabel.textContent} · 누르면 주입 해제`;
     }
   }
+
+  // 다른 탭에서 주입이 바뀌면 그 저장이 끝난 뒤 받아 이 탭의 표시도 맞춘다.
+  let rpcmOtherTabTimer = 0;
+  window.addEventListener('storage', event => {
+    const room = state.currentRoom;
+    if (!room || event.key !== pendingBackupKey(state.currentChatId)) return;
+    renderCarrierSyncStatusUi();
+    clearTimeout(rpcmOtherTabTimer);
+    rpcmOtherTabTimer = setTimeout(() => { void rpcmWithCarrierTabLock(room, async () => { if (rpcmCarrierScopeCurrent(room)) await rpcmAdoptStoredRoom(room); }).catch(error => console.warn('[RP매니저] 다른 탭의 변경을 받지 못했습니다.', error)); }, 1000);
+  });
 
   function setCarrierSyncStatusUi(room, phase) {
     if (!room?.chatId) return 0;
@@ -15878,6 +16335,19 @@ ${dialogueText}`;
   function rpcmTextEditor(node) {
     return !!node?.matches?.('textarea,input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=file]):not([type=hidden]),[contenteditable=true]');
   }
+  // 입력 칸을 떠나며 바로 다시 그리면 방금 누른 버튼이 사라져 클릭이 무시된다. 손을 떼고 클릭이 처리된 뒤에 그린다.
+  let rpcmPressing = false;
+  const rpcmAfterPressQueue = [];
+  function rpcmAfterPress(run) {
+    if (rpcmPressing) rpcmAfterPressQueue.push(run);
+    else setTimeout(run, 0); // 터치는 손을 뗀 뒤 초점 이동과 클릭이 이어서 온다
+  }
+  document.addEventListener('pointerdown', () => { rpcmPressing = true; }, true);
+  for (const type of ['pointerup','pointercancel','click','keydown','change']) document.addEventListener(type, event => {
+    // 글 칸의 change는 누르는 도중에 온다. 선택 상자는 pointerup 없이 change만 올 수 있다.
+    if (!rpcmPressing || (type === 'change' && rpcmTextEditor(event.target))) return;
+    setTimeout(() => { rpcmPressing = false; for (const run of rpcmAfterPressQueue.splice(0)) run(); }, 0);
+  }, true);
   let rpcmEditingGuardsBound = false;
   function rpcmBindEditingGuards() {
     if (rpcmEditingGuardsBound) return;
@@ -15900,7 +16370,7 @@ ${dialogueText}`;
       flush();
     }, true);
     document.addEventListener('focusout', event => {
-      if (owned(event.target)) flush();
+      if (owned(event.target)) rpcmAfterPress(flush);
     }, true);
   }
 
@@ -17084,6 +17554,10 @@ ${dialogueText}`;
         return {has:true,value:out};
       }
     }
+    // 두 탭이 각자 자동으로 남기는 확인·점검 기록이라 충돌로 보지 않는다. 주입 본문·대상이 다르면 다른 칸에서 여전히 충돌한다.
+    if(remoteHas&&/^(?:pending\.verifiedAt|carrierCleanupRetryAt|autoRecallContextText|autoScanLast(?:User)?MessageId|storyTimeline(?:CountCheckedAt|UnreviewedTurnCount|AnchorRecoveredAt))$/.test(path))return {has:true,value:remote};
+    if(path==='recallSelectionHistory'&&Array.isArray(local)&&Array.isArray(remote)){const seen=new Set(remote.map(row=>JSON.stringify(row)));return {has:true,value:rpcmRoomClone([...remote,...local.filter(row=>!seen.has(JSON.stringify(row)))].slice(-20))};}
+    if(localHas&&/^(?:carrierTiming|injectionRecheckReport)(?:\.|$)/.test(path))return {has:true,value:rpcmRoomClone(local)};
     conflicts.push(path||'(root)');
     return remoteHas?{has:true,value:rpcmRoomClone(remote)}:{has:false};
   }
@@ -17097,7 +17571,11 @@ ${dialogueText}`;
   function rpcmRebaseRoomOntoStored(room,stored){
     const key=String(room?.chatId||''),entry=rpcmLocalCandidateBaselines.get(room)||state.roomSaveBaselines?.get(key),priorRevision=Number(room?._rpcmRevision||0);
     if(!entry||entry.revision!==priorRevision)return {ok:false,reason:'기준 저장본이 없어 자동 병합할 수 없습니다.',conflicts:[]};
-    const conflicts=[],merged=rpcmThreeWayNode(true,entry.snapshot,true,room,true,stored,'',conflicts).value;
+    // 한쪽에서 주입을 해제했으면 다른 쪽의 주입 갱신보다 해제가 우선한다. 그쪽이 쓴 답변은 정리 목록에 넣는다.
+    const base=entry.snapshot,stopped=row=>row.carrierStopRequested===true&&!row.pending,released=!!base.pending&&(stopped(room)?stored.pending:stopped(stored)?room.pending:null);
+    if(released){if(stopped(room))stored={...stored,pending:base.pending};else room={...room,pending:base.pending,carrierStopRequested:true};}
+    const conflicts=[],merged=rpcmThreeWayNode(true,base,true,room,true,stored,'',conflicts).value;
+    if(released&&String(released.messageId||'')!==String(base.pending.messageId||''))rpcmRememberCarrierCleanup(merged,released);
     if(conflicts.length)return {ok:false,reason:`동시에 수정된 항목이 있습니다: ${conflicts.slice(0,4).join(', ')}${conflicts.length>4?' 외':''}`,conflicts};
     return {ok:true,room:merged,conflicts:[]};
   }
@@ -17168,8 +17646,15 @@ ${dialogueText}`;
     return rpcmRoomClone(live);
   }
 
-  async function rpcmSaveWithCacheRelief(work){
+  // 끊긴 연결은 거래를 시작하기 전에 실패하므로 다시 연결한 뒤 한 번 더 해도 두 번 쓰이지 않는다.
+  async function rpcmRetryReopened(work){
     try{return await work();}catch(error){
+      if(!state.dbReopening||error?.name!=='InvalidStateError')throw error;
+      await state.dbReopening;return await work();
+    }
+  }
+  async function rpcmSaveWithCacheRelief(work){
+    try{return await rpcmRetryReopened(work);}catch(error){
       if(!/quota|저장공간.*(?:한도|초과)/i.test(String(error?.name||'')+' '+String(error?.message||error)))throw error;
       try{await wrpmStorageMaintenanceV11.releaseRefinerCache();}catch(_){}
       return await work();
@@ -17178,7 +17663,7 @@ ${dialogueText}`;
 
   // 방 저장소 조건부 쓰기 창구: get → guard(저장본, abort)가 쓸 후보를 돌려주면 리비전 +1로 put, 거짓이면(abort(사유) 포함) 중단. 리비전 규칙을 한곳에 둔다.
   function roomCommitIf(chatId,guard,{touch=false,abortMessage,errorMessage,preferTxError=false,onComplete}={}) {
-    return new Promise((resolve,reject)=>{
+    return rpcmRetryReopened(()=>new Promise((resolve,reject)=>{
       const tx=state.db.transaction(APP.storeName,'readwrite'),store=tx.objectStore(APP.storeName),request=store.get(chatId);
       let reason='';
       request.onsuccess=()=>{
@@ -17194,7 +17679,7 @@ ${dialogueText}`;
       tx.oncomplete=()=>{onComplete?.();resolve();};
       tx.onabort=()=>reject((preferTxError&&tx.error)||new Error(reason||abortMessage));
       if(errorMessage)tx.onerror=()=>reject(tx.error||new Error(errorMessage));
-    });
+    }));
   }
 
   async function saveRoom(room,writer='saveRoom',validateBeforeWrite=null,onCommitted=null,timing=null) {
@@ -17218,7 +17703,7 @@ ${dialogueText}`;
       if(manualCommitLock)await manualCommitLock;
       if(areaResetEpoch(room)!==areaEpoch)throw new Error('영역 초기화 전에 시작한 저장은 취소했습니다.');
       const stampedEdits=await stampManualExplicitEdits(room);
-      let committedRoom=null,writtenLocal=null,storedForTrace=null,staleReason='';
+      let committedRoom=null,writtenLocal=null,storedForTrace=null,staleReason='',merged=false;
       const priorRevision=Number(room._rpcmRevision||0),priorSnapshot=rpcmRoomClone(room),startedAt=nowIso();
       await rpcmSaveWithCacheRelief(()=>new Promise((resolve,reject)=>{
         const tx=state.db.transaction(APP.storeName,'readwrite'),store=tx.objectStore(APP.storeName),get=store.get(room.chatId);
@@ -17232,7 +17717,7 @@ ${dialogueText}`;
             if(!stored){staleReason='저장본이 사라져 자동 병합할 수 없습니다.';abortedForStale=true;tx.abort();return;}
             const rebased=rpcmRebaseRoomOntoStored(room,stored);
             if(!rebased.ok){staleReason=rebased.reason;traceRoomWrite(room,writer,'stale-rejected',priorRevision,revision,'',{startedAt,before:stored,after:room});abortedForStale=true;tx.abort();return;}
-            candidate=rebased.room;
+            candidate=rebased.room;merged=true;
             traceRoomWrite(candidate,writer,'stale-rebased',priorRevision,revision,'',{startedAt,before:stored,after:candidate});
           }
           try { assertResetCurrent();if (validateBeforeWrite) validateBeforeWrite(candidate,stored); }
@@ -17246,7 +17731,9 @@ ${dialogueText}`;
       }));
       await onCommitted?.(committedRoom);
       if(!committedRoom)throw new Error('저장 결과를 만들지 못했습니다.');
+      const shown=merged&&rpcmRoomClone(room);
       rpcmReplaceRoomObject(room,rpcmKeepLateEdits(writtenLocal,room,committedRoom));rpcmRememberRoomBaseline(committedRoom);
+      if(shown)rpcmShowMergedRoom(room,shown);
       try{queueSemanticIndexRefresh(room,'saved');}catch(error){console.warn('[Wish semantic] index scheduling',error);}
       traceRoomWrite(room,writer,'committed',priorRevision,room._rpcmRevision,'',{startedAt,before:storedForTrace||{},after:room});
       const editTasks=manualExplicitEdits.get(key);for(const [task,version] of stampedEdits)if(editTasks?.get(task)===version)editTasks.delete(task);
@@ -17259,6 +17746,10 @@ ${dialogueText}`;
       throw error;
     }finally{if(timing&&typeof timing==='object'){timing.totalMs=Date.now()-saveRequestedAt;timing.workMs=Math.max(0,timing.totalMs-Number(timing.queueMs||0));}if(state.roomSaveQueues.get(key)===run)state.roomSaveQueues.delete(key);}
   }
+
+  // 저장공간이 꽉 차도 이미 저장된 방은 열어야 백업하거나 줄일 수 있다. 용량 오류만 돌려주고 나머지는 그대로 던진다.
+  function rpcmFullOrThrow(error){if(/quota|저장공간/i.test(`${error?.name} ${error?.message}`))return error;throw error;}
+  function saveRoomUnlessFull(room){return saveRoom(room).then(()=>null,rpcmFullOrThrow);}
 
   async function rpcmStrictCoreBackup(){
     if(!state.db)throw new Error('메인 저장소가 준비되지 않았습니다.');
@@ -17558,7 +18049,7 @@ ${dialogueText}`;
   function rpcmRoomStorageRows(rooms, rescueBytes, currentChatId = state.currentChatId) {
     return (rooms || []).map(room => {
       const chatId=String(room?.chatId||''),siteBytes=utf8ByteLength(JSON.stringify(room)),rescue=Number(rescueBytes?.get(chatId))||0;
-      return {chatId,room,label:rpcmRoomDisplayName(room),current:chatId===String(currentChatId),status:!room?.pending?(room?.carrierCleanup?.length?'해제 · 정리 대기':'주입 없음'):room.pending.reanchorRetry?'복구 대기':room.pending.verified?'주입 중':'서버 확인 필요',siteBytes,rescueBytes:rescue,total:siteBytes+rescue};
+      return {chatId,room,label:rpcmRoomDisplayName(room),current:chatId===String(currentChatId),status:!room?.pending?(room?.carrierCleanup?.length?'해제 · 정리 대기':'주입 없음'):rpcmPendingStateLabel(room,'주입 중'),siteBytes,rescueBytes:rescue,total:siteBytes+rescue};
     }).sort((a,b)=>b.total-a.total);
   }
 
@@ -18422,7 +18913,7 @@ ${dialogueText}`;
       normalizeRoomSlots(room);
       const timelineLabels = normalizeRoomLogTimelines(room).slice();
       let draft = normalizeStoryTimelineCards(room).map(card => ({ ...card, tags:[...(card.tags || [])] }));
-      const initialDraft = draft.map(card => ({ ...card, tags:[...(card.tags || [])] }));
+      const initialDraft = draft.map(card => ({ ...card, tags:[...(card.tags || [])] })), mayOverwrite = rpcmDraftGuard(() => normalizeStoryTimelineCards(room));
       const backdrop = document.createElement('div');
       backdrop.id = 'rpcm-story-dialog-backdrop';
 
@@ -18495,6 +18986,7 @@ ${dialogueText}`;
           draft = initialDraft.map(card => ({ ...card, tags:[...(card.tags || [])] })); render(); return;
         }
         if (action === 'apply') {
+          if (!mayOverwrite()) return;
           reindexTimeline();
           backupStoryTimeline(room, '카드 직접 편집 전');
           room.storyTimelineCards = draft;
@@ -20077,7 +20569,7 @@ ${dialogueText}`;
     document.querySelector('#rpcm-detached-backdrop')?.remove();
     if (!slot || !sourceTextarea) return;
 
-    const originalText = String(sourceTextarea.value || '');
+    const originalText = String(sourceTextarea.value || ''), mayOverwrite = rpcmDraftGuard(() => slot.content);
     const kind = slot.id === 'currentState' ? 'currentState' : slot.id === 'logSummary' ? 'logSummary' : 'plain';
     const backdrop = document.createElement('div');
     backdrop.id = 'rpcm-detached-backdrop';
@@ -20908,6 +21400,7 @@ ${dialogueText}`;
         : rawNextText;
       const changed = userEdited && normalizeLineBreaks(nextText).trim() !== normalizeLineBreaks(originalText).trim();
       if (!changed) { close(true); return; }
+      if (!mayOverwrite()) return;
       let nextLogBlocks = null;
       let logKeyMap = null;
       if (kind === 'logSummary') {
@@ -21006,7 +21499,7 @@ ${dialogueText}`;
     backdrop.id = 'rpcm-preview-backdrop';
     backdrop.innerHTML = `
       <div class="rpcm-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="rpcm-preview-title">
-        <div class="rpcm-lib-dialog-head"><div><div class="rpcm-lib-dialog-title" id="rpcm-preview-title">${room.pending ? '현재 주입 · ' + (room.pending.verified ? '확인됨' : '서버 확인 필요') : options.listed ? '주입 없음' : '주입 후보 · 확인 대기'}</div><div class="rpcm-lib-dialog-desc">${options.listed ? esc(rpcmRoomDisplayName(room)) + ' · ' : ''}${formatCount(used)} / ${formatCount(maxChars)}자 · 카드 ${active.length}개 · 위에서부터 순서대로</div></div><button type="button" class="rpcm-lib-close" aria-label="닫기" data-rpcm-close="icon">${rpcmUiIcon('close')}</button></div>
+        <div class="rpcm-lib-dialog-head"><div><div class="rpcm-lib-dialog-title" id="rpcm-preview-title">${room.pending ? '현재 주입 · ' + rpcmPendingStateLabel(room,'확인됨') : options.listed ? '주입 없음' : '주입 후보 · 확인 대기'}</div><div class="rpcm-lib-dialog-desc">${options.listed ? esc(rpcmRoomDisplayName(room)) + ' · ' : ''}${formatCount(used)} / ${formatCount(maxChars)}자 · 카드 ${active.length}개 · 위에서부터 순서대로</div></div><button type="button" class="rpcm-lib-close" aria-label="닫기" data-rpcm-close="icon">${rpcmUiIcon('close')}</button></div>
         <div class="rpcm-preview-gauge" role="progressbar" aria-label="주입 용량" aria-valuemin="0" aria-valuemax="${maxChars}" aria-valuenow="${Math.min(maxChars, used)}"><i style="width:${Math.min(100, used / maxChars * 100)}%"></i></div>
         ${omittedLogTitles.length || omittedLoreTitles.length ? `<div class="rpcm-preview-reason">용량 때문에 제외 · ${omittedLogTitles.length ? `날짜로그 ${esc(omittedLogTitles.join(', '))}` : ''}${omittedLogTitles.length && omittedLoreTitles.length ? ' / ' : ''}${omittedLoreTitles.length ? `자료집 ${esc(omittedLoreTitles.join(', '))}` : ''}</div>` : ''}
         <div class="rpcm-preview-list">
@@ -22408,13 +22901,86 @@ ${dialogueText}`;
     }
   }
 
+  // 다른 탭의 변경을 받았으면 열려 있는 칸도 새 값으로 바꾼다. 옛 값이 남은 칸은 다음 저장 때 받은 내용을 덮는다.
+  // 같은 글이 든 다른 칸을 건드리지 않게 항목 ID로만 찾는다.
+  const rpcmOtherTabStops=new WeakMap(); // 다른 탭의 해제로 바뀐 주입 번호. 이 탭에서 한 해제와 구분한다
+  function rpcmShowMergedRoom(room,before){
+    if(rpcmCarrierStopped(room)&&rpcmCarrierRevision(room)!==rpcmCarrierRevision(before))rpcmOtherTabStops.set(room,rpcmCarrierRevision(room));
+    const plain=row=>JSON.stringify(row,(key,value)=>/(?:At|Revision|Timing)$/.test(key)?undefined:value);
+    if(room!==state.currentRoom||plain(before)===plain(room))return;
+    const put=(field,old,next)=>{
+      if(!field)return;
+      const prop=field.type==='checkbox'?'checked':'value',shown=value=>prop==='checked'?!!value:String(value??'').replace(/\r\n?/g,'\n');
+      if(field[prop]!==shown(old)||shown(old)===shown(next))return;
+      const caret=field===document.activeElement&&field.matches('textarea,input:not([type=checkbox])')?[field.selectionStart,field.selectionEnd]:null;
+      if(field.matches('textarea,input'))field[prop==='checked'?'defaultChecked':'defaultValue']=prop==='checked'?!!next:String(next??'');
+      field[prop]=shown(next);if(caret)field.setSelectionRange(...caret);
+    };
+    const pair=(rows,id)=>(rows||[]).find(row=>String(row.id)===id);
+    for(const node of state.modal?.querySelectorAll('.rpcm-slot[data-slot-id]')||[]){
+      const old=pair(before.slots,node.dataset.slotId),slot=pair(room.slots,node.dataset.slotId);if(!old||!slot)continue;
+      const terms=row=>(row.aliases||[]).join(', '),turns=row=>normalizeRetentionTurns(row.retentionTurns);
+      for(const [name,read] of [['textarea',row=>row.content],['title-input',row=>row.title],['item-folder-input',row=>row.itemFolder],['extra-category-input',row=>row.extraCategory],['alias-input',terms],['slot-retention',turns],['enable',row=>row.enabled],['auto-pinned',row=>row.autoPinned],['auto-excluded',row=>row.autoExcluded]])put(node.querySelector('.rpcm-'+name),read(old),read(slot));
+    }
+    for(const node of state.modal?.querySelectorAll('[data-person-record]')||[]){
+      const old=pair(before.personStateRecords,node.dataset.personRecord),row=pair(room.personStateRecords,node.dataset.personRecord);
+      if(old&&row)for(const field of node.querySelectorAll('[data-person-field]'))put(field,old[field.dataset.personField],row[field.dataset.personField]);
+    }
+    for(const node of state.modal?.querySelectorAll('[data-knowledge-id]')||[]){
+      const old=pair(before.knowledgeCards,node.dataset.knowledgeId),card=pair(room.knowledgeCards,node.dataset.knowledgeId),read=(row,key)=>key==='hiddenFrom'?(row.hiddenFrom||[]).join(', '):row[key];
+      if(old&&card)for(const field of node.querySelectorAll('[data-field]'))put(field,read(old,field.dataset.field),read(card,field.dataset.field));
+    }
+    for(const [id,key] of [['auto-log','autoLogRecallEnabled'],['auto-log-relevance','autoLogRelevance'],['auto-char','autoCharacterDetection'],['auto-char-include-unchecked','autoCharacterIncludeUnchecked'],['auto-char-reset','autoCharacterResetOnReappear'],['auto-char-library','autoCharacterLibraryId'],['auto-item','autoItemDetection'],['auto-item-reset','autoItemResetOnReappear']])put(state.modal?.querySelector('#rpcm-'+id),before[key],room[key]);
+    setTimeout(renderModalIfOpen);
+  }
+  // 따로 떠서 '적용'할 때 통째로 쓰는 편집 창용. 창을 연 뒤 원본이 바뀌었으면 덮기 전에 묻는다.
+  function rpcmDraftGuard(read){
+    let base=JSON.stringify(read()??null);
+    return ()=>{
+      const now=JSON.stringify(read()??null);if(now===base)return true;
+      if(!confirm('이 창을 연 뒤 다른 곳(다른 탭 등)에서 같은 내용이 바뀌었습니다.\n확인하면 바뀐 내용을 지우고 이 창의 글로 저장합니다. 취소하면 저장하지 않고 창을 그대로 둡니다.'))return false;
+      base=now;return true;
+    };
+  }
+  // 같은 방을 연 탭끼리 주입 쓰기를 한 줄로 세운다. 멈춘 탭이 잠금을 쥐고 있을 수 있어 15초만 기다린다.
+  async function rpcmWithCarrierTabLock(room,task){
+    if(!globalThis.navigator?.locks?.request)return task();
+    const wait=new AbortController(),timer=setTimeout(()=>wait.abort(),15000);let entered=false;
+    try{return await wrpmStorageMaintenanceV11.requestLock('RPCM_CARRIER:'+room.chatId,()=>{entered=true;clearTimeout(timer);return task();},wait.signal);}
+    catch(error){if(entered)throw error;return task();}
+    finally{clearTimeout(timer);}
+  }
+  // 다른 탭이 저장한 내용을 먼저 받는다. 옛 기억을 든 탭이 서버의 새 주입문을 되돌리는 것을 막는다.
+  async function rpcmAdoptStoredRoom(room){
+    const stored=await rpcmRetryReopened(()=>readManualStoredRoom(room)).catch(()=>null);
+    if(!stored||Number(stored._rpcmRevision||0)===Number(room._rpcmRevision||0))return;
+    const rebased=rpcmRebaseRoomOntoStored(room,stored);
+    if(!rebased.ok){if(room===state.currentRoom)updateSaveStatusUi('error');throw rpcmHistoryStale(`다른 탭의 변경과 겹쳐 주입을 바꾸지 않았습니다. ${rebased.reason} 최신 화면을 다시 열어 주세요.`);}
+    const pending=room.pending,before=rpcmRoomClone(room);
+    rpcmReplaceRoomObject(room,rebased.room);rpcmRememberRoomBaseline(stored);
+    // 진행 중인 작업이 같은 주입을 계속 가리키도록 객체를 유지한다.
+    if(pending&&room.pending&&rpcmCarrierTargetSignature(pending)===rpcmCarrierTargetSignature(room.pending)){
+      for(const key of Object.keys(pending))if(!Object.hasOwn(room.pending,key))delete pending[key];
+      room.pending=Object.assign(pending,room.pending);
+    }
+    rpcmShowMergedRoom(room,before);
+  }
+
   function queuePendingCarrierOperation(room, operation, options = {}) {
-    const key = pendingCarrierSyncKey(room), epoch=state.routeEpoch,revision=rpcmCarrierRevision(room),requestedAt=Date.now(),label=String(options.label||'carrier-operation');
+    const key = pendingCarrierSyncKey(room), epoch=state.routeEpoch,requestedAt=Date.now(),label=String(options.label||'carrier-operation');
+    let revision=rpcmCarrierRevision(room);
     const previous = state.pendingCarrierSyncQueues.get(key) || Promise.resolve();
     const metaMap=state.pendingCarrierSyncQueueMeta||(state.pendingCarrierSyncQueueMeta=new Map()),previousMeta=metaMap.get(key)||null,meta={label,requestedAt,startedAt:0,endedAt:0,detail:null,prior:previousMeta};
     let operationStarted=0,timingBefore=null,task;
     // 앞 작업이 실패해도 다음 작업은 서버의 최신 상태를 다시 확인한 뒤 실행합니다.
-    const core = previous.catch(() => {}).then(()=>{
+    const core = previous.catch(() => {}).then(()=>rpcmWithCarrierTabLock(room,async()=>{
+      if(!options.review&&!options.release&&revision===rpcmCarrierRevision(room)&&rpcmCarrierScopeCurrent(room,epoch)){
+        await rpcmAdoptStoredRoom(room);
+      }
+      if(revision!==rpcmCarrierRevision(room)&&rpcmOtherTabStops.get(room)===rpcmCarrierRevision(room)){
+        if(options.start){room.carrierStopRequested=false;revision=rpcmCarrierRevision(room);}
+        else if(!options.review&&!options.release)throw rpcmHistoryStale('다른 탭에서 주입을 해제했습니다.');
+      }
       if(!options.review&&(revision!==rpcmCarrierRevision(room)||!options.release&&rpcmCarrierStopped(room))||!rpcmCarrierScopeCurrent(room,epoch))throw rpcmHistoryStale('대기 중 방·분기 또는 주입 작업 대상이 바뀌어 이전 작업을 중단했습니다.');
       operationStarted=Date.now();meta.startedAt=operationStarted;timingBefore=room.carrierTiming;
       const blockers=[];
@@ -22423,7 +22989,7 @@ ${dialogueText}`;
         if(rowEnd>requestedAt&&overlapEnd>overlapStart)blockers.unshift({label:String(row.label||'carrier-operation'),overlapMs:overlapEnd-overlapStart,detail:row.detail?structuredClone(row.detail):null});
       }
       return operation(task,{label,queueMs:operationStarted-requestedAt,blockers,setDetail(detail){meta.detail=detail&&typeof detail==='object'?structuredClone(detail):detail;}});
-    }).catch(async error=>{
+    })).catch(async error=>{
       if(!options.review&&operationStarted&&revision===rpcmCarrierRevision(room)&&rpcmCarrierScopeCurrent(room,epoch)){
         if(error?.rpcmCarrierNeedsRollback===true&&room?.pending)rpcmMarkCarrierRestoreRequired(room,room.pending,error.message);
         const measured=error.carrierTiming||error.cause?.carrierTiming;
@@ -22806,12 +23372,13 @@ ${dialogueText}`;
     else { warningCount = room ? getDataWarnings(room).length : 0; state.quickMonitorWarningCache = { chatId:room?.chatId, stamp, count:warningCount, at:Date.now() }; }
     const loreOmitted = Math.max(0, Number(loreBudgetInfoFor(room)?.candidates || 0) - Number(loreBudgetInfoFor(room)?.included || 0));
     warningCount += loreOmitted ? 1 : 0;
-    const carrierWarning = !!pending && (!pending.verified || !!pending.reanchorRetry || used > APP.defaultMaxChars);
+    const locked = !!pending && !!rpcmCarrierRestoreLock(room);
+    const carrierWarning = !!pending && (locked || !pending.verified || !!pending.reanchorRetry || used > APP.defaultMaxChars);
     warningCount += carrierWarning ? 1 : 0;
     const warning = warningCount > 0;
     const busy = !!state.quickApplying || !!manualUpdateRuntime?.commits?.size;
     const capacityNear = !!pending && (statusForChars(used, APP.defaultMaxChars).cls === 'warn' || statusForChars(used, APP.defaultMaxChars).cls === 'bad');
-    return { items, used, percent, armed:!!pending, warningCount, warning, capacityNear, busy, label:pending ? (warning ? '주입 ON · 확인 필요' : '주입 ON') : '주입 OFF' };
+    return { items, used, percent, armed:!!pending, warningCount, warning, capacityNear, busy, label:locked ? '주입 잠김' : pending ? (warning ? '주입 ON · 확인 필요' : '주입 ON') : '주입 OFF' };
   }
 
   function quickMonitorRing(status) {
@@ -23730,7 +24297,7 @@ ${dialogueText}`;
     }).join('\n\n');
     const prompt = `먼저 [현재 RP]만 읽고, 지금 진행 중인 상황을 확인된 사실만으로 한국어 1~2문장(최대 220자)으로 정리한다. 누가 누구에게 무엇을 하고 있으며 어떤 사건·대화·쟁점이 진행 중인지 구체적으로 쓴다. 감정·의도·행동을 추측하거나 아직 발생하지 않은 일을 확정하지 않는다. [${semanticEnabled(room)?"하이브리드 검색 후보":"키워드 검색 후보"}]의 과거 내용을 현재 상황에 섞지 않는다.\n\n그다음 현재 RP 맥락과 실제로 이어지는 날짜로그를 고른다. 인물 이름만 겹치는 로그보다 사건·장소·물건·관계 변화·미해결 단서가 이어지는 로그를 우선한다. 후보에 없는 KEY는 만들지 않는다. 최대 ${count}개를 관련도순으로 고른다. 적합한 로그가 없으면 keys는 빈 배열로 반환한다.\n\n[현재 RP]\n${String(contextText || '').slice(-12000)}\n\n[${semanticEnabled(room)?"하이브리드 검색 후보":"키워드 검색 후보"}]\n${candidateText}\n\n선택 및 미선택 후보 각각에 대해 decisions에 KEY와 구체적인 이유를 한국어 한 문장(최대 80자)으로 적는다. 현재 사건과의 연결 또는 연결 부족을 입력에서만 설명한다. 후보가 없으면 현재 상황만 정리하고 keys와 decisions는 빈 배열로 반환한다.\nJSON 한 줄만 출력:\n{"situation":"현재 RP에서 확인된 상황","keys":["후보의 KEY"],"decisions":[{"key":"후보의 KEY","reason":"선택 또는 미선택 이유"}]}`;
     const systemInstruction = '현재 RP 상황을 사실대로 정리하고 날짜로그 후보를 맥락 기준으로 재정렬하는 선택기다. 설명 없이 지정된 JSON만 출력한다.';
-    const callOptions = { feature:'context', room, deferUsageSave:options.deferUsageSave===true, responseJsonSchema:AI_CONTEXT_RESPONSE_SCHEMA, allowEmptyText:true, thinkingLevel:'low',recallPrefetch:options.prefetchWork===true,control:options.control,check:options.check,rpcmScopeRoom:options.recallOwner,...(options.prefetchWork?{totalTimeoutMs:60000}:{}) };
+    const callOptions = { feature:'context', room, deferUsageSave:options.deferUsageSave===true, responseJsonSchema:AI_CONTEXT_RESPONSE_SCHEMA, allowEmptyText:true, thinkingLevel:'low',effort:aiMemoryEffort(['context'],settings),recallPrefetch:options.prefetchWork===true,control:options.control,check:options.check,rpcmScopeRoom:options.recallOwner,...(options.prefetchWork?{totalTimeoutMs:60000}:{}) };
     let result = await callAiSummaryProvider(provider, settings, secret, systemInstruction, prompt, 4096, () => {}, callOptions);
     let parsedResponse;
     let formatRetried = false;
@@ -24632,12 +25199,12 @@ ${dialogueText}`;
   }
 
   function armInjection(room) {
-    room.carrierStopRequested=false;
-    return queuePendingCarrierOperation(room, () => armInjectionNow(room),{label:'주입 시작'});
+    if(rpcmCarrierStopped(room))room.carrierStopRequested=false; // 없던 표시를 만들면 다른 탭의 해제와 충돌한다
+    return queuePendingCarrierOperation(room, () => armInjectionNow(room),{label:'주입 시작',start:true});
   }
 
   async function restorePendingNow(room, reason = 'manual') {
-    const result=await rpcmDrainCarrierCleanup(room);
+    const result=await rpcmDrainCarrierCleanup(room).catch(error=>{rpcmFullOrThrow(error);return {remaining:(room.carrierCleanup||[]).length};}); // 저장 실패는 저장 상태 표시가 알린다
     renderModalIfOpen();
     if(result.remaining){notify('주입 OFF · 서버 잔여 주입 정리 대기 · 처리·오류 기록을 확인해 주세요.','warn',6500,{label:'처리·오류 기록 열기',run:()=>openRpcmIssueLogDialog(room)});return {restored:false,reason:'cleanup_pending'};}
     if(reason==='manual')notifyInjectionEnded(room,'manual');
@@ -24688,7 +25255,7 @@ ${dialogueText}`;
     if(room.carrierCleanup?.length)savePendingBackup(room.chatId,{messageId:room.carrierCleanup[0].messageId,stopRequested:true,cleanupCarriers:room.carrierCleanup});
     renderModalIfOpen();
     const saved=rpcmSaveCarrierState(room);void saved.catch(()=>{});
-    return queuePendingCarrierOperation(room,async()=>{await saved;return restorePendingNow(room,reason);},{release:true,label:'주입 해제'});
+    return queuePendingCarrierOperation(room,async()=>{await saved.catch(rpcmFullOrThrow);return restorePendingNow(room,reason);},{release:true,label:'주입 해제'});
   }
 
   async function reanchorAfterResponseNow(room, latestAssistant, options = {}) {
@@ -24893,7 +25460,7 @@ ${dialogueText}`;
     if(!manual&&!sameUser&&!retryingSameAssistant&&!recent.some(message=>String(messageIdOf(message)||'')===baselineId)){
       let previousCarrier=null,reason='history-uncertain';
       const url=`https://crack-api.wrtn.ai/crack-gen/v3/chats/${encodeURIComponent(apiChatIdOf(room))}/messages/${encodeURIComponent(baselineId)}`;
-      try{const data=await rpcmApiRequestOnce('GET',url);previousCarrier=data?.data||data;}catch(error){if(rpcmNetStatus(error)===404)reason='history-rollback';else console.warn('[RP매니저] 이전 carrier 존재 확인 실패:',room.chatId,error);}
+      try{const data=await rpcmApiRequestOnce('GET',url);previousCarrier=data?.data||data;}catch(error){rpcmHoldRecovery(error);if(rpcmNetStatus(error)===404)reason='history-rollback';else console.warn('[RP매니저] 이전 carrier 존재 확인 실패:',room.chatId,error);}
       if(state.routeEpoch!==checkEpoch||checkRevision!==rpcmCarrierRevision(room)||room.pending!==p||rpcmCarrierStopped(room))return;
       if(!previousCarrier||String(messageIdOf(previousCarrier)||'')!==baselineId)automaticMoveOptions={...expectedHead,countTurn:false,reason};
     }
@@ -25055,7 +25622,7 @@ ${dialogueText}`;
           // The block is on no message now, so the strip must not keep saying "주입 확인됨"; the next check retries.
           catch(error){if(room.pending===p){p.verified=false;p.verifiedAt=null;savePendingBackup(room.chatId,p);renderModalIfOpen();}throw error;}
         }
-      } catch (e) { console.warn('[RP매니저] carrier verify/reapply failed:', room.chatId, e);if(manual)throw e; }
+      } catch (e) { rpcmHoldRecovery(e); console.warn('[RP매니저] carrier verify/reapply failed:', room.chatId, e);if(manual)throw e; }
       return;
     }
 
@@ -25096,7 +25663,7 @@ ${dialogueText}`;
             failedMessageId:String(latestAssistantId),
             failedAt:Date.now(),
             attempts,
-            nextRetryAt:Date.now() + 15000,
+            nextRetryAt:Date.now() + Math.max(15000, Math.min(60000, Number(e.retryAfterMs) || 0)),
             holdUntilNextAssistant,
             reason:String(e.message || 'carrier 자동 이동 실패'),
           };
@@ -25122,8 +25689,14 @@ ${dialogueText}`;
     }
   }
 
+  // 429면 서버가 정한 시간(없으면 60초) 동안 자동 확인을 쉰다.
+  function rpcmHoldRecovery(error) {
+    const wait = Number(error?.retryAfterMs) || (rpcmNetStatus(error) === 429 ? 60000 : 0);
+    if (wait) state.recoveryHoldUntil = Date.now() + Math.min(60000, wait);
+  }
+
   async function recoveryTick() {
-    if (state.recovering || state.rerollPreparing || !state.db) return;
+    if (state.recovering || state.rerollPreparing || !state.db || Date.now() < Number(state.recoveryHoldUntil || 0)) return;
     state.recovering = true;
     try {
       // 화면에 없는 모든 방을 getAll()로 복제하지 않습니다. 현재 보고 있는 방만
@@ -25161,6 +25734,7 @@ ${dialogueText}`;
         await checkPendingRoom(room);
         if(room.pending&&room.carrierCleanup?.length&&Date.now()>=Number(room.carrierCleanupRetryAt||0))await queuePendingCarrierOperation(room,task=>rpcmDrainCarrierCleanup(room,()=>state.pendingCarrierSyncQueues.get(pendingCarrierSyncKey(room))!==task),{release:true,label:'이전 주입 정리'});
       } catch (e) {
+        rpcmHoldRecovery(e);
         console.warn('[RP매니저] pending check failed:', room.chatId, e);
       }
     } finally {
@@ -25748,7 +26322,7 @@ function renderedContextScope(node) {
       if (!mount) document.querySelector('#rpcm-api-settings-backdrop')?.remove();
       let settings = aiFeatureSettings(loadAiSummarySettings(), 'summary');
       let provider = settings.provider;
-      let base=structuredClone(settings),modelDrafts={};
+      let base=structuredClone(settings),modelDrafts={},effortDrafts={},paintEffort=()=>{};
       const useCommon=new Set();
       let semanticKeyDraft=readSemanticApiKey(),semanticResult=null,semanticBusy=false;
       let contextEnabledDraft=!!room.aiContextLogRerankEnabled,prefetchDraft=room.rpcmRecallPrefetchEnabled===true;
@@ -25783,6 +26357,7 @@ function renderedContextScope(node) {
           const model=String(control.value||''),mine=modelDrafts[formProvider]||(modelDrafts[formProvider]={});
           if(model&&model!==control.dataset.apiInitial)mine[feature]=model;else delete mine[feature];
         }
+        for(const control of backdrop.querySelectorAll('[data-api-memory-effort]')){const area=control.dataset.apiMemoryEffort;if(control.value!==(base.memoryThinking?.[area]||''))effortDrafts[area]=control.value;else delete effortDrafts[area];}
         const url = backdrop.querySelector('#rpcm-api-openai-url');
         const location = backdrop.querySelector('#rpcm-api-vertex-location');
         const project = backdrop.querySelector('#rpcm-api-vertex-project');
@@ -25802,11 +26377,11 @@ function renderedContextScope(node) {
         const beforeContext=room.aiContextLogRerankEnabled,beforePrefetch=room.rpcmRecallPrefetchEnabled;
         room.aiContextLogRerankEnabled=contextEnabledDraft;room.rpcmRecallPrefetchEnabled=prefetchDraft;
         try{
-          const patch=aiUnifiedSettingsPatch({base,provider,drafts:modelDrafts,common:useCommon,fields:settings});
+          const patch=aiUnifiedSettingsPatch({base,provider,drafts:modelDrafts,common:useCommon,fields:settings,effort:effortDrafts});
           if(Object.keys(patch).length)saveAiSummarySettings(patch);
           // 인증정보 삭제는 별도 UI가 생기기 전까지 자동으로 수행하지 않습니다.
           aiSaveChangedSecrets(draftSecrets,initialSecrets);
-          settings=aiFeatureSettings(loadAiSummarySettings(),'summary');base=structuredClone(settings);provider=settings.provider;modelDrafts={};useCommon.clear();
+          settings=aiFeatureSettings(loadAiSummarySettings(),'summary');base=structuredClone(settings);provider=settings.provider;modelDrafts={};effortDrafts={};useCommon.clear();
           if(beforeContext!==contextEnabledDraft||beforePrefetch!==prefetchDraft)await saveRoom(room);
         }catch(error){
           if(room.aiContextLogRerankEnabled===contextEnabledDraft)room.aiContextLogRerankEnabled=beforeContext;
@@ -25823,11 +26398,13 @@ function renderedContextScope(node) {
           const listed = models.some(item => item.value === safeSelected) ? models : [{ value:safeSelected, label:safeSelected }, ...models];
           return listed.map(item => `<option value="${esc(item.value)}" ${item.value === safeSelected ? 'selected' : ''}>${esc(item.label)}</option>`).join('');
         };
+        const shownModel = feature => modelDrafts[provider]?.[feature] ?? (useCommon.has(feature) ? (modelDrafts[provider]?.summary ?? aiUnifiedShownModel(base, provider, 'summary')) : (aiUnifiedShownModel(base, provider, feature) || models[0]?.value || ''));
+        const separateOf = feature => { const own = base.featureModels?.[feature]; return provider === base.provider && !useCommon.has(feature) && !modelDrafts[provider]?.[feature] && own && own.provider !== provider ? own : null; };
         const featureRow = (feature, description) => {
           const featureSetting = base.featureModels?.[feature];
           const initial = aiUnifiedShownModel(base, provider, feature) || models[0]?.value || '';
-          const selected = modelDrafts[provider]?.[feature] ?? (useCommon.has(feature) ? (modelDrafts[provider]?.summary ?? aiUnifiedShownModel(base, provider, 'summary')) : initial);
-          const separate = provider === base.provider && !useCommon.has(feature) && !modelDrafts[provider]?.[feature] && featureSetting && featureSetting.provider !== provider;
+          const selected = shownModel(feature);
+          const separate = separateOf(feature);
           const current = separate ? `<small>현재 연결 · ${esc(AI_SUMMARY_PROVIDER_DEFAULTS[featureSetting.provider]?.label || featureSetting.provider)} / ${esc(featureSetting.model)} <button type="button" class="rpcm-ai-btn" data-api-use-common="${feature}">공통 연결 사용</button></small>` : '';
           const status = aiFeatureCurrentStatus(settings, feature, provider, selected);
           const modelControl = provider === 'openai'
@@ -25835,6 +26412,13 @@ function renderedContextScope(node) {
             : `<select data-api-feature-model="${feature}" data-api-initial="${esc(initial)}">${modelOptions(selected)}</select>`;
           return `<div class="rpcm-api-feature-row"><div><strong>${esc(aiFeatureStatusLabel(feature))}</strong><small>${esc(description)}</small>${current}</div>${modelControl}<div class="rpcm-api-feature-status">${statusText(feature === 'context' && !contextEnabledDraft ? { state:'off' } : status)}<span data-rpcm-ai-wait="${feature}"></span></div></div>`;
         };
+        const effortRow = area => {
+          const spec = AI_EFFORT_AREAS[area], feature = spec.feature, own = separateOf(feature), levels = own ? aiEffortLevels(own.provider, own.model) : aiEffortLevels(provider, shownModel(feature));
+          const target = own || { provider, model:shownModel(feature) }, sentDefault = spec.def && ['gemini', 'firebase', 'vertex'].includes(target.provider) && aiGeminiThinkingConfig(target.model, { thinkingLevel:spec.def }) ? spec.def : aiEffortDefault(target.provider, target.model);
+          const value = effortDrafts[area] ?? (base.memoryThinking?.[area] || ''), off = value && !levels.includes(value);
+          return `<label class="rpcm-ai-field"><span>${esc(spec.label)}</span><select data-api-memory-effort="${area}" ${levels.length || value ? '' : 'disabled'}><option value="">${sentDefault === 'auto' ? '기본(모델이 자동 조절)' : sentDefault ? `기본(${sentDefault})` : '기본(지금과 같음)'}</option>${levels.map(level => `<option value="${level}" ${level === value ? 'selected' : ''}>${level}</option>`).join('')}${off ? `<option value="${esc(value)}" selected>${esc(value)} (이 모델 미지원·적용 안 됨)</option>` : ''}</select>${levels.length ? '' : '<small class="rpcm-ai-help">이 모델은 추론 지정 안 함</small>'}${spec.help ? `<small class="rpcm-ai-help">${esc(spec.help)}</small>` : ''}</label>`;
+        };
+        paintEffort = () => { const box = backdrop.querySelector('[data-api-memory-effort-list]'); if (box) box.innerHTML = Object.keys(AI_EFFORT_AREAS).map(effortRow).join(''); };
         const refiner=responseRefinerConnectionInfo();
         const refinerStatus=settings.featureStatus?.responseRefiner;
         const refinerStatusCurrent=refinerStatus?.provider===refiner.provider&&refinerStatus?.model===refiner.model?refinerStatus:null;
@@ -25851,7 +26435,7 @@ function renderedContextScope(node) {
         const secretInput = provider === 'firebase' || provider === 'vertex'
           ? `<textarea id="rpcm-api-secret" spellcheck="false" placeholder="${esc(secretLabel)}">${esc(draftSecrets.get(provider) || '')}</textarea>`
           : `<input id="rpcm-api-secret" type="password" autocomplete="new-password" value="${esc(draftSecrets.get(provider) || '')}" placeholder="${esc(secretLabel)}">`;
-        backdrop.innerHTML = `<div class="rpcm-ai-dialog rpcm-unified-api-dialog"><div class="rpcm-ai-head"><div><h2>⚙ API 설정</h2><p>기능별 AI 연결과 응답교정의 실제 모델·상태를 확인합니다.</p></div><div class="rpcm-ai-spacer"></div><button type="button" class="rpcm-ai-close" data-api-act="close" aria-label="닫기" data-rpcm-close="icon">✕</button></div><div class="rpcm-ai-body"><section class="rpcm-ai-card"><h3>공통 연결</h3><div class="rpcm-ai-grid"><label class="rpcm-ai-field"><span>연결 방식</span><select id="rpcm-api-provider">${providerOptions}</select></label>${provider === 'openai' ? `<label class="rpcm-ai-field"><span>OpenAI / 호환 API 주소</span><input id="rpcm-api-openai-url" value="${esc(settings.openaiBaseUrl || '')}" placeholder="https://api.openai.com/v1"></label>` : ''}${provider === 'vertex' ? `<label class="rpcm-ai-field"><span>Vertex 위치</span><input id="rpcm-api-vertex-location" value="${esc(settings.vertexLocation || 'global')}"></label><label class="rpcm-ai-field"><span>프로젝트 ID</span><input id="rpcm-api-vertex-project" value="${esc(settings.vertexProjectId || '')}"></label>` : ''}<label class="rpcm-ai-field rpcm-ai-secret" style="grid-column:1/-1"><span>${secretLabel}</span>${secretInput}</label></div>${provider==='firebase'?wishAppCheckControlsHtml():''}<p class="rpcm-ai-help">API 키·인증 정보는 이 브라우저에 저장되며 전체 백업에는 포함되지 않습니다. 예전 백업의 인증값은 건너뛰고 나머지 자료를 복원합니다. 새 브라우저에서는 별도로 입력하세요.</p><div class="rpcm-api-common-actions"><button type="button" class="rpcm-ai-btn" data-api-act="test">기능별 연결 테스트</button><button type="button" class="rpcm-ai-btn primary" data-api-act="save">공용 설정 저장</button></div><p class="rpcm-ai-help">요약·장기기억·응답교정은 공용 연결을 사용합니다. 기능별 테스트는 입력 설정을 저장한 뒤 최대 6회 호출합니다. 취소하면 남은 호출을 중단합니다. 아래 의미검색 연결은 검색만 별도로 설정합니다.</p><div class="rpcm-ai-status" data-api-common-status aria-live="polite"></div></section>${semanticCard}<section class="rpcm-ai-card"><h3>기능별 모델과 상태</h3><div class="rpcm-api-feature-list">${featureRow('summary','날짜요약·현재상태 생성')}${featureRow('timeline','전체 타임라인 초안 생성')}${featureRow('context','관련 날짜로그 후보 검토')}${featureRow('itemFolder','중요 물품 폴더 제안')}${featureRow('utility','검색·검수·제안 기능 공통')}${refinerRow}</div>${openAiModelList}${openAiModelHelp}<label class="rpcm-api-context-toggle"><span><strong>AI 맥락 검토 사용</strong><small>실패하면 기본 키워드 방식으로 자동 대체합니다.</small></span><input id="rpcm-api-context-enabled" type="checkbox" ${contextEnabledDraft ? 'checked' : ''}></label><label class="rpcm-api-context-toggle"><span><strong>회상 후보 미리 검토·캐시</strong><small>기본 꺼짐 · 켜면 전송을 기다리게 하지 않고 준비된 검토 또는 로컬 검색을 사용합니다. 응답당 최대 2회, 각 60초의 추가 AI 호출이 발생할 수 있습니다.</small></span><input id="rpcm-api-context-prefetch" type="checkbox" ${prefetchDraft ? 'checked' : ''}></label></section>${renderRoomAiUsageHtml(room)}<div class="rpcm-ai-status" id="rpcm-api-settings-status"></div></div><div class="rpcm-ai-foot"><button type="button" class="rpcm-ai-btn" data-api-act="test">기능별 연결 테스트</button><button type="button" class="rpcm-ai-btn" data-api-act="close">취소</button><button type="button" class="rpcm-ai-btn primary" data-api-act="save">공용 설정 저장</button></div></div>`;
+        backdrop.innerHTML = `<div class="rpcm-ai-dialog rpcm-unified-api-dialog"><div class="rpcm-ai-head"><div><h2>⚙ API 설정</h2><p>기능별 AI 연결과 응답교정의 실제 모델·상태를 확인합니다.</p></div><div class="rpcm-ai-spacer"></div><button type="button" class="rpcm-ai-close" data-api-act="close" aria-label="닫기" data-rpcm-close="icon">✕</button></div><div class="rpcm-ai-body"><section class="rpcm-ai-card"><h3>공통 연결</h3><div class="rpcm-ai-grid"><label class="rpcm-ai-field"><span>연결 방식</span><select id="rpcm-api-provider">${providerOptions}</select></label>${provider === 'openai' ? `<label class="rpcm-ai-field"><span>OpenAI / 호환 API 주소</span><input id="rpcm-api-openai-url" value="${esc(settings.openaiBaseUrl || '')}" placeholder="https://api.openai.com/v1"></label>` : ''}${provider === 'vertex' ? `<label class="rpcm-ai-field"><span>Vertex 위치</span><input id="rpcm-api-vertex-location" value="${esc(settings.vertexLocation || 'global')}"></label><label class="rpcm-ai-field"><span>프로젝트 ID</span><input id="rpcm-api-vertex-project" value="${esc(settings.vertexProjectId || '')}"></label>` : ''}<label class="rpcm-ai-field rpcm-ai-secret" style="grid-column:1/-1"><span>${secretLabel}</span>${secretInput}</label></div>${provider==='firebase'?wishAppCheckControlsHtml():''}<p class="rpcm-ai-help">API 키·인증 정보는 이 브라우저에 저장되며 전체 백업에는 포함되지 않습니다. 예전 백업의 인증값은 건너뛰고 나머지 자료를 복원합니다. 새 브라우저에서는 별도로 입력하세요.</p><div class="rpcm-api-common-actions"><button type="button" class="rpcm-ai-btn" data-api-act="test">기능별 연결 테스트</button><button type="button" class="rpcm-ai-btn primary" data-api-act="save">공용 설정 저장</button></div><p class="rpcm-ai-help">요약·장기기억·응답교정은 공용 연결을 사용합니다. 기능별 테스트는 입력 설정을 저장한 뒤 최대 6회 호출합니다. 취소하면 남은 호출을 중단합니다. 아래 의미검색 연결은 검색만 별도로 설정합니다.</p><div class="rpcm-ai-status" data-api-common-status aria-live="polite"></div></section>${semanticCard}<section class="rpcm-ai-card"><h3>기능별 모델과 상태</h3><div class="rpcm-api-feature-list">${featureRow('summary','날짜요약·현재상태 생성')}${featureRow('timeline','전체 타임라인 초안 생성')}${featureRow('context','관련 날짜로그 후보 검토')}${featureRow('itemFolder','중요 물품 폴더 제안')}${featureRow('utility','검색·검수·제안 기능 공통')}${refinerRow}</div>${openAiModelList}${openAiModelHelp}<label class="rpcm-api-context-toggle"><span><strong>AI 맥락 검토 사용</strong><small>실패하면 기본 키워드 방식으로 자동 대체합니다.</small></span><input id="rpcm-api-context-enabled" type="checkbox" ${contextEnabledDraft ? 'checked' : ''}></label><label class="rpcm-api-context-toggle"><span><strong>회상 후보 미리 검토·캐시</strong><small>기본 꺼짐 · 켜면 전송을 기다리게 하지 않고 준비된 검토 또는 로컬 검색을 사용합니다. 응답당 최대 2회, 각 60초의 추가 AI 호출이 발생할 수 있습니다.</small></span><input id="rpcm-api-context-prefetch" type="checkbox" ${prefetchDraft ? 'checked' : ''}></label></section><section class="rpcm-ai-card"><h3>영역별 추론</h3><p class="rpcm-ai-help">AI를 부르는 기능마다 추론 단계를 고릅니다(연결 테스트는 제외). 괄호 안은 '기본'일 때 모델이 실제로 쓰는 단계입니다. 낮추면 비용이 줄고, 높이면 품질이 오를 수 있습니다. 기억정리에서 여러 영역을 묶은 요청은 '기본'인 영역까지 비교해 가장 높은 값을 씁니다. 타임라인은 '연속성 타임라인' 줄, 기억정리 나머지와 AI 요약 창·장기기억 정리는 'AI 요약' 줄, 맥락 검토·물품 폴더·어시스턴트는 각 줄의 모델을 따릅니다. 헬륨만 minimal을 고를 수 있습니다.</p><div class="rpcm-ai-grid" data-api-memory-effort-list>${Object.keys(AI_EFFORT_AREAS).map(effortRow).join('')}</div></section>${renderRoomAiUsageHtml(room)}<div class="rpcm-ai-status" id="rpcm-api-settings-status"></div></div><div class="rpcm-ai-foot"><button type="button" class="rpcm-ai-btn" data-api-act="test">기능별 연결 테스트</button><button type="button" class="rpcm-ai-btn" data-api-act="close">취소</button><button type="button" class="rpcm-ai-btn primary" data-api-act="save">공용 설정 저장</button></div></div>`;
         backdrop.querySelector('#rpcm-api-semantic-key').oninput=()=>{rememberSemantic();semanticResult=null;semanticFeedback('idle','키를 변경했습니다. 저장하거나 연결을 확인해 주세요.');};
         if(semanticBusy)semanticFeedback('idle','의미검색 연결을 확인하는 중…');
         else if(semanticResult&&semanticResult.key===semanticKeyDraft)semanticFeedback(semanticResult.kind,semanticResult.message);
@@ -25859,6 +26443,7 @@ function renderedContextScope(node) {
         backdrop.querySelector('#rpcm-api-provider').onchange = event => { rememberForm(); provider = event.target.value; settings.provider = provider; render(); };
       };
       const finish = value => {if(closed)return;closed=true;stopTest();if(mount){mount.replaceChildren();mount.hidden=true;}else backdrop.remove();resolve(value);};
+      backdrop.addEventListener('change', event => { if (closed || testBusy || !event.target.matches?.('[data-api-feature-model]')) return; rememberForm(); paintEffort(); }); // 닫힌 창의 남은 감지 코드는 무시하고, 추론 칸만 다시 그려 입력칸 포커스·저장 클릭을 지킨다
       backdrop.addEventListener('click', async event => {
         if (event.target === backdrop) { finish(false); return; }
         const common = event.target.closest('[data-api-use-common]')?.dataset.apiUseCommon;
@@ -26285,7 +26870,7 @@ function renderedContextScope(node) {
       currentProvider = provider;
       const presets = AI_SUMMARY_PROVIDER_MODELS[provider] || [];
       const requested = settings.models[provider] || AI_SUMMARY_PROVIDER_DEFAULTS[provider].model || presets[0]?.value || '';
-      const allowCustomModel = provider === 'openai' && requested && !presets.some(item => item.value === requested);
+      const allowCustomModel = requested && !presets.some(item => item.value === requested);
       const selected = allowCustomModel || presets.some(item => item.value === requested)
         ? requested
         : (AI_SUMMARY_PROVIDER_DEFAULTS[provider].model || presets[0]?.value || '');
@@ -26946,7 +27531,7 @@ function renderedContextScope(node) {
       try {
         assertAiRequestFits(instruction, prompt, '날짜요약 재압축');
         setBusy(true, '선택한 초과 날짜를 추가 API 1회로 재압축 중…');
-        const result = await callAiSummaryProvider(next.provider, next, draftSecrets.get(next.provider) || '', instruction, prompt, 16384, message=>setBusy(true,message), { feature:'summary', room, noAutoRetry:true });
+        const result = await callAiSummaryProvider(next.provider, next, draftSecrets.get(next.provider) || '', instruction, prompt, 16384, message=>setBusy(true,message), { feature:'summary', room, noAutoRetry:true, effort:aiMemoryEffort(['summary'],next) });
         addAiDraftUsage(generatedDraft,result);
         if (state.currentRoom !== room || state.routeEpoch !== beforeEpoch || $('#rpcm-ai-log-result').value !== sourceText) throw new Error('재압축 중 원문 또는 방이 바뀌었습니다. 후보를 채택하지 않았습니다.');
         const compressed = rpcmBuildDateShrinkCandidate(sourceText,result.text);
@@ -28677,25 +29262,25 @@ function renderedContextScope(node) {
       #rpcm-section-update .rpcm-update-actions {display:flex;align-items:center;gap:7px;flex:none}
       #rpcm-section-update .rpcm-update-actions .rpcm-btn {min-height:34px;white-space:nowrap}
       #rpcm-section-update .rpcm-update-footnote {margin:13px 2px;color:var(--rpcm-muted);font-size:11px;line-height:1.6}
-      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) {position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;padding:18px;box-sizing:border-box;background:rgba(0,0,0,.72);font-family:-apple-system,BlinkMacSystemFont,"Pretendard",sans-serif}
-      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-dialog {display:flex;flex-direction:column;box-sizing:border-box;width:min(920px,calc(100vw - 36px));height:min(780px,calc(100vh - 36px));min-height:0;overflow:hidden;border:1px solid var(--rpcm-line);border-radius:14px;background:var(--rpcm-sheet);color:var(--rpcm-fg);box-shadow:0 28px 80px rgba(0,0,0,.6);animation:rpcm-update-in .25s var(--rpcm-ease) both}
-      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) header {display:flex;align-items:flex-start;gap:12px;padding:15px 17px;border-bottom:1px solid var(--rpcm-line-soft);background:var(--rpcm-card)}
-      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) header>div {flex:1;min-width:0}
-      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) h2 {margin:0;font-size:17px;color:var(--rpcm-fg)}
-      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) header p {margin:4px 0 0;font-size:12px;color:var(--rpcm-fg-2)}
-      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-dialog-close {min-width:34px;min-height:34px;border:1px solid var(--rpcm-line);border-radius:7px;background:var(--rpcm-card-2);color:var(--rpcm-fg);cursor:pointer}
+      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) {position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;padding:18px;box-sizing:border-box;background:rgba(0,0,0,.72);font-family:-apple-system,BlinkMacSystemFont,"Pretendard",sans-serif}
+      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-dialog {display:flex;flex-direction:column;box-sizing:border-box;width:min(920px,calc(100vw - 36px));height:min(780px,calc(100vh - 36px));min-height:0;overflow:hidden;border:1px solid var(--rpcm-line);border-radius:14px;background:var(--rpcm-sheet);color:var(--rpcm-fg);box-shadow:0 28px 80px rgba(0,0,0,.6);animation:rpcm-update-in .25s var(--rpcm-ease) both}
+      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) header {display:flex;align-items:flex-start;gap:12px;padding:15px 17px;border-bottom:1px solid var(--rpcm-line-soft);background:var(--rpcm-card)}
+      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) header>div {flex:1;min-width:0}
+      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) h2 {margin:0;font-size:17px;color:var(--rpcm-fg)}
+      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) header p {margin:4px 0 0;font-size:12px;color:var(--rpcm-fg-2)}
+      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-dialog-close {min-width:34px;min-height:34px;border:1px solid var(--rpcm-line);border-radius:7px;background:var(--rpcm-card-2);color:var(--rpcm-fg);cursor:pointer}
       :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) textarea {box-sizing:border-box;flex:1;min-height:0;width:calc(100% - 34px);margin:16px 17px;resize:none;padding:14px;border:1px solid var(--rpcm-line);border-radius:9px;background:var(--rpcm-bg);color:var(--rpcm-fg);font:12px/1.7 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;outline:none}
       :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) textarea:focus {border-color:var(--rpcm-accent);box-shadow:0 0 0 2px rgba(217,148,187,.15)}
-      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) footer {display:flex;align-items:center;gap:8px;padding:11px 17px;border-top:1px solid var(--rpcm-line-soft);background:var(--rpcm-card)}
+      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) footer {display:flex;align-items:center;gap:8px;padding:11px 17px;border-top:1px solid var(--rpcm-line-soft);background:var(--rpcm-card)}
       :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) footer span {flex:1;color:var(--rpcm-muted);font-size:11px}
-      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-btn {min-height:36px}
-      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-result-dialog {width:min(1120px,calc(100vw - 36px));height:min(900px,calc(100vh - 36px))}
-      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-result-body {flex:1;min-height:0;overflow:auto;padding:14px 17px}
+      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-btn {min-height:36px}
+      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-result-dialog {width:min(1120px,calc(100vw - 36px));height:min(900px,calc(100vh - 36px))}
+      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-result-body {flex:1;min-height:0;overflow:auto;padding:14px 17px}
       :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-import-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:12px}
       :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-import-grid label {display:flex;flex-direction:column;gap:7px;min-width:0;font-size:12px;font-weight:600;color:var(--rpcm-fg-2)}
       :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-import-grid input {font-size:12px;color:var(--rpcm-fg-2)}
       :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-import-grid textarea {flex:none;width:100%;height:180px;margin:0;resize:vertical}
-      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-result-status {margin:12px 0;padding:10px 12px;border:1px solid var(--rpcm-line);border-radius:8px;background:var(--rpcm-card);color:var(--rpcm-fg-2);font-size:12px;line-height:1.5}
+      :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-result-status {margin:12px 0;padding:10px 12px;border:1px solid var(--rpcm-line);border-radius:8px;background:var(--rpcm-card);color:var(--rpcm-fg-2);font-size:12px;line-height:1.5}
       :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-result-status.is-saved {border-color:#547968;color:var(--rpcm-success)}
       :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-diff-summary {margin:0 0 10px;color:var(--rpcm-fg);font-size:12px;font-weight:600}
       :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-diff-part {margin:8px 0;padding:9px;border:1px solid var(--rpcm-line);border-radius:8px;background:var(--rpcm-card)}
@@ -28711,7 +29296,7 @@ function renderedContextScope(node) {
       :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-diff-lines ins {background:#254036;color:#ade3c7}
       @keyframes rpcm-update-in {from{opacity:0;transform:translateY(9px) scale(.985)}}
       @media(max-width:880px) {#rpcm-section-update .rpcm-update-card {align-items:stretch;flex-direction:column}#rpcm-section-update .rpcm-update-actions {justify-content:flex-end}}
-      @media(max-width:680px) {:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) {padding:0}:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-dialog {width:100vw;height:100vh;height:100dvh;border:0;border-radius:0}:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) footer {flex-wrap:wrap}:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) footer span {flex-basis:100%}:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-diff-columns {grid-template-columns:1fr}}
+      @media(max-width:680px) {:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) {padding:0}:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-dialog {width:100vw;height:100vh;height:100dvh;border:0;border-radius:0}:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) footer {flex-wrap:wrap}:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) footer span {flex-basis:100%}:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-diff-columns {grid-template-columns:1fr}}
       :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-packet-choice {width:min(540px,calc(100vw - 24px));height:auto;max-height:calc(100vh - 24px);overflow-y:auto}
       :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-packet-options {display:grid;gap:9px;padding:16px 17px}
       :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-packet-options button {display:flex;flex-direction:column;align-items:flex-start;gap:5px;width:100%;padding:13px 15px;text-align:left}
@@ -28731,7 +29316,7 @@ function renderedContextScope(node) {
       :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-range-controls [data-packet-custom],:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-range-controls [data-export-custom] {display:grid;gap:9px;min-width:0}
       :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-range-controls [hidden] {display:none!important}
       :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-range-controls p {margin:0;color:var(--rpcm-muted);font-size:11px;line-height:1.5}
-      @media(prefers-reduced-motion:reduce) {:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-dialog {animation:none!important}html:not(.rpcm-mobile-layout) #rpcm-modal .rpcm-nav-indicator,html:not(.rpcm-mobile-layout) #rpcm-modal .rpcm-update-card {transition:none!important}}
+      @media(prefers-reduced-motion:reduce) {:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-dialog {animation:none!important}html:not(.rpcm-mobile-layout) #rpcm-modal .rpcm-nav-indicator,html:not(.rpcm-mobile-layout) #rpcm-modal .rpcm-update-card {transition:none!important}}
     `);
 
     // v0.15.1 · Person header/tab alignment cleanup.
@@ -28873,7 +29458,14 @@ function renderedContextScope(node) {
   function bindWishScrollChaining() {
     if(wishScrollChainingBound)return;
     wishScrollChainingBound=true;
-    const roots='#rpcm-overlay,[id^="rpcm-"][id$="-backdrop"],#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,[class*="rpcm-"][class*="-backdrop"],.wish-rpcore-refiner-ui';
+    const roots='#rpcm-overlay,[id^="rpcm-"][id$="-backdrop"],#rpcm-ai-applied-diff,#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,[class*="rpcm-"][class*="-backdrop"],.wish-rpcore-refiner-ui';
+    // 창 안에서 누른 채 바깥에서 손을 떼면 click이 바깥 배경에 떨어진다. 글을 끌어 고르던 창이 닫히지 않게 그 click만 막는다.
+    let pressed=null;
+    document.addEventListener('pointerdown',event=>{pressed=event.target;},true);
+    document.addEventListener('click',event=>{
+      const from=pressed;pressed=null;
+      if(from&&from!==event.target&&event.target.matches?.(roots+',#rpcm-person-map-dialog')&&event.target.contains(from))event.stopPropagation();
+    },true);
     document.addEventListener('wheel',event=>{
       if(event.defaultPrevented||event.ctrlKey||event.metaKey||!event.deltaY||Math.abs(event.deltaX)>Math.abs(event.deltaY))return;
       const target=event.target instanceof Element?event.target:event.target?.parentElement;
@@ -28986,24 +29578,24 @@ function renderedContextScope(node) {
 @media(max-width:680px){#rpcm-modal .rpcm-audit-entry>summary{flex-wrap:wrap;gap:10px}#rpcm-modal .rpcm-audit-entry>summary>.rpcm-badge-row{width:100%}#rpcm-modal .rpcm-context-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}#rpcm-modal .rpcm-audit-heading{align-items:center}#rpcm-modal .rpcm-update-card-title>.rpcm-badge-row{width:100%}}
 
 /* v0.17.5: all owned dialogs share the Wish theme, including lazy editors. */
-html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui){
+html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-ai-applied-diff,#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui){
   --rpcm-bg:var(--wish-bg);--rpcm-sheet:var(--wish-sheet);--rpcm-card:var(--wish-card);--rpcm-card-2:var(--wish-card-2);--rpcm-fg:var(--wish-fg);--rpcm-fg-2:var(--wish-fg-2);--rpcm-muted:var(--wish-muted);--rpcm-line:var(--wish-line);--rpcm-line-soft:var(--wish-line-2);--rpcm-accent:var(--wish-accent);--rpcm-accent-soft:var(--wish-accent-soft);--rpcm-accent-line:var(--wish-accent-line);
   color:var(--wish-fg);font-family:'Pretendard','Noto Sans KR',-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo',sans-serif;
 }
-html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui) *{-webkit-text-stroke:0!important;text-shadow:none!important}
-html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui) :is([role="dialog"],.rpcm-lib-dialog,.rpcm-lore-dialog){animation:none!important;filter:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;color:var(--wish-fg)!important;background:var(--wish-sheet)!important;border-color:var(--wish-line)!important}
+html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-ai-applied-diff,#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui) *{-webkit-text-stroke:0!important;text-shadow:none!important}
+html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-ai-applied-diff,#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui) :is([role="dialog"],.rpcm-lib-dialog,.rpcm-lore-dialog){animation:none!important;filter:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;color:var(--wish-fg)!important;background:var(--wish-sheet)!important;border-color:var(--wish-line)!important}
 html body #rpcm-modal{animation:none!important}
-html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui) :where(button,input:not([type="checkbox"]):not([type="radio"]),textarea,select){
+html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-ai-applied-diff,#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui) :where(button,input:not([type="checkbox"]):not([type="radio"]),textarea,select){
   box-sizing:border-box;color:var(--wish-fg-2)!important;border-color:var(--wish-line)!important;outline:none;background:var(--wish-card)!important;font-family:inherit;border-radius:9px;
 }
-html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui) button:where(:not([role="switch"]):not(.rpcm-switch):not(.rpcm-person-pin):not(.m3-person-open):not(.m3-person-meta):not([data-topview]):not([data-workview]):not([data-person-core-tab])){font-size:12px;line-height:1.4;min-height:32px;padding:7px 11px;border-width:1px;border-style:solid}
-html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui) :is(button,input,textarea,select):disabled{opacity:1!important;color:var(--wish-muted)!important;-webkit-text-fill-color:var(--wish-muted)!important;background:var(--wish-card-2)!important;border-color:var(--wish-line)!important;cursor:not-allowed}
-html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui) :is(button.primary,button.rpcm-add-primary,button.rr-primary,#rpcm-person-apply):not(:disabled){color:var(--wish-accent-ink)!important;background:var(--wish-accent)!important;border-color:var(--wish-accent)!important}
-html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui) :is(button,input,textarea,select,summary):focus-visible{outline:2px solid var(--wish-accent)!important;outline-offset:2px}
-html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui) :is(input,textarea)::placeholder{color:var(--wish-muted)!important;opacity:1!important}
-html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop) :is(p,label,small,em,legend){color:var(--wish-fg-2)!important}
-html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop) :is(h1,h2,h3,h4,strong){color:var(--wish-fg)!important}
-html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop) :is(header,footer,fieldset){border-color:var(--wish-line)!important}
+html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-ai-applied-diff,#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui) button:where(:not([role="switch"]):not(.rpcm-switch):not(.rpcm-person-pin):not(.m3-person-open):not(.m3-person-meta):not([data-topview]):not([data-workview]):not([data-person-core-tab])){font-size:12px;line-height:1.4;min-height:32px;padding:7px 11px;border-width:1px;border-style:solid}
+html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-ai-applied-diff,#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui) :is(button,input,textarea,select):disabled{opacity:1!important;color:var(--wish-muted)!important;-webkit-text-fill-color:var(--wish-muted)!important;background:var(--wish-card-2)!important;border-color:var(--wish-line)!important;cursor:not-allowed}
+html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-ai-applied-diff,#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui) :is(button.primary,button.rpcm-add-primary,button.rr-primary,#rpcm-person-apply):not(:disabled){color:var(--wish-accent-ink)!important;background:var(--wish-accent)!important;border-color:var(--wish-accent)!important}
+html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-ai-applied-diff,#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui) :is(button,input,textarea,select,summary):focus-visible{outline:2px solid var(--wish-accent)!important;outline-offset:2px}
+html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-ai-applied-diff,#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui) :is(input,textarea)::placeholder{color:var(--wish-muted)!important;opacity:1!important}
+html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-ai-applied-diff,#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop) :is(p,label,small,em,legend){color:var(--wish-fg-2)!important}
+html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-ai-applied-diff,#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop) :is(h1,h2,h3,h4,strong){color:var(--wish-fg)!important}
+html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-ai-applied-diff,#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog,.rpcm-ltm-backdrop) :is(header,footer,fieldset){border-color:var(--wish-line)!important}
 html body #rpcm-notice-badge{background:var(--wish-accent)!important;color:var(--wish-accent-ink)!important}
 html body :is(#rpcm-person-preview-backdrop,#rpcm-story-dialog-backdrop) :is(span,div){color:var(--wish-fg-2)!important}
 html body #rpcm-modal :is(.rpcm-section-desc,.rpcm-story-title,.rpcm-story-desc,.rpcm-story-count,.rpcm-story-number){color:var(--wish-fg-2)!important}
@@ -29020,7 +29612,7 @@ html body #rpcm-modal .rpcm-update-actions{align-items:center}
 html body #rpcm-overlay #rpcm-modal .rpcm-section-desc{color:var(--wish-fg-2)!important}
 html body #rpcm-overlay #rpcm-modal #rpcm-notice-badge{color:var(--wish-accent-ink)!important;background:var(--wish-accent)!important}
 html body #rpcm-overlay #rpcm-modal button:disabled{opacity:1!important;color:var(--wish-muted)!important;-webkit-text-fill-color:var(--wish-muted)!important;background:var(--wish-card-2)!important}
-html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,.rpcm-person-preview-backdrop) button{opacity:1!important}
+html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-ai-applied-diff,#rpcm-full-rebuild-dialog,#rpcm-ai-memory-baseline-dialog,#rpcm-person-core-dialog,.rpcm-person-preview-backdrop) button{opacity:1!important}
 html body #rpcm-overlay #rpcm-modal .rpcm-item-person-tabs small{opacity:1!important}
 html body :is(#rpcm-related-picker-backdrop,#rpcm-user-memo-backdrop,#rpcm-quick-backdrop,#rpcm-ai-memory-backdrop,#rpcm-modal) :is(.is-active.rpcm-related-picker-card,.rpcm-user-memo-card.is-off,.rpcm-quick-row.is-off,.rpcm-ai-review-change.is-excluded,.rpcm-ltm-native-item.is-deleted){opacity:1!important;background:var(--wish-card-2)!important}
 html body .rpcm-person-preview-backdrop :is(button,input,textarea,select){background:var(--wish-card)!important;border-color:var(--wish-line)!important;color:var(--wish-fg-2)!important;border-radius:9px;outline:none}
@@ -29040,12 +29632,12 @@ html body #rpcm-log-dialog-backdrop :is(.rpcm-date-row,.rpcm-log-dialog-controls
 html body :is(#rpcm-story-dialog-backdrop,#rpcm-story-view-backdrop) :is(.rpcm-story-dialog,.rpcm-story-view-dialog) [class*="rpcm-story-"]{color:var(--wish-fg-2)!important;border-color:var(--wish-line)!important}
 html body #rpcm-log-dialog-backdrop :is(.rpcm-date-row input[type="number"],.rpcm-date-bulk-fields input,.rpcm-date-full){color:var(--wish-fg-2)!important;-webkit-text-fill-color:var(--wish-fg-2)!important;caret-color:var(--wish-fg)!important;background:var(--wish-card)!important;border-color:var(--wish-line)!important;color-scheme:normal}
 html body #rpcm-log-dialog-backdrop :is(.rpcm-date-row input[type="number"],.rpcm-date-bulk-fields input,.rpcm-date-full)::placeholder{color:var(--wish-muted)!important;-webkit-text-fill-color:var(--wish-muted)!important;opacity:1!important}
-html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-full-rebuild-dialog,.rpcm-person-preview-backdrop,.wish-rpcore-refiner-ui) :is(button.primary,button.rpcm-btn.primary,button.rr-primary):disabled{color:var(--wish-muted)!important;-webkit-text-fill-color:var(--wish-muted)!important;background:var(--wish-card-2)!important;border-color:var(--wish-line)!important;opacity:1!important}
+html body :is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-ai-applied-diff,#rpcm-full-rebuild-dialog,.rpcm-person-preview-backdrop,.wish-rpcore-refiner-ui) :is(button.primary,button.rpcm-btn.primary,button.rr-primary):disabled{color:var(--wish-muted)!important;-webkit-text-fill-color:var(--wish-muted)!important;background:var(--wish-card-2)!important;border-color:var(--wish-line)!important;opacity:1!important}
 html body :is(#rpcm-story-dialog-backdrop,#rpcm-story-view-backdrop) :is(.rpcm-story-dot,.rpcm-story-read-rail span){background:var(--wish-accent)!important;box-shadow:0 0 0 3px var(--wish-accent-soft)!important}
 html body :is(#rpcm-story-dialog-backdrop,#rpcm-story-view-backdrop) :is(.rpcm-story-line,.rpcm-story-read-rail i){background:var(--wish-accent-line)!important}
 html body :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-ai-memory-backdrop) .rpcm-update-diff-lines del{background:color-mix(in srgb,var(--wish-danger) 10%,var(--wish-card))!important;color:var(--wish-danger)!important}
 html body :is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-ai-memory-backdrop) .rpcm-update-diff-lines ins{background:color-mix(in srgb,var(--wish-success) 10%,var(--wish-card))!important;color:var(--wish-success)!important}
-html body #rpcm-ai-memory-backdrop .rpcm-update-dialog>footer .rpcm-btn.primary:disabled{color:var(--wish-muted)!important;-webkit-text-fill-color:var(--wish-muted)!important;background:var(--wish-card-2)!important;border-color:var(--wish-line)!important;opacity:1!important}
+html body :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-dialog>footer .rpcm-btn.primary:disabled{color:var(--wish-muted)!important;-webkit-text-fill-color:var(--wish-muted)!important;background:var(--wish-card-2)!important;border-color:var(--wish-line)!important;opacity:1!important}
 html body #rpcm-notice-dialog{box-sizing:border-box;width:min(680px,100%);min-width:0}
 html body #rpcm-notice-dialog :is(.rpcm-notice-row,.rpcm-notice-actions,.rpcm-notice-settings){min-width:0;overflow-wrap:anywhere}
 /* Fit long selector labels and guide editors without clipping mobile actions. */
@@ -29071,14 +29663,14 @@ html body #rpcm-update-dialog-backdrop .rpcm-update-packet-options :is(strong,sm
 }
 
 
-:is(#rpcm-overlay,#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-lore-dialog-backdrop,#rpcm-api-settings-backdrop,#rpcm-compression-backdrop,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui),
-:is(#rpcm-overlay,#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-lore-dialog-backdrop,#rpcm-api-settings-backdrop,#rpcm-compression-backdrop,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui) *{-webkit-text-stroke:0!important;text-shadow:none!important}
-:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-btn{background:var(--wish-card)!important;color:var(--wish-fg-2)!important;border:1px solid var(--wish-line)!important;outline:none;border-radius:9px}
-:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-btn.primary:not(:disabled){background:var(--wish-accent)!important;border-color:var(--wish-accent)!important;color:var(--wish-accent-ink)!important}
-:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) :is(button,input,textarea,select):disabled{opacity:1!important;color:var(--wish-muted)!important;-webkit-text-fill-color:var(--wish-muted)!important;background:var(--wish-card-2)!important;border-color:var(--wish-line)!important;cursor:not-allowed}
-:is(#rpcm-overlay,#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) :is(button,input,textarea,select,summary):focus-visible{outline:2px solid var(--wish-accent-line)!important;outline-offset:2px}
-:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-dialog{animation:none!important;transform:none!important;filter:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;isolation:isolate}
-:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop) .rpcm-update-result-body{overscroll-behavior:contain;scroll-behavior:auto;overflow-anchor:none}
+:is(#rpcm-overlay,#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff,#rpcm-lore-dialog-backdrop,#rpcm-api-settings-backdrop,#rpcm-compression-backdrop,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui),
+:is(#rpcm-overlay,#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff,#rpcm-lore-dialog-backdrop,#rpcm-api-settings-backdrop,#rpcm-compression-backdrop,.rpcm-ltm-backdrop,.wish-rpcore-refiner-ui) *{-webkit-text-stroke:0!important;text-shadow:none!important}
+:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-btn{background:var(--wish-card)!important;color:var(--wish-fg-2)!important;border:1px solid var(--wish-line)!important;outline:none;border-radius:9px}
+:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-btn.primary:not(:disabled){background:var(--wish-accent)!important;border-color:var(--wish-accent)!important;color:var(--wish-accent-ink)!important}
+:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) :is(button,input,textarea,select):disabled{opacity:1!important;color:var(--wish-muted)!important;-webkit-text-fill-color:var(--wish-muted)!important;background:var(--wish-card-2)!important;border-color:var(--wish-line)!important;cursor:not-allowed}
+:is(#rpcm-overlay,#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) :is(button,input,textarea,select,summary):focus-visible{outline:2px solid var(--wish-accent-line)!important;outline-offset:2px}
+:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-dialog{animation:none!important;transform:none!important;filter:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;isolation:isolate}
+:is(#rpcm-update-dialog-backdrop,#rpcm-full-rebuild-dialog,#rpcm-issue-log-backdrop,#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-result-body{overscroll-behavior:contain;scroll-behavior:auto;overflow-anchor:none}
 
 :root,[data-rpcm-theme="light"]{
   --wish-bg:#F8F3F6;--wish-sheet:#FFFBFD;--wish-card:#FFFFFF;--wish-card-2:#FAF1F6;
@@ -29443,6 +30035,160 @@ html:not(.rpcm-mobile-layout) #rpcm-modal .rpcm-work-content>*{max-width:948px;m
 #rpcm-section-people .rpcm-person-advanced[hidden]{display:none!important}
 #rpcm-section-people .rpcm-person-advanced>summary{display:flex;align-items:center;justify-content:space-between;gap:8px}
 #rpcm-section-people .rpcm-person-core-editor-close{border:1px solid var(--wish-line);border-radius:8px;padding:5px 9px;background:var(--wish-card);color:var(--wish-fg-2);cursor:pointer;font-size:11px}
+#rpcm-section-people .rpcm-person-advanced[open]{position:fixed;inset:24px 32px;z-index:2147483000;margin:0;display:flex;flex-direction:column;background:var(--wish-sheet);border:1px solid var(--wish-line);border-radius:14px;box-shadow:0 24px 70px rgba(0,0,0,.6);overflow:hidden}
+@supports selector(::details-content){#rpcm-section-people .rpcm-person-advanced[open]::details-content{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden}}
+#rpcm-section-people .rpcm-person-advanced[open]>summary{flex:none;border-bottom:1px solid var(--wish-line-2);font-size:15px}
+#rpcm-section-people .rpcm-person-advanced[open] .rpcm-person-advanced-content{display:grid;grid-template-columns:220px minmax(0,1fr);grid-auto-rows:min-content;column-gap:16px;flex:1;min-height:0;overflow:auto;padding:12px 16px 16px}
+#rpcm-section-people .rpcm-person-advanced[open] .rpcm-person-advanced-content>*{grid-column:2}
+#rpcm-section-people .rpcm-person-advanced[open] .rpcm-person-big-nav{grid-column:1;grid-row:1 / span 99;position:sticky;top:0;align-self:start;display:flex;flex-direction:column;gap:4px;max-height:calc(100vh - 140px);overflow:auto}
+#rpcm-section-people .rpcm-person-advanced .rpcm-person-filter{display:none}
+#rpcm-section-people .rpcm-person-big-nav button{flex:none;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:8px 10px;border:1px solid transparent;border-radius:10px;background:none;color:var(--wish-fg);text-align:left;cursor:pointer}
+#rpcm-section-people .rpcm-person-big-nav button.is-on{background:var(--wish-accent-soft);border-color:var(--wish-accent-line)}
+#rpcm-section-people .rpcm-person-big-nav small{color:var(--wish-muted);font-size:11px}
+html.rpcm-mobile-layout #rpcm-section-people .rpcm-person-advanced[open]{inset:auto 0;top:var(--rpcm-vv-top,0px);height:var(--rpcm-vvh,100vh);border-radius:0;border:0}
+html.rpcm-mobile-layout #rpcm-section-people .rpcm-person-advanced[open] .rpcm-person-advanced-content{grid-template-columns:minmax(0,1fr);padding:10px 12px}
+html.rpcm-mobile-layout #rpcm-section-people .rpcm-person-advanced[open] .rpcm-person-advanced-content>*{grid-column:1}
+html.rpcm-mobile-layout #rpcm-section-people .rpcm-person-advanced[open] .rpcm-person-big-nav{grid-row:auto;position:static;flex-direction:row;max-height:none;overflow-x:auto}
+html.rpcm-mobile-layout #rpcm-section-people .rpcm-person-big-nav button{flex:none}
+/* ::details-content를 모르는 브라우저는 안쪽 상자 높이가 정해지지 않으므로 창 자체를 스크롤한다. */
+@supports not selector(::details-content){
+#rpcm-section-people .rpcm-person-advanced[open]{overflow:hidden auto}
+#rpcm-section-people .rpcm-person-advanced[open]>summary{position:sticky;top:0;z-index:30;background:var(--wish-sheet)}
+#rpcm-section-people .rpcm-person-advanced[open] .rpcm-person-advanced-content{overflow:visible}
+#rpcm-section-people .rpcm-person-advanced[open] .rpcm-person-tabs{top:64px!important}
+html:not(.rpcm-mobile-layout) #rpcm-section-people .rpcm-person-advanced[open] .rpcm-person-big-nav{top:76px}
+}
+#rpcm-person-map-dialog{position:fixed;inset:0;z-index:2147483646;display:grid;place-items:center;padding:24px;background:color-mix(in srgb,var(--wish-scrim) 100%,transparent);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);font-family:inherit;--map-family:#B9A3E6;--map-hierarchy:#8DA9D4;--map-peer:#84B59D;--map-romance:var(--wish-accent);--map-other:var(--wish-muted);--map-glass:color-mix(in srgb,var(--wish-sheet) 78%,transparent)}
+#rpcm-person-map-dialog .rpcm-map-card:focus{outline:none}
+/* color-mix를 모르는 브라우저(Chrome 111·Safari 16.2 미만)에서는 선과 뒤 배경이 사라지므로 단색으로 그린다. */
+@supports not (color:color-mix(in srgb,red,red)){#rpcm-person-map-dialog{background:var(--wish-scrim);--map-glass:var(--wish-sheet)}}
+#rpcm-person-map-dialog .rpcm-map-card{width:min(1180px,100%);height:min(780px,100%);display:flex;flex-direction:column;overflow:hidden;background:var(--wish-sheet);color:var(--wish-fg);border:1px solid color-mix(in srgb,var(--wish-fg) 10%,transparent);border-radius:20px;box-shadow:0 30px 80px -20px rgba(0,0,0,.55)}
+#rpcm-person-map-dialog .rpcm-map-card>header{display:flex;align-items:center;justify-content:space-between;padding:16px 18px 14px 22px}
+#rpcm-person-map-dialog .rpcm-map-card>header b{display:block;font-size:17px;font-weight:650;letter-spacing:-.01em}
+#rpcm-person-map-dialog .rpcm-map-card>header small{display:block;margin-top:3px;color:var(--wish-muted);font-size:12px}
+#rpcm-person-map-dialog .rpcm-map-close{width:30px;height:30px;border:0;border-radius:50%;background:color-mix(in srgb,var(--wish-fg) 8%,transparent);color:var(--wish-fg-2);font-size:13px;cursor:pointer}
+#rpcm-person-map-dialog .rpcm-map-close:hover{background:color-mix(in srgb,var(--wish-fg) 14%,transparent)}
+#rpcm-person-map-dialog .rpcm-map-body{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 340px}
+#rpcm-person-map-dialog .rpcm-map-stage{position:relative;min-height:0;margin:0 0 14px 14px;border-radius:14px;overflow:hidden;background:var(--wish-bg);background-image:radial-gradient(color-mix(in srgb,var(--wish-fg) 9%,transparent) 1px,transparent 1.2px);background-size:22px 22px}
+#rpcm-person-map-dialog .rpcm-map-canvas{position:absolute;inset:0;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
+#rpcm-person-map-dialog .rpcm-map-canvas.is-dragging{cursor:grabbing}
+#rpcm-person-map-dialog .rpcm-map-svg{display:block;width:100%;height:100%}
+#rpcm-person-map-dialog .rpcm-map-top{position:absolute;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;gap:8px;pointer-events:none}
+#rpcm-person-map-dialog .rpcm-map-top>*{pointer-events:auto}
+#rpcm-person-map-dialog .rpcm-map-filters{display:flex;padding:3px;border-radius:10px;background:var(--map-glass);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--wish-fg) 8%,transparent)}
+#rpcm-person-map-dialog .rpcm-map-filters button{min-width:52px;padding:5px 12px;border:0;border-radius:7px;background:transparent;color:var(--wish-muted);font-size:12.5px;font-weight:550;cursor:pointer}
+#rpcm-person-map-dialog .rpcm-map-filters button[aria-pressed="true"]{background:color-mix(in srgb,var(--wish-fg) 12%,transparent);color:var(--wish-fg)}
+#rpcm-person-map-dialog .rpcm-map-search{display:flex;align-items:center;gap:6px;width:min(220px,46%);padding:0 10px;border-radius:10px;background:var(--map-glass);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--wish-fg) 8%,transparent)}
+#rpcm-person-map-dialog .rpcm-map-search svg{width:14px;height:14px;flex:none;fill:none;stroke:var(--wish-muted);stroke-width:1.6;stroke-linecap:round}
+#rpcm-person-map-dialog .rpcm-map-search input{flex:1;min-width:0;height:32px;border:0;outline:0;background:transparent;color:var(--wish-fg);font-size:13px}
+#rpcm-person-map-dialog .rpcm-map-search:focus-within{box-shadow:inset 0 0 0 1.5px var(--wish-accent)}
+#rpcm-person-map-dialog .rpcm-map-legend{position:absolute;left:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:4px 12px;max-width:calc(100% - 140px);padding:7px 12px;border-radius:10px;background:var(--map-glass);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);color:var(--wish-muted);font-size:11.5px;pointer-events:none}
+#rpcm-person-map-dialog .rpcm-map-legend span{display:inline-flex;align-items:center;gap:6px}
+#rpcm-person-map-dialog .rpcm-map-legend i{width:14px;height:2px;border-radius:2px;background:var(--wish-fg-2)}
+#rpcm-person-map-dialog .rpcm-map-legend .k-family i{background:var(--map-family)}
+#rpcm-person-map-dialog .rpcm-map-legend .k-hierarchy i{background:var(--map-hierarchy)}
+#rpcm-person-map-dialog .rpcm-map-legend .k-peer i{background:var(--map-peer)}
+#rpcm-person-map-dialog .rpcm-map-legend .k-romance i{background:var(--map-romance)}
+#rpcm-person-map-dialog .rpcm-map-legend .is-dash i{background:repeating-linear-gradient(90deg,var(--wish-fg-2) 0 3px,transparent 3px 6px)}
+#rpcm-person-map-dialog .rpcm-map-legend .is-lock i{width:7px;height:7px;border-radius:50%;background:var(--wish-danger)}
+#rpcm-person-map-dialog .rpcm-map-zoom{position:absolute;right:12px;bottom:12px;display:flex;flex-direction:column;border-radius:10px;overflow:hidden;background:var(--map-glass);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--wish-fg) 8%,transparent)}
+#rpcm-person-map-dialog .rpcm-map-zoom button{display:grid;place-items:center;width:34px;height:32px;border:0;background:transparent;color:var(--wish-fg-2);font-size:17px;line-height:1;cursor:pointer}
+#rpcm-person-map-dialog .rpcm-map-zoom button+button{border-top:1px solid color-mix(in srgb,var(--wish-fg) 8%,transparent)}
+#rpcm-person-map-dialog .rpcm-map-zoom button:hover{background:color-mix(in srgb,var(--wish-fg) 8%,transparent)}
+#rpcm-person-map-dialog .rpcm-map-zoom svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+#rpcm-person-map-dialog .rpcm-map-hint{position:absolute;right:58px;bottom:16px;margin:0;color:color-mix(in srgb,var(--wish-muted) 70%,transparent);font-size:11px;pointer-events:none}
+#rpcm-person-map-dialog .rpcm-map-edge{fill:none;stroke:color-mix(in srgb,var(--wish-fg) 22%,transparent);stroke-width:1.2;stroke-linecap:round;transition:opacity .15s}
+#rpcm-person-map-dialog .rpcm-map-edge.k-family{stroke:color-mix(in srgb,var(--map-family) 55%,transparent)}
+#rpcm-person-map-dialog .rpcm-map-edge.k-hierarchy{stroke:color-mix(in srgb,var(--map-hierarchy) 55%,transparent)}
+#rpcm-person-map-dialog .rpcm-map-edge.k-peer{stroke:color-mix(in srgb,var(--map-peer) 55%,transparent)}
+#rpcm-person-map-dialog .rpcm-map-edge.k-romance{stroke:color-mix(in srgb,var(--map-romance) 60%,transparent)}
+#rpcm-person-map-dialog .rpcm-map-edge.is-speech{stroke-dasharray:2 4}
+#rpcm-person-map-dialog .rpcm-map-edge.is-secret{stroke:color-mix(in srgb,var(--wish-danger) 50%,transparent);stroke-dasharray:1 4}
+#rpcm-person-map-dialog .rpcm-map-edge.is-lit{stroke-width:2;stroke:color-mix(in srgb,var(--wish-fg) 55%,transparent)}
+#rpcm-person-map-dialog .rpcm-map-edge.is-lit.k-family{stroke:var(--map-family)}
+#rpcm-person-map-dialog .rpcm-map-edge.is-lit.k-hierarchy{stroke:var(--map-hierarchy)}
+#rpcm-person-map-dialog .rpcm-map-edge.is-lit.k-peer{stroke:var(--map-peer)}
+#rpcm-person-map-dialog .rpcm-map-edge.is-lit.k-romance{stroke:var(--map-romance)}
+#rpcm-person-map-dialog .rpcm-map-edge.is-dim{opacity:.18}
+@supports not (color:color-mix(in srgb,red,blue)){
+#rpcm-person-map-dialog .rpcm-map-edge.rpcm-map-edge{stroke:var(--wish-muted)}
+#rpcm-person-map-dialog .rpcm-map-edge.k-family{stroke:var(--map-family)}
+#rpcm-person-map-dialog .rpcm-map-edge.k-hierarchy{stroke:var(--map-hierarchy)}
+#rpcm-person-map-dialog .rpcm-map-edge.k-peer{stroke:var(--map-peer)}
+#rpcm-person-map-dialog .rpcm-map-edge.k-romance{stroke:var(--map-romance)}
+#rpcm-person-map-dialog .rpcm-map-edge.is-secret:not(.is-lit){stroke:var(--wish-danger)}
+}
+#rpcm-person-map-dialog .rpcm-map-lock{cursor:pointer}
+#rpcm-person-map-dialog .rpcm-map-lock circle{fill:var(--wish-sheet);stroke:var(--wish-danger);stroke-width:1.2}
+#rpcm-person-map-dialog .rpcm-map-lock path{fill:none;stroke:var(--wish-danger);stroke-width:1.3}
+#rpcm-person-map-dialog .rpcm-map-lock rect{fill:var(--wish-danger)}
+#rpcm-person-map-dialog .rpcm-map-lock.is-dim{opacity:.2}
+#rpcm-person-map-dialog .rpcm-map-node{cursor:pointer;transition:opacity .15s}
+#rpcm-person-map-dialog .rpcm-map-node:focus{outline:none}
+#rpcm-person-map-dialog .rpcm-map-node circle{fill:var(--wish-card-2);stroke:color-mix(in srgb,var(--wish-fg) 16%,transparent);stroke-width:1}
+#rpcm-person-map-dialog .rpcm-map-node .rpcm-map-halo{fill:none;stroke:none}
+#rpcm-person-map-dialog .rpcm-map-initial{fill:var(--wish-fg);font-size:14px;font-weight:600;text-anchor:middle;dominant-baseline:central;pointer-events:none}
+#rpcm-person-map-dialog .rpcm-map-name{fill:var(--wish-fg-2);font-size:12px;font-weight:500;text-anchor:middle;dominant-baseline:central;pointer-events:none;paint-order:stroke;stroke:var(--wish-bg);stroke-width:4px;stroke-linejoin:round}
+#rpcm-person-map-dialog .rpcm-map-role{fill:var(--wish-fg-2);font-size:10.5px;font-weight:600;text-anchor:middle;dominant-baseline:central;pointer-events:none;paint-order:stroke;stroke:var(--wish-bg);stroke-width:4px;stroke-linejoin:round}
+#rpcm-person-map-dialog .rpcm-map-role.k-family{fill:var(--map-family)}
+#rpcm-person-map-dialog .rpcm-map-role.k-hierarchy{fill:var(--map-hierarchy)}
+#rpcm-person-map-dialog .rpcm-map-role.k-peer{fill:var(--map-peer)}
+#rpcm-person-map-dialog .rpcm-map-role.k-romance{fill:var(--map-romance)}
+#rpcm-person-map-dialog .rpcm-map-node.is-pc circle:not(.rpcm-map-halo){fill:var(--wish-accent);stroke:none}
+#rpcm-person-map-dialog .rpcm-map-node.is-pc .rpcm-map-initial{fill:var(--wish-accent-ink);font-size:18px}
+#rpcm-person-map-dialog .rpcm-map-node.is-pc .rpcm-map-name{fill:var(--wish-fg);font-weight:650}
+#rpcm-person-map-dialog .rpcm-map-node.is-link .rpcm-map-name{fill:var(--wish-fg)}
+#rpcm-person-map-dialog .rpcm-map-node:is(.is-sel,:focus-visible) .rpcm-map-halo{stroke:var(--wish-accent);stroke-width:2}
+#rpcm-person-map-dialog .rpcm-map-node.is-hit .rpcm-map-halo{stroke:var(--wish-warning);stroke-width:2;stroke-dasharray:3 3}
+#rpcm-person-map-dialog .rpcm-map-node:hover circle:not(.rpcm-map-halo){stroke:color-mix(in srgb,var(--wish-fg) 45%,transparent)}
+#rpcm-person-map-dialog .rpcm-map-node.is-dim{opacity:.28}
+#rpcm-person-map-dialog .rpcm-map-detail{min-height:0;overflow:auto;padding:4px 18px 18px}
+#rpcm-person-map-dialog .rpcm-map-who{display:flex;align-items:center;gap:12px;padding:6px 0 14px;border-bottom:1px solid color-mix(in srgb,var(--wish-fg) 8%,transparent)}
+#rpcm-person-map-dialog .rpcm-map-who h3{margin:0;font-size:18px;font-weight:650;letter-spacing:-.01em}
+#rpcm-person-map-dialog .rpcm-map-sub{margin:2px 0 0;color:var(--wish-muted);font-size:12px}
+#rpcm-person-map-dialog .rpcm-map-avatar{display:inline-grid;place-items:center;flex:none;width:26px;height:26px;border-radius:50%;background:var(--wish-card-2);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--wish-fg) 12%,transparent);color:var(--wish-fg);font-size:12px;font-weight:600}
+#rpcm-person-map-dialog .rpcm-map-avatar.is-lg{width:42px;height:42px;font-size:17px;background:var(--wish-accent);color:var(--wish-accent-ink);box-shadow:none}
+#rpcm-person-map-dialog .rpcm-map-avatar.is-second{margin-left:-22px;background:var(--wish-card-2);color:var(--wish-fg);box-shadow:0 0 0 2px var(--wish-sheet)}
+#rpcm-person-map-dialog .rpcm-map-list{margin:0;padding:0;list-style:none}
+#rpcm-person-map-dialog .rpcm-map-list>li{border-bottom:1px solid color-mix(in srgb,var(--wish-fg) 7%,transparent)}
+#rpcm-person-map-dialog .rpcm-map-partner>summary{display:flex;align-items:center;gap:10px;padding:11px 2px;list-style:none;cursor:pointer}
+#rpcm-person-map-dialog .rpcm-map-partner>summary::-webkit-details-marker{display:none}
+#rpcm-person-map-dialog .rpcm-map-partner>summary::after{content:'';margin-left:auto;width:6px;height:6px;border-right:1.5px solid var(--wish-muted);border-bottom:1.5px solid var(--wish-muted);transform:rotate(-45deg);transition:transform .15s}
+#rpcm-person-map-dialog .rpcm-map-partner[open]>summary::after{transform:rotate(45deg)}
+#rpcm-person-map-dialog .rpcm-map-partner>summary b{font-size:14px;font-weight:600}
+#rpcm-person-map-dialog .rpcm-map-tag{display:inline-flex;align-items:center;gap:5px;color:var(--wish-fg-2);font-size:12px}
+#rpcm-person-map-dialog .rpcm-map-tag i{width:7px;height:7px;border-radius:50%;background:var(--map-other)}
+#rpcm-person-map-dialog .rpcm-map-tag.k-family i{background:var(--map-family)}
+#rpcm-person-map-dialog .rpcm-map-tag.k-hierarchy i{background:var(--map-hierarchy)}
+#rpcm-person-map-dialog .rpcm-map-tag.k-peer i{background:var(--map-peer)}
+#rpcm-person-map-dialog .rpcm-map-tag.k-romance i{background:var(--map-romance)}
+#rpcm-person-map-dialog .rpcm-map-tag.is-plain{color:var(--wish-muted)}
+#rpcm-person-map-dialog .rpcm-map-locktag{padding:1px 7px;border-radius:999px;background:color-mix(in srgb,var(--wish-danger) 14%,transparent);color:var(--wish-danger);font-size:11px}
+#rpcm-person-map-dialog .rpcm-map-record,#rpcm-person-map-dialog .rpcm-map-secret{margin:0 0 12px 36px}
+#rpcm-person-map-dialog .rpcm-map-pair :is(.rpcm-map-record,.rpcm-map-secret){margin:14px 0 0}
+#rpcm-person-map-dialog .rpcm-map-record h5,#rpcm-person-map-dialog .rpcm-map-secret h5{display:flex;align-items:center;gap:6px;margin:0 0 6px;color:var(--wish-muted);font-size:11.5px;font-weight:500}
+#rpcm-person-map-dialog :is(.rpcm-map-record,.rpcm-map-secret) h5 span{padding:0 6px;border-radius:5px;background:color-mix(in srgb,var(--wish-fg) 7%,transparent);font-size:10.5px}
+#rpcm-person-map-dialog .rpcm-map-record dl{display:grid;grid-template-columns:64px 1fr;gap:4px 10px;margin:0;font-size:13px;line-height:1.55}
+#rpcm-person-map-dialog .rpcm-map-record dt{color:var(--wish-muted)}
+#rpcm-person-map-dialog .rpcm-map-record dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+#rpcm-person-map-dialog .rpcm-map-clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;cursor:pointer}
+#rpcm-person-map-dialog .rpcm-map-clamp.is-open{display:block;-webkit-line-clamp:unset}
+#rpcm-person-map-dialog .rpcm-map-secret p{margin:0;font-size:13px;line-height:1.55;color:var(--wish-fg)}
+#rpcm-person-map-dialog .rpcm-map-secret small{display:block;color:var(--wish-danger);font-size:12px}
+#rpcm-person-map-dialog .rpcm-map-edit{margin-left:auto;padding:0;border:0;background:none;color:var(--wish-accent);font-size:12px;cursor:pointer}
+#rpcm-person-map-dialog .rpcm-map-edit:hover{text-decoration:underline}
+#rpcm-person-map-dialog .rpcm-map-empty{padding:40px 10px;text-align:center;color:var(--wish-muted)}
+html.rpcm-mobile-layout #rpcm-person-map-dialog{padding:0}
+html.rpcm-mobile-layout #rpcm-person-map-dialog .rpcm-map-card{position:fixed;left:0;right:0;top:var(--rpcm-vv-top,0px);width:100vw;height:var(--rpcm-vvh,100vh);border:0;border-radius:0}
+html.rpcm-mobile-layout #rpcm-person-map-dialog .rpcm-map-body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(180px,56%) minmax(0,1fr)}
+html.rpcm-mobile-layout #rpcm-person-map-dialog .rpcm-map-stage{margin:0 10px 0}
+html.rpcm-mobile-layout #rpcm-person-map-dialog .rpcm-map-hint{display:none}
+html.rpcm-mobile-layout #rpcm-person-map-dialog .rpcm-map-legend{left:0;right:0;bottom:0;max-width:none;flex-wrap:nowrap;overflow-x:auto;gap:12px;padding:8px 12px;border-radius:0;font-size:11px;white-space:nowrap;pointer-events:auto;scrollbar-width:none}
+html.rpcm-mobile-layout #rpcm-person-map-dialog .rpcm-map-canvas{bottom:32px}
+html.rpcm-mobile-layout #rpcm-person-map-dialog .rpcm-map-zoom{bottom:44px}
+html.rpcm-mobile-layout #rpcm-person-map-dialog .rpcm-map-detail{padding:10px 16px 16px}
+html.rpcm-mobile-layout #rpcm-person-map-dialog .rpcm-map-record,html.rpcm-mobile-layout #rpcm-person-map-dialog .rpcm-map-secret{margin-left:0}
+@media (prefers-reduced-motion:reduce){#rpcm-person-map-dialog *{transition:none!important}}
 :is(#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog){position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;padding:16px;background:var(--wish-scrim)}
 :is(#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog) .rpcm-person-dialog-card{width:min(540px,96vw);max-height:90vh;overflow:auto;--m3-card:var(--wish-card);--m3-card2:var(--wish-card-2);--m3-line:var(--wish-line);--m3-fg:var(--wish-fg);--m3-fg2:var(--wish-fg-2);--m3-muted:var(--wish-muted);--m3-accent:var(--wish-accent);--m3-accent-ink:var(--wish-accent-ink);--m3-r-ctl:8px}
 :is(#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog) .m3-sheet{border:1px solid var(--m3-line);border-radius:14px;background:var(--wish-sheet);color:var(--m3-fg);box-shadow:var(--wish-shell-shadow);overflow:hidden}
@@ -30419,7 +31165,7 @@ html.rpcm-mobile-layout #rpcm-modal #rpcm-section-overview .rpcm-maintenance-act
     backdrop.innerHTML='<section class="rpcm-user-memo-dialog" role="dialog" aria-modal="true" aria-label="사용자 메모"><header class="rpcm-user-memo-head"><div><h2>사용자 메모</h2><small>이 방의 AI 기억 작업에만 전달됩니다. RP 주입문에는 넣지 않습니다.</small></div><button type="button" class="rpcm-user-memo-close" data-memo-act="close" aria-label="닫기" data-rpcm-close="icon">×</button></header><main class="rpcm-user-memo-body"><button type="button" data-memo-act="add">＋ 메모 추가</button><div class="rpcm-user-memo-warning" data-memo-warning hidden></div><div class="rpcm-user-memo-list" data-memo-list></div><div data-memo-editor></div></main><footer class="rpcm-user-memo-foot"><small>사용자 원문 그대로 저장 · 메모당 최대 2,000자</small><button type="button" data-memo-act="close" aria-label="닫기" data-rpcm-close="text">닫기</button></footer></section>';
     document.body.appendChild(backdrop);
     const list=backdrop.querySelector('[data-memo-list]'),editor=backdrop.querySelector('[data-memo-editor]');
-    const expanded=new Set();let editing=null,editingDraft='',busy=false;
+    const expanded=new Set();let editing=null,editingDraft='',busy=false,mayOverwrite=null;
     const close=()=>{if(!busy)backdrop.remove();};
     const render=()=>{
       rpcmNewBadgeSchedule();
@@ -30438,16 +31184,17 @@ html.rpcm-mobile-layout #rpcm-modal #rpcm-section-overview .rpcm-maintenance-act
       if(event.target===backdrop){close();return;}
       const action=event.target.closest('[data-memo-act]')?.dataset.memoAct;if(!action||busy)return;
       if(action==='close'){close();return;}
-      if(action==='add'){editing='new';editingDraft='';render();editor.querySelector('textarea')?.focus();return;}
+      if(action==='add'){editing='new';editingDraft='';mayOverwrite=null;render();editor.querySelector('textarea')?.focus();return;}
       if(action==='cancel'){editing=null;render();return;}
       const id=event.target.closest('[data-memo-id]')?.dataset.memoId;
       if(action==='expand'){expanded.has(id)?expanded.delete(id):expanded.add(id);render();return;}
-      if(action==='edit'){editing=id;editingDraft=String(normalizeUserCanonMemos(room).find(item=>item?.id===id)?.text||'');render();editor.querySelector('textarea')?.focus();return;}
+      if(action==='edit'){editing=id;editingDraft=String(normalizeUserCanonMemos(room).find(item=>item?.id===id)?.text||'');mayOverwrite=rpcmDraftGuard(()=>normalizeUserCanonMemos(room).find(item=>item?.id===id)?.text);render();editor.querySelector('textarea')?.focus();return;}
       if(action==='delete'&&!confirm('이 사용자 메모를 삭제할까요? 다른 기억 데이터는 삭제되지 않습니다.'))return;
       if(action==='save'){
         const value=editor.querySelector('[data-memo-text]')?.value||'';
         if(!value.trim()){notify('빈 메모는 저장할 수 없습니다.','warn');return;}
         if(value.length>USER_CANON_MEMO_MAX_CHARS){notify(`메모는 ${USER_CANON_MEMO_MAX_CHARS}자 이하로 작성해 주세요.`,'warn');return;}
+        if(mayOverwrite&&!mayOverwrite())return;
         busy=true;
         try{await commitUserCanonMemos(room,memos=>{if(editing==='new')memos.push({id:`memo_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,8)}`,text:value,enabled:true,createdAt:nowIso(),updatedAt:nowIso()});else{const memo=memos.find(item=>item?.id===editing);if(!memo)throw new Error('편집할 메모를 찾지 못했습니다.');memo.text=value;memo.updatedAt=nowIso();}});editing=null;render();notify('사용자 메모를 저장했습니다.','success');}
         catch(error){notify(`메모 저장 실패: ${error.message}`,'error');}finally{busy=false;}return;
@@ -30518,6 +31265,10 @@ html.rpcm-mobile-layout #rpcm-modal #rpcm-section-overview .rpcm-maintenance-act
     if (workContent && !state.modalOpening) state.modalScrollByView.set(`${state.currentRoom?.chatId || ''}:${state.workView || 'overview'}`, workContent.scrollTop);
     document.querySelector('#rpcm-update-dialog-backdrop')?.remove();
     document.querySelector('#rpcm-auto-start-backdrop')?.remove();
+    for (const kind of ['map', 'delete', 'hidden', 'select']) document.querySelector(`#rpcm-person-${kind}-dialog`)?.remove();
+    document.querySelector('.rpcm-person-preview-backdrop')?.remove();
+    const personEditor = document.querySelector('#rpcm-person-core-dialog');
+    if (typeof personEditor?._rpcmClose === 'function') personEditor._rpcmClose();
     const detached = document.querySelector('#rpcm-detached-backdrop');
     if (typeof detached?._rpcmClose === 'function') detached._rpcmClose(); else detached?.remove();
     document.querySelector('.rpcm-focus-shade')?.remove();
@@ -33745,7 +34496,7 @@ function rpcmRenderContinuityTools(overlay,room){
           ? { key:entry.key || old?.key || '', person:entry.person, status:entry.status, ...(entry.knownPartPresent?{knownPart:entry.knownPart}:old?.knownPart!==undefined?{knownPart:old.knownPart}:{}), fact:entry.fact, actualFact:entry.actualFact, hiddenFrom:entry.hiddenFromPresent?entry.hiddenFrom:structuredClone(old?.hiddenFrom||[]), concealmentNote:entry.concealmentNotePresent?entry.concealmentNote:String(old?.concealmentNote||''), concealments:entry.concealmentsPresent?entry.concealments:structuredClone(old?.concealments||[]), evidence:entry.evidence, category:old?.category && old.category!=='auto' ? old.category : (entry.categoryPresent ? entry.category : (old?.category||'auto')), archived:false }
           : { type:entry.type, key:entry.key || old?.key || '', person:entry.person, target:entry.target, address:personKeptField(entry,old,'address'), tone:personKeptField(entry,old,'tone'), context:personKeptField(entry,old,'context'), official:personKeptField(entry,old,'official'), stance:personKeptField(entry,old,'stance'), conflict:personKeptField(entry,old,'conflict'), graph:entry.graphPresent?entry.graph:old?.graph, trajectory:entry.type === 'relationship' ? (entry.trajectoryPresent ? entry.trajectory : String(old?.trajectory || '')) : '', evidence:entry.evidence, active:true };
         if (old) { Object.assign(old, fields); changed++; }
-        else if (entry.type === 'knowledge') { candidate.knowledgeCards.push({ id:'kc_' + Date.now().toString(36) + Math.random().toString(36).slice(2,9), ...fields, inject:entry.status !== 'unconfirmed', updatedAt:nowIso() }); added++; }
+        else if (entry.type === 'knowledge') { candidate.knowledgeCards.push({ id:'kc_' + Date.now().toString(36) + Math.random().toString(36).slice(2,9), ...fields, inject:entry.status !== 'unconfirmed', updatedAt:nowIso(), autoPinned:false, autoExcluded:false }); added++; }
         else { candidate.personStateRecords.push({ id:'ps_' + Date.now().toString(36) + Math.random().toString(36).slice(2,9), ...fields, inject:true }); added++; }
       }
       if (!delta && active.some(record => !matched.has(record))) throw new Error('전체 결과에 기존 유효 카드가 누락됐습니다. 유지 카드도 upsert로 포함하거나 근거가 있는 end로 종료해 주세요.');
@@ -34794,8 +35545,10 @@ function rpcmRenderContinuityTools(overlay,room){
   }
 
   function openLorePackEditor(room, pack = null) {
+    const mayOverwrite = rpcmDraftGuard(() => { const live = pack && lorePacksFor(room).find(item => item.id === pack.id); return live && [live.title, live.kind]; });
     loreDialog(pack ? '자료팩 편집' : '자료팩 만들기', `<label>자료팩 이름<input name="title" maxlength="120" required value="${esc(pack?.title || '')}" placeholder="예: 현재 방의 진행 자료"></label><label>자료팩 종류<select name="kind"><option value="room" ${pack?.kind === 'room' ? 'selected' : ''}>방 전용 진행형 자료</option><option value="reference" ${pack?.kind !== 'room' ? 'selected' : ''}>일반 참고 자료팩</option></select></label><p>각 방에 독립 저장됩니다. 다른 방 자료는 선택 복사로 가져올 수 있습니다.${pack && lorePackManagedBy(pack) === 'ai' ? ' AI 팩의 이름·종류를 직접 바꾸면 사용자 관리로 전환됩니다.' : ''}</p>`, async form => {
       const title = form.elements.title.value.trim(); if (!title) throw new Error('자료팩 이름을 입력해 주세요.');
+      if (!mayOverwrite()) throw new Error('다른 곳에서 바뀐 내용을 남겨 두었습니다.');
       if (!pack) Object.assign(loreUiFor(room), { search:'', type:'', mode:'', pack:'' });
       await commitLoreMutation(room, () => {
         if (pack) { const live = lorePacksFor(room).find(item => item.id === pack.id); if (!live) throw new Error('편집할 자료팩을 찾지 못했습니다.'); if (live.title !== title || live.kind !== form.elements.kind.value) live.managedBy = 'user'; live.title = title; live.kind = form.elements.kind.value; live.updatedAt = nowIso(); }
@@ -34817,6 +35570,7 @@ function rpcmRenderContinuityTools(overlay,room){
   function openLoreCardEditor(room, pack, card = null, legacyText = '') {
     const split = values => [...new Set(String(values || '').split(/[,，\n]/).map(value => value.trim()).filter(Boolean))];
     const current = loreCardContentFields(card || { content:legacyText });
+    const mayOverwrite = rpcmDraftGuard(() => { const live = card && lorePacksFor(room).find(item => item.id === pack.id)?.cards?.find(item => item.id === card.id); return live && [loreCardContentFields(live), live.sourceTurnKey, live.evidence]; });
     const dialog = loreDialog(card ? '자료 카드 편집' : '자료 카드 만들기', `<label>제목<input name="title" maxlength="160" required value="${esc(card?.title || '')}"></label><label>유형<select name="type">${LORE_TYPES.map(type => `<option value="${esc(type)}" ${card?.type === type ? 'selected' : ''}>${esc(type)}</option>`).join('')}</select></label><div class="rpcm-lore-two"><label>별칭 · 쉼표 또는 줄바꿈<textarea name="aliases" rows="2">${esc(current.aliases.join(', '))}</textarea></label><label>자동 감지어 · 쉼표 또는 줄바꿈<textarea name="triggers" rows="2">${esc(current.triggers.join(', '))}</textarea></label></div><label>연결 대상 · 인물/장소/물건 정본명<textarea name="entities" rows="2">${esc(current.entities.join(', '))}</textarea></label><label>전체 내용 · full<textarea name="full" rows="9">${esc(current.full)}</textarea></label><label>짧은 요약 · compact<textarea name="compact" rows="3">${esc(current.compact)}</textarea></label><label>한 줄 · micro<textarea name="micro" rows="2">${esc(card?.micro ?? current.compact)}</textarea></label><details class="rpcm-lore-editor-source" ${card?.type === '핵심 대사' ? 'open' : ''}><summary>핵심 대사와 원문 근거</summary><div class="rpcm-lore-dialog-body"><label>원문 대사 · exactQuote<textarea name="exactQuote" rows="3">${esc(current.exactQuote)}</textarea></label><div class="rpcm-lore-two"><label>화자<input name="speaker" value="${esc(current.speaker)}"></label><label>상대<input name="target" value="${esc(current.target)}"></label></div><label>장면·상황<input name="context" value="${esc(current.context)}"></label><div class="rpcm-lore-two"><label>장소<input name="location" value="${esc(current.location)}"></label><label>날짜<input name="date" value="${esc(current.date)}"></label></div><label>RP 턴 키<input name="sourceTurnKey" value="${esc(card?.sourceTurnKey || '')}"></label><label>근거 원문<textarea name="evidence" rows="3">${esc(card?.evidence || '')}</textarea></label></div></details><div class="rpcm-lore-two"><label>주입 방식<select name="mode">${LORE_MODES.map(mode => `<option value="${mode}" ${(card?.mode ?? LORE_NEW_CARD_DEFAULTS.mode) === mode ? 'selected' : ''}>${loreModeLabel(mode)}</option>`).join('')}</select></label><label class="rpcm-lore-check"><input type="checkbox" name="enabled" ${card?.enabled === false ? '' : 'checked'}> 카드 사용</label></div><p>자동 감지는 제목·별칭·감지어로만 합니다. 연결 대상은 검색을 돕습니다. AI 관리 카드의 내용을 직접 바꾸면 이후 AI 갱신에서 보호됩니다.</p>`, async form => {
       const fields = { title:form.elements.title.value.trim(), type:form.elements.type.value, aliases:split(form.elements.aliases.value), triggers:split(form.elements.triggers.value), entities:split(form.elements.entities.value), full:form.elements.full.value.trim(), compact:form.elements.compact.value.trim(), micro:form.elements.micro.value.trim(), exactQuote:form.elements.exactQuote.value.trim(), speaker:form.elements.speaker.value.trim(), target:form.elements.target.value.trim(), context:form.elements.context.value.trim(), location:form.elements.location.value.trim(), date:form.elements.date.value.trim(), sourceTurnKey:form.elements.sourceTurnKey.value.trim(), evidence:form.elements.evidence.value.trim(), mode:form.elements.mode.value, manualSelected:card?.manualSelected !== false, enabled:form.elements.enabled.checked, updatedAt:nowIso() };
       if (!fields.title || !LORE_TYPES.includes(fields.type)) throw new Error('카드 제목과 유형을 확인해 주세요.');
@@ -34825,6 +35579,7 @@ function rpcmRenderContinuityTools(overlay,room){
       if (fields.type === '핵심 대사') await assertLoreEditedQuote(room,fields);
       fields.content = fields.full; fields.summary = fields.compact;
       if (!fields.micro) fields.micro = fields.compact || fields.full;
+      if (!mayOverwrite()) throw new Error('다른 곳에서 바뀐 내용을 남겨 두었습니다.');
       if (!card) Object.assign(loreUiFor(room), { search:'', type:'', mode:'', pack:pack.id });
       await commitLoreMutation(room, () => {
         const livePack = lorePacksFor(room).find(item => item.id === pack.id);
@@ -36745,7 +37500,7 @@ RP 원문과 사용자 확정 메모를 사실 근거로 삼는다. Crack의 미
   }
   async function longTermCall(room, guideKey, prompt, feature) {
     const ai = longTermAiSettings();
-    const result = await callAiSummaryProvider(ai.provider,ai.settings,ai.secret,longTermGuide(room,guideKey),prompt,16384,()=>{}, { room, feature, thinkingLevel:'medium' });
+    const result = await callAiSummaryProvider(ai.provider,ai.settings,ai.secret,longTermGuide(room,guideKey),prompt,16384,()=>{}, { room, feature, thinkingLevel:'medium', effort:aiMemoryEffort(['longTerm'],ai.settings) });
     refreshAiRoomUsageUi(room);
     return result;
   }
@@ -37378,7 +38133,7 @@ RP 원문과 사용자 확정 메모를 사실 근거로 삼는다. Crack의 미
     wishAddStyle("\n#rpcm-person-hidden-dialog .m3-dialog-body{display:grid;gap:0;padding:12px 28px;max-height:62vh;overflow-y:auto}\n#rpcm-person-hidden-dialog .m3-row{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:16px 0;border-bottom:1px solid var(--m3-line,rgba(150,115,139,.18));min-width:0}\n#rpcm-person-hidden-dialog .m3-row:last-child{border-bottom:0}\n#rpcm-person-hidden-dialog .m3-grow{flex:1;min-width:0;overflow-wrap:anywhere;font-size:17px;font-weight:500;line-height:1.5}\n#rpcm-person-hidden-dialog .m3-row .m3-btn{flex:none;margin:0;min-width:112px}\n#rpcm-person-hidden-dialog footer{display:flex;justify-content:flex-end;gap:12px}\n.rpcm-person-graph-editor{grid-column:1/-1;background:var(--wish-card-2);border-radius:12px;padding:12px}.rpcm-person-graph-editor>p{font-size:12px;color:var(--wish-fg-2)}.rpcm-person-graph-editor label{display:grid;gap:6px;margin-top:10px}\n#rpcm-overlay .rpcm-btn.rpcm-result-ready{position:relative;background:linear-gradient(125deg,#b74e85,#cf70a0);color:#fff;border-color:transparent;box-shadow:0 5px 16px rgba(181,76,132,.24);animation:rpcm-result-arrive 1.6s ease-out 3}\n#rpcm-overlay .rpcm-btn.rpcm-result-ready:hover{box-shadow:0 7px 21px rgba(181,76,132,.35);filter:brightness(1.04)}\n@keyframes rpcm-result-arrive{0%,100%{box-shadow:0 5px 16px rgba(181,76,132,.24)}45%{box-shadow:0 0 0 5px rgba(207,112,160,.17),0 7px 21px rgba(181,76,132,.30)}}\n@media(prefers-reduced-motion:reduce){#rpcm-overlay .rpcm-btn.rpcm-result-ready{animation:none}}\n");
     if(document.getElementById('rpcm-74-styles'))return;
     const style=document.createElement('style');style.id='rpcm-74-styles';
-    const scope=':is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-raw-viewer,#rpcm-ai-memory-baseline-dialog)';
+    const scope=':is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-ai-applied-diff,#rpcm-raw-viewer,#rpcm-ai-memory-baseline-dialog)';
     const fold=`:is(#rpcm-modal,[id^="rpcm-"][id$="-backdrop"],#rpcm-raw-viewer,#rpcm-ai-memory-baseline-dialog,[id^="wish-rpcore-refiner"]) :where(details:not([class]):not([style*="border"]):not(.rpcm-story-paste *),details.rpcm-audit-kept,details.rpcm-audit-refiners,details.rpcm-section-details,details.rpcm-pending-details,details.rpcm-lore-copy-detail,details.rpcm-ltm-memory-body,details.rpcm-ltm-original,details.rpcm-profile-more,details.rpcm-person-import-selection,details.rpcm-extra-picker-preview,details.rr-settings-reference)`;
     style.textContent=`
       ${scope}{color:var(--wish-fg)!important;font-family:'Pretendard',-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo',sans-serif}
@@ -39132,7 +39887,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
   }
 
   function compressionStyles(){if(document.getElementById('rpcm-compression-style'))return;const node=document.createElement('style');node.id='rpcm-compression-style';node.textContent="#rpcm-modal #rpcm-section-compression{display:none;min-width:0}\n#rpcm-modal .rpcm-workspace[data-view=\"compression\"] #rpcm-section-compression{display:grid;gap:16px}\nhtml.rpcm-mobile-layout #rpcm-modal #rpcm-section-compression.rpcm-mobile-section-active{display:grid}\n#rpcm-modal .rpcm-compression .rpcm-tool-card{width:100%;box-sizing:border-box}\n#rpcm-modal .rpcm-compression .rpcm-tool-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}\n#rpcm-modal .rpcm-compression .rpcm-tool-actions details{padding:8px}\n#rpcm-modal .rpcm-context-refresh-shortcut{margin:0 0 10px;min-width:0}\n#rpcm-modal .rpcm-recheck-report{margin-bottom:18px;padding:14px 16px;border-radius:16px;background:var(--wish-card);color:var(--wish-fg);border:1px solid var(--wish-line)}\n#rpcm-modal .rpcm-recheck-report summary{cursor:pointer;font-weight:500;display:flex;gap:12px;flex-wrap:wrap}\n#rpcm-modal .rpcm-recheck-report summary small{margin-left:auto}\n#rpcm-modal .rpcm-recheck-report article{padding:12px 0;border-top:1px solid var(--wish-line)}\n#rpcm-modal .rpcm-recheck-report article header{display:flex;gap:12px;justify-content:space-between}\n#rpcm-modal .rpcm-recheck-report p{line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}\n#rpcm-modal .rpcm-recheck-empty{font-size:12px;color:var(--wish-muted);margin:0 0 16px}\n#rpcm-compression-backdrop{position:fixed;inset:0;z-index:2147483646;background:#0008;display:grid;place-items:center;padding:16px;box-sizing:border-box;color:var(--wish-fg)}\n#rpcm-compression-backdrop>section{width:min(1180px,100%);max-height:92dvh;display:flex;flex-direction:column;overflow:hidden;border-radius:20px;background:var(--wish-card);box-sizing:border-box}\n#rpcm-compression-backdrop header,#rpcm-compression-backdrop footer{display:flex;gap:12px;justify-content:space-between;align-items:center;padding:18px 22px;border-bottom:1px solid var(--wish-line)}\n#rpcm-compression-backdrop footer{border-bottom:0;border-top:1px solid var(--wish-line);justify-content:flex-end}\n#rpcm-compression-backdrop h2{font-size:20px;font-weight:500;margin:0}\n#rpcm-compression-backdrop h4{font-size:14px;font-weight:500}\n#rpcm-compression-backdrop .rpcm-update-result-body{padding:20px;overflow:auto;min-height:0}\n#rpcm-compression-backdrop textarea{width:100%;height:160px;box-sizing:border-box;padding:14px;margin-top:12px;background:var(--wish-card-2);color:var(--wish-fg);border:1px solid var(--wish-line);border-radius:12px}\n#rpcm-compression-backdrop .rpcm-compression-change{padding:18px 0;border-top:1px solid var(--wish-line)}\n#rpcm-compression-backdrop label{display:flex;gap:10px;align-items:center;flex-wrap:wrap}\n#rpcm-compression-backdrop .rpcm-compression-compare{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}\n#rpcm-compression-backdrop pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;font-size:13px;max-height:360px;overflow:auto;background:var(--wish-card-2);padding:14px;border-radius:12px}\n#rpcm-compression-backdrop .rpcm-btn{padding:10px 16px;border:0;border-radius:12px;background:var(--wish-card-2);color:var(--wish-fg);cursor:pointer}\n#rpcm-compression-backdrop .rpcm-btn.primary{background:var(--wish-accent);color:white}\n#rpcm-compression-backdrop button:disabled{opacity:.45;cursor:default}\n@media(max-width:680px){#rpcm-compression-backdrop{padding:8px}#rpcm-compression-backdrop .rpcm-compression-compare{grid-template-columns:1fr}#rpcm-compression-backdrop footer{flex-wrap:wrap}#rpcm-modal .rpcm-context-refresh-shortcut{flex-wrap:wrap}}\n#rpcm-modal .rpcm-workspace[data-view=\"compression\"] .rpcm-work-content>:not(.rpcm-work-subnav):not(.rpcm-view-head):not(#rpcm-section-compression){display:none!important}\n#rpcm-modal .rpcm-workspace[data-view=\"compression\"] #rpcm-section-compression{display:grid!important;gap:16px}\n#rpcm-modal #rpcm-section-compression .rpcm-tool-card{padding:22px;border:1px solid var(--wish-line);background:var(--wish-card);border-radius:16px}\n#rpcm-modal #rpcm-section-compression h3{font-size:20px;font-weight:500;margin:0 0 10px}\n#rpcm-modal #rpcm-section-compression p{line-height:1.8}\n#rpcm-modal #rpcm-section-compression .rpcm-tool-actions{margin-top:20px}\n#rpcm-modal #rpcm-section-compression .rpcm-tool-card h3{color:var(--wish-fg)!important}\n#rpcm-modal #rpcm-section-compression .rpcm-tool-card p{color:var(--wish-fg-2)!important;font-size:14px}\n#rpcm-modal #rpcm-section-compression .rpcm-tool-card small{color:var(--wish-muted)!important;line-height:1.7}\n#rpcm-compression-backdrop .rpcm-btn.primary{color:var(--wish-accent-ink)}\n#rpcm-modal #rpcm-section-compression .rpcm-update-more,#rpcm-modal #rpcm-section-compression .rpcm-update-more[open]{position:relative;display:block;flex:0 0 auto!important;width:auto!important;min-width:85px;max-width:none;margin:0!important;padding:0!important;border:0!important;outline:0!important;box-shadow:none!important;background:transparent!important;overflow:visible!important}\n#rpcm-modal #rpcm-section-compression .rpcm-update-more>summary,#rpcm-modal #rpcm-section-compression .rpcm-update-more[open]>summary{display:flex!important;align-items:center;justify-content:center!important;box-sizing:border-box;width:auto!important;min-height:38px;padding:8px 12px!important;border:0!important;border-radius:11px;background:var(--wish-hi)!important;color:var(--wish-fg-2)!important;font-size:13px;font-weight:500;outline:0!important;box-shadow:none!important;white-space:nowrap;cursor:pointer}\n#rpcm-modal #rpcm-section-compression .rpcm-update-more>summary:focus-visible{box-shadow:0 0 0 2px var(--wish-accent-line)!important}\n#rpcm-modal #rpcm-section-compression .rpcm-update-more[open]>summary{color:var(--wish-accent-strong)!important;background:var(--wish-accent-soft)!important}\n#rpcm-modal #rpcm-section-compression .rpcm-update-more>.rpcm-update-more-actions{position:fixed!important;visibility:hidden;z-index:2147483646;display:grid!important;grid-template-columns:minmax(0,1fr);justify-content:stretch;gap:3px!important;width:max-content;min-width:174px;max-width:calc(100vw - 16px);max-height:min(420px,70vh);box-sizing:border-box;margin:0!important;padding:6px!important;border:1px solid var(--wish-line)!important;border-radius:13px;background:var(--wish-card)!important;box-shadow:var(--wish-lift,0 8px 26px rgba(0,0,0,.18))!important;overflow:auto}\nhtml body #rpcm-overlay #rpcm-modal #rpcm-section-compression .rpcm-update-more-actions>.rpcm-btn{display:flex!important;justify-content:flex-start;align-items:center;width:100%;min-height:36px;padding:9px 11px!important;margin:0!important;border:0!important;outline:0!important;border-radius:8px;background:transparent!important;color:var(--wish-fg)!important;box-shadow:none!important;font-size:13px;font-weight:400;white-space:normal;text-align:left}\nhtml body #rpcm-overlay #rpcm-modal #rpcm-section-compression .rpcm-update-more-actions>.rpcm-btn:hover,html body #rpcm-overlay #rpcm-modal #rpcm-section-compression .rpcm-update-more-actions>.rpcm-btn:focus-visible{background:var(--wish-accent-soft)!important;color:var(--wish-accent-strong)!important}\nhtml body #rpcm-overlay #rpcm-modal #rpcm-section-compression .rpcm-update-more-actions>[hidden]{display:none!important}\n\n#rpcm-modal #rpcm-section-compression .rpcm-tool-actions>.rpcm-compression-more{padding:0!important;align-self:center}\n#rpcm-modal #rpcm-section-compression .rpcm-compression-more>summary{gap:8px;list-style:none;user-select:none;-webkit-user-select:none}\n#rpcm-modal #rpcm-section-compression .rpcm-compression-more>summary::-webkit-details-marker{display:none}\n#rpcm-modal #rpcm-section-compression .rpcm-compression-more>summary::after{content:'';display:block;width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);margin-top:-3px}\n#rpcm-modal #rpcm-section-compression .rpcm-compression-more[open]>summary::after{transform:rotate(225deg);margin-top:3px}\n#rpcm-modal #rpcm-section-compression .rpcm-tool-actions>.rpcm-btn{min-height:38px;box-sizing:border-box}\n#rpcm-modal #rpcm-section-compression .rpcm-compression-help{margin:20px 0 0;padding:16px 18px;border-radius:12px;background:var(--wish-hi);border:0;color:var(--wish-fg);box-sizing:border-box}\n#rpcm-modal #rpcm-section-compression .rpcm-compression-help strong{font-size:13px;font-weight:500;color:var(--wish-fg)}\n#rpcm-modal #rpcm-section-compression .rpcm-compression-help p{font-size:13px!important;margin:6px 0 9px;color:var(--wish-fg-2)!important;line-height:1.7}\n#rpcm-modal #rpcm-section-compression .rpcm-compression-help small{display:block;font-size:12px}\n\n#rpcm-compression-backdrop{font-family:-apple-system,BlinkMacSystemFont,\"Apple SD Gothic Neo\",\"Noto Sans KR\",sans-serif;font-size:14px}\n#rpcm-compression-backdrop header p{font-size:13px;line-height:1.6;margin:6px 0 0;color:var(--wish-muted)}\n#rpcm-compression-backdrop footer{gap:16px}\n#rpcm-compression-backdrop footer>div{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}\n#rpcm-compression-backdrop [data-selection-summary]{margin:0 auto 0 0;font-size:13px;color:var(--wish-fg-2)}\n#rpcm-compression-backdrop [hidden]{display:none!important}\n#rpcm-compression-backdrop summary{cursor:pointer;user-select:none;-webkit-user-select:none;font-size:13px;line-height:1.6}\n#rpcm-compression-backdrop input[type=checkbox]{accent-color:var(--wish-accent);width:16px;height:16px;flex-shrink:0;margin:0;cursor:pointer}\n#rpcm-compression-backdrop .rpcm-compression-input{border:1px solid var(--wish-line);border-radius:12px;padding:12px 16px}\n#rpcm-compression-backdrop .rpcm-compression-input[open]>summary{margin-bottom:14px}\n#rpcm-compression-backdrop [data-status]{font-size:12px;color:var(--wish-fg-2);line-height:1.6;margin:12px 0}\n#rpcm-compression-backdrop .rpcm-compression-filters{display:flex;gap:8px;flex-wrap:wrap;position:sticky;top:-20px;z-index:2;background:var(--wish-card);padding:14px 0}\n#rpcm-compression-backdrop .rpcm-compression-filters button{display:flex;gap:8px;align-items:center;border:1px solid var(--wish-line);border-radius:12px;padding:9px 14px;background:var(--wish-card);color:var(--wish-fg-2);font:inherit;font-size:13px;cursor:pointer}\n#rpcm-compression-backdrop .rpcm-compression-filters button[aria-pressed=true]{background:var(--wish-accent-soft);color:var(--wish-accent-strong);border-color:var(--wish-accent-line)}\n#rpcm-compression-backdrop .rpcm-compression-filters span{font-size:11px;color:inherit}\n#rpcm-compression-backdrop .rpcm-compression-review-help{font-size:12px;color:var(--wish-muted);margin:0 0 16px;line-height:1.6}\n#rpcm-compression-backdrop .rpcm-compression-common-reason{background:var(--wish-hi);border-radius:12px;padding:12px 16px;margin-bottom:12px;font-size:12px;color:var(--wish-fg-2);line-height:1.7}\n#rpcm-compression-backdrop .rpcm-compression-common-reason p{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0}\n#rpcm-compression-backdrop .rpcm-compression-group{margin-top:24px}\n#rpcm-compression-backdrop .rpcm-compression-group-heading{display:flex;gap:12px;align-items:center;justify-content:space-between;margin-bottom:12px}\n#rpcm-compression-backdrop .rpcm-compression-group-heading h3{margin:0;font-size:17px;font-weight:600;color:var(--wish-fg)}\n#rpcm-compression-backdrop .rpcm-compression-group-heading h3 span{font-size:12px;font-weight:400;color:var(--wish-muted);margin-left:8px}\n#rpcm-compression-backdrop .rpcm-compression-group-heading label{font-size:12px;color:var(--wish-muted)}\n#rpcm-compression-backdrop .rpcm-compression-change{border:1px solid var(--wish-line);border-radius:16px;padding:18px 20px;margin:0 0 12px;background:var(--wish-card)}\n#rpcm-compression-backdrop .rpcm-compression-card-heading{display:flex;gap:12px;align-items:center;justify-content:space-between}\n#rpcm-compression-backdrop .rpcm-compression-card-heading label{min-width:0;flex-wrap:nowrap;font-size:15px;line-height:1.5}\n#rpcm-compression-backdrop .rpcm-compression-card-heading strong{font-weight:600;overflow-wrap:anywhere}\n#rpcm-compression-backdrop .rpcm-compression-action{flex-shrink:0;font-size:11px;border-radius:20px;padding:5px 10px;background:var(--wish-accent-soft);color:var(--wish-accent-strong)}\n#rpcm-compression-backdrop .rpcm-compression-context{font-size:12px;color:var(--wish-muted);line-height:1.6;margin:7px 0 16px;overflow-wrap:anywhere}\n#rpcm-compression-backdrop .rpcm-compression-plan{display:flex;gap:8px 18px;justify-content:space-between;flex-wrap:wrap;font-size:13px;line-height:1.6}\n#rpcm-compression-backdrop .rpcm-compression-plan strong{font-weight:500}\n#rpcm-compression-backdrop .rpcm-compression-plan>span{font-size:12px;color:var(--wish-muted)}\n#rpcm-compression-backdrop .rpcm-compression-reason{display:grid;grid-template-columns:82px minmax(0,1fr);gap:3px 12px;font-size:12px;line-height:1.7;margin-top:10px;color:var(--wish-fg-2)}\n#rpcm-compression-backdrop .rpcm-compression-reason>span{color:var(--wish-muted)}\n#rpcm-compression-backdrop .rpcm-compression-reason p{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}\n#rpcm-compression-backdrop .rpcm-compression-reason details{grid-column:2}\n#rpcm-compression-backdrop .rpcm-compression-reason details p{margin:8px 0}\n#rpcm-compression-backdrop .rpcm-compression-excerpt{background:var(--wish-hi);border-radius:10px;padding:12px 14px;font-size:13px;line-height:1.7;margin:14px 0 0;color:var(--wish-fg-2);overflow-wrap:anywhere}\n#rpcm-compression-backdrop .rpcm-compression-excerpt span{display:block;color:var(--wish-muted);font-size:11px;margin-bottom:4px}\n#rpcm-compression-backdrop .rpcm-compression-full-diff{border-top:1px solid var(--wish-line);margin-top:14px;padding-top:12px}\n#rpcm-compression-backdrop .rpcm-compression-full-diff>summary{color:var(--wish-accent-strong);font-size:12px}\n#rpcm-compression-backdrop .rpcm-compression-field{margin-top:18px}\n#rpcm-compression-backdrop .rpcm-compression-field h4{font-size:13px;font-weight:500;margin:0 0 10px;display:flex;gap:12px;align-items:center}\n#rpcm-compression-backdrop .rpcm-compression-field h4 span{font-size:11px;color:var(--wish-muted);font-weight:400}\n#rpcm-compression-backdrop .rpcm-compression-compare h5{font-size:12px;font-weight:500;margin:0 0 6px;color:var(--wish-muted)}\n#rpcm-compression-backdrop pre{margin:0;font-family:inherit;background:var(--wish-hi);color:var(--wish-fg-2);line-height:1.8}\n#rpcm-compression-backdrop mark{color:inherit;border-radius:3px;background:transparent}\n#rpcm-compression-backdrop mark.rpcm-compression-removed{background:var(--wish-accent-soft);text-decoration:line-through;text-decoration-color:var(--wish-muted)}\n#rpcm-compression-backdrop mark.rpcm-compression-added{background:var(--wish-accent-soft);box-shadow:inset 0 -2px var(--wish-accent-line)}\n#rpcm-compression-backdrop button:focus-visible,#rpcm-compression-backdrop summary:focus-visible{outline:2px solid var(--wish-accent-line);outline-offset:3px}\n@media(max-width:680px){#rpcm-compression-backdrop>section{max-height:95dvh}#rpcm-compression-backdrop header,#rpcm-compression-backdrop footer{padding:14px}#rpcm-compression-backdrop h2{font-size:18px}#rpcm-compression-backdrop .rpcm-update-result-body{padding:14px}#rpcm-compression-backdrop .rpcm-compression-filters{top:-14px;padding:10px 0;gap:6px}#rpcm-compression-backdrop .rpcm-compression-filters button{padding:8px 10px;font-size:12px}#rpcm-compression-backdrop .rpcm-compression-group-heading{align-items:flex-start;flex-wrap:wrap}#rpcm-compression-backdrop .rpcm-compression-change{padding:16px 14px}#rpcm-compression-backdrop .rpcm-compression-reason{grid-template-columns:1fr}#rpcm-compression-backdrop .rpcm-compression-reason details{grid-column:1}#rpcm-compression-backdrop footer{display:block}#rpcm-compression-backdrop [data-selection-summary]{margin-bottom:12px}#rpcm-compression-backdrop footer>div{justify-content:space-between}}\n";document.head.appendChild(node);}
-  const RPCM_UI40_CSS = "/* UI from the later layout, using only the existing 38/39 actions and data. */\n#rpcm-modal #rpcm-section-overview{gap:16px!important}\n#rpcm-modal .rpcm-home-group{padding:16px!important;border:1px solid var(--wish-line)!important;border-radius:14px;background:var(--wish-card)!important;display:flex;flex-direction:column;gap:14px;min-width:0}\n#rpcm-modal .rpcm-home-group>h3{margin:0;font-size:14px;color:var(--wish-fg)}\n#rpcm-modal .rpcm-home-group>*{margin:0!important}\n#rpcm-modal .rpcm-home-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:16px;align-items:start}\n#rpcm-modal .rpcm-home-pair .rpcm-overview{grid-template-columns:minmax(0,1fr)!important;gap:10px!important}\n#rpcm-modal .rpcm-home-pair .rpcm-overview-card{padding:12px!important;min-height:0!important}\n#rpcm-modal .rpcm-home-memory>header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}\n#rpcm-modal .rpcm-home-memory h3{font-size:16px!important;margin:0!important}\n#rpcm-modal .rpcm-home-memory>p{padding:10px 12px!important;border-left:3px solid var(--wish-accent-line);border-radius:10px;background:var(--wish-card-2);font-size:12px;line-height:1.7}\n#rpcm-modal .rpcm-home-memory .rpcm-ai-overview-grid{display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:10px!important}\n#rpcm-modal .rpcm-home-memory .rpcm-ai-area-toggle{padding:14px!important;border-radius:12px!important;min-width:0;text-align:left!important;line-height:1.6}\n#rpcm-modal .rpcm-home-memory .rpcm-ai-area-toggle[aria-pressed=true]{border-color:var(--wish-accent-line)!important;background:var(--wish-accent-soft)!important}\n#rpcm-modal .rpcm-home-group .rpcm-update-overview{border:0!important;padding:0!important;background:transparent!important}\n#rpcm-modal .rpcm-home-group[data-home-group=review]{font-size:12px}\n#rpcm-modal .rpcm-ui-work-guide{padding:18px;border:1px solid var(--wish-line);border-radius:14px;background:var(--wish-card);margin-bottom:16px;min-width:0}\n#rpcm-modal .rpcm-ui-work-guide h3{font-size:16px!important;margin:0 0 8px!important}\n#rpcm-modal .rpcm-ui-work-guide p,#rpcm-modal .rpcm-ui-work-guide>small{font-size:12px;color:var(--wish-fg-2);line-height:1.7}\n#rpcm-modal .rpcm-ui-work-guide-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:14px 0}\n#rpcm-modal .rpcm-ui-work-guide article{padding:14px;border:1px solid var(--wish-line);border-radius:12px;min-width:0}\n#rpcm-modal .rpcm-ui-work-guide article>strong{font-size:13px}\n#rpcm-modal .rpcm-ui-work-guide dl{margin:8px 0 0;display:grid;gap:10px}\n#rpcm-modal .rpcm-ui-work-guide dl>div{padding-top:8px;border-top:1px solid var(--wish-line-2)}\n#rpcm-modal .rpcm-ui-work-guide dt{display:inline-flex;padding:4px 7px;border-radius:6px;background:var(--wish-accent-soft);font-size:10px;color:var(--wish-fg-2)}\n#rpcm-modal .rpcm-ui-work-guide dd{margin:5px 0 0;font-size:12px;overflow-wrap:anywhere}\n#rpcm-update-dialog-backdrop .rpcm-save-completion{padding:16px 18px;margin:8px 0;border:1px solid var(--wish-success)!important;border-left:5px solid var(--wish-success)!important;border-radius:12px;background:color-mix(in srgb,var(--wish-success) 12%,var(--wish-card))!important}\n#rpcm-update-dialog-backdrop .rpcm-save-completion-title{display:flex;align-items:center;gap:10px;color:var(--wish-success)!important}\n#rpcm-update-dialog-backdrop .rpcm-save-completion-title strong{font-size:18px!important;font-weight:700!important;line-height:1.4;color:var(--wish-success)!important;-webkit-text-fill-color:var(--wish-success)!important}\n#rpcm-update-dialog-backdrop .rpcm-save-completion-title svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;flex:none}\n#rpcm-update-dialog-backdrop .rpcm-save-completion-details{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}\n#rpcm-update-dialog-backdrop .rpcm-save-completion-details>span{padding:5px 9px;border:1px solid var(--wish-line);border-radius:8px;background:var(--wish-card);color:var(--wish-fg-2);font-size:13px;line-height:1.5;overflow-wrap:anywhere}\n#rpcm-update-dialog-backdrop .rpcm-save-completion-details>.is-warning{color:var(--wish-warning)!important;border-color:var(--wish-warning)!important}\n#rpcm-update-dialog-backdrop .rpcm-save-completion-details>.is-verified{color:var(--wish-success)!important}\n#rpcm-modal .rpcm-save-status.saved{display:inline-flex;align-items:center;padding:5px 9px;border:1px solid var(--wish-success);border-radius:8px;background:color-mix(in srgb,var(--wish-success) 12%,var(--wish-card));color:var(--wish-success)!important;font-size:12px!important;font-weight:600;line-height:1.4}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-workspace{display:flex!important;flex-direction:column!important;min-height:0!important}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-side-surface{display:block!important;flex:none!important;height:auto!important;min-height:0!important;width:100%!important;border:0!important;padding:0!important;overflow:visible!important}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-work-nav{display:grid!important;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px!important;padding:8px 4px!important;width:100%!important;box-sizing:border-box;overflow:visible!important;border-bottom:1px solid var(--wish-line)}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-work-nav button{display:flex!important;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-width:0!important;min-height:50px!important;padding:4px 0!important;border-radius:9px;font-size:10px!important}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-work-nav button svg{width:18px;height:18px}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-work-nav button.is-active{color:var(--wish-accent)!important;background:var(--wish-accent-soft)!important}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-work-nav .rpcm-nav-indicator{display:none!important}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-work-content{display:block!important;flex:1;min-height:0!important;overflow-y:auto!important}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-home-pair{grid-template-columns:minmax(0,1fr)}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-home-pair .rpcm-home-memory{order:-1}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-ui-work-guide-grid{grid-template-columns:minmax(0,1fr)}\n\n/* Work-status cards only: the surrounding UI remains the attached version. */\nhtml body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0 0}\nhtml body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide article{box-sizing:border-box;min-width:0;padding:16px 14px;border:1px solid var(--wish-line);border-radius:12px;background:var(--wish-card)}\nhtml body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide article>strong{display:block;font-size:14px;line-height:22px;overflow-wrap:anywhere}\nhtml body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide dl{display:grid;gap:0;margin:12px 0 0}\nhtml body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide dl>div{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;min-height:44px;padding:8px 0;border-top:1px solid var(--wish-line-2);box-sizing:border-box}\nhtml body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide dt{flex:0 0 auto;max-width:50%;margin:0;padding:4px 7px;border-radius:6px;background:var(--wish-accent-soft);font-size:11px;line-height:18px;color:var(--wish-fg-2)}\nhtml body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide dd{flex:0 1 auto;min-width:0;margin:0;font-size:13px;line-height:20px;text-align:right;overflow-wrap:anywhere;color:var(--wish-fg)}\nhtml body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide dl>div:last-child dd{font-weight:600;color:var(--wish-accent-strong,var(--wish-accent))}\nhtml body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide article[data-work-status-work-status]{background:var(--wish-accent-soft)}\n@media(max-width:1000px){html body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}\n@media(max-width:600px){html body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide-grid{grid-template-columns:minmax(0,1fr)}}\n";
+  const RPCM_UI40_CSS = "/* UI from the later layout, using only the existing 38/39 actions and data. */\n#rpcm-modal #rpcm-section-overview>*+*{margin-top:16px!important}\n#rpcm-modal .rpcm-home-group{padding:16px!important;border:1px solid var(--wish-line)!important;border-radius:14px;background:var(--wish-card)!important;display:flex;flex-direction:column;gap:14px;min-width:0}\n#rpcm-modal .rpcm-home-group>h3{margin:0;font-size:14px;color:var(--wish-fg)}\n#rpcm-modal .rpcm-home-group>*{margin:0!important}\n#rpcm-modal .rpcm-home-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:16px;align-items:start}\n#rpcm-modal .rpcm-home-pair .rpcm-overview{grid-template-columns:minmax(0,1fr)!important;gap:10px!important}\n#rpcm-modal .rpcm-home-pair .rpcm-overview-card{padding:12px!important;min-height:0!important}\n#rpcm-modal .rpcm-home-memory>header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}\n#rpcm-modal .rpcm-home-memory h3{font-size:16px!important;margin:0!important}\n#rpcm-modal .rpcm-home-memory>p{padding:10px 12px!important;border-left:3px solid var(--wish-accent-line);border-radius:10px;background:var(--wish-card-2);font-size:12px;line-height:1.7}\n#rpcm-modal .rpcm-home-memory .rpcm-ai-overview-grid{display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:10px!important}\n#rpcm-modal .rpcm-home-memory .rpcm-ai-area-toggle{padding:14px!important;border-radius:12px!important;min-width:0;text-align:left!important;line-height:1.6}\n#rpcm-modal .rpcm-home-memory .rpcm-ai-area-toggle[aria-pressed=true]{border-color:var(--wish-accent-line)!important;background:var(--wish-accent-soft)!important}\n#rpcm-modal .rpcm-home-group .rpcm-update-overview{border:0!important;padding:0!important;background:transparent!important}\n#rpcm-modal .rpcm-home-group[data-home-group=review]{font-size:12px}\n#rpcm-modal .rpcm-ui-work-guide{padding:18px;border:1px solid var(--wish-line);border-radius:14px;background:var(--wish-card);margin-bottom:16px;min-width:0}\n#rpcm-modal .rpcm-ui-work-guide h3{font-size:16px!important;margin:0 0 8px!important}\n#rpcm-modal .rpcm-ui-work-guide p,#rpcm-modal .rpcm-ui-work-guide>small{font-size:12px;color:var(--wish-fg-2);line-height:1.7}\n#rpcm-modal .rpcm-ui-work-guide-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:14px 0}\n#rpcm-modal .rpcm-ui-work-guide article{padding:14px;border:1px solid var(--wish-line);border-radius:12px;min-width:0}\n#rpcm-modal .rpcm-ui-work-guide article>strong{font-size:13px}\n#rpcm-modal .rpcm-ui-work-guide dl{margin:8px 0 0;display:grid;gap:10px}\n#rpcm-modal .rpcm-ui-work-guide dl>div{padding-top:8px;border-top:1px solid var(--wish-line-2)}\n#rpcm-modal .rpcm-ui-work-guide dt{display:inline-flex;padding:4px 7px;border-radius:6px;background:var(--wish-accent-soft);font-size:10px;color:var(--wish-fg-2)}\n#rpcm-modal .rpcm-ui-work-guide dd{margin:5px 0 0;font-size:12px;overflow-wrap:anywhere}\n#rpcm-update-dialog-backdrop .rpcm-save-completion{padding:16px 18px;margin:8px 0;border:1px solid var(--wish-success)!important;border-left:5px solid var(--wish-success)!important;border-radius:12px;background:color-mix(in srgb,var(--wish-success) 12%,var(--wish-card))!important}\n#rpcm-update-dialog-backdrop .rpcm-save-completion-title{display:flex;align-items:center;gap:10px;color:var(--wish-success)!important}\n#rpcm-update-dialog-backdrop .rpcm-save-completion-title strong{font-size:18px!important;font-weight:700!important;line-height:1.4;color:var(--wish-success)!important;-webkit-text-fill-color:var(--wish-success)!important}\n#rpcm-update-dialog-backdrop .rpcm-save-completion-title svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;flex:none}\n#rpcm-update-dialog-backdrop .rpcm-save-completion-details{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}\n#rpcm-update-dialog-backdrop .rpcm-save-completion-details>span{padding:5px 9px;border:1px solid var(--wish-line);border-radius:8px;background:var(--wish-card);color:var(--wish-fg-2);font-size:13px;line-height:1.5;overflow-wrap:anywhere}\n#rpcm-update-dialog-backdrop .rpcm-save-completion-details>.is-warning{color:var(--wish-warning)!important;border-color:var(--wish-warning)!important}\n#rpcm-update-dialog-backdrop .rpcm-save-completion-details>.is-verified{color:var(--wish-success)!important}\n#rpcm-modal .rpcm-save-status.saved{display:inline-flex;align-items:center;padding:5px 9px;border:1px solid var(--wish-success);border-radius:8px;background:color-mix(in srgb,var(--wish-success) 12%,var(--wish-card));color:var(--wish-success)!important;font-size:12px!important;font-weight:600;line-height:1.4}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-workspace{display:flex!important;flex-direction:column!important;min-height:0!important}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-side-surface{display:block!important;flex:none!important;height:auto!important;min-height:0!important;width:100%!important;border:0!important;padding:0!important;overflow:visible!important}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-work-nav{display:grid!important;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px!important;padding:8px 4px!important;width:100%!important;box-sizing:border-box;overflow:visible!important;border-bottom:1px solid var(--wish-line)}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-work-nav button{display:flex!important;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-width:0!important;min-height:50px!important;padding:4px 0!important;border-radius:9px;font-size:10px!important}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-work-nav button svg{width:18px;height:18px}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-work-nav button.is-active{color:var(--wish-accent)!important;background:var(--wish-accent-soft)!important}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-work-nav .rpcm-nav-indicator{display:none!important}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-work-content{display:block!important;flex:1;min-height:0!important;overflow-y:auto!important}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-home-pair{grid-template-columns:minmax(0,1fr)}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-home-pair .rpcm-home-memory{order:-1}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-ui-work-guide-grid{grid-template-columns:minmax(0,1fr)}\n\n/* Work-status cards only: the surrounding UI remains the attached version. */\nhtml body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0 0}\nhtml body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide article{box-sizing:border-box;min-width:0;padding:16px 14px;border:1px solid var(--wish-line);border-radius:12px;background:var(--wish-card)}\nhtml body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide article>strong{display:block;font-size:14px;line-height:22px;overflow-wrap:anywhere}\nhtml body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide dl{display:grid;gap:0;margin:12px 0 0}\nhtml body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide dl>div{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;min-height:44px;padding:8px 0;border-top:1px solid var(--wish-line-2);box-sizing:border-box}\nhtml body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide dt{flex:0 0 auto;max-width:50%;margin:0;padding:4px 7px;border-radius:6px;background:var(--wish-accent-soft);font-size:11px;line-height:18px;color:var(--wish-fg-2)}\nhtml body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide dd{flex:0 1 auto;min-width:0;margin:0;font-size:13px;line-height:20px;text-align:right;overflow-wrap:anywhere;color:var(--wish-fg)}\nhtml body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide dl>div:last-child dd{font-weight:600;color:var(--wish-accent-strong,var(--wish-accent))}\nhtml body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide article[data-work-status-work-status]{background:var(--wish-accent-soft)}\n@media(max-width:1000px){html body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}\n@media(max-width:600px){html body #rpcm-overlay #rpcm-modal .rpcm-ui-work-guide-grid{grid-template-columns:minmax(0,1fr)}}\n/* 화면 크기에 맞춘 배치 */\nhtml:not(.rpcm-mobile-layout) #rpcm-modal .rpcm-side-surface{scrollbar-width:thin;scrollbar-color:var(--wish-line) transparent}\nhtml.rpcm-mobile-layout #rpcm-modal #rpcm-section-tools>*{min-width:0}\n@media(max-width:374px){html.rpcm-mobile-layout #rpcm-modal .rpcm-ai-memory-row{grid-template-columns:minmax(0,1fr) auto}}\n/* iOS는 16px보다 작은 입력칸을 누르면 화면을 확대한다. 창마다 다른 !important 크기를 이기려고 :not(#…)으로 우선순위만 높인다. */\nhtml.rpcm-mobile-layout :is([id^=rpcm-],[id^=wish-rpcore-]) :is(textarea,select,input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=button],[type=file])):not(#rpcm-a#rpcm-b#rpcm-c){font-size:16px!important}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-section-title+.rpcm-section-details{margin-top:6px}\n#rpcm-modal #rpcm-section-ai .rpcm-ai-assistant-intro>.rpcm-ai-chip{flex:0 0 auto}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-header-menu-list{width:min(286px,calc(100vw - 66px))!important}\nhtml.rpcm-mobile-layout #rpcm-person-core .m3-sechead .m3-actions{justify-content:flex-start}\nhtml.rpcm-mobile-layout #rpcm-modal :is(.rpcm-work-nav button,.rpcm-work-nav button>span,.rpcm-header-menu-group,#rpcm-notice-badge,.rpcm-core-help,.rpcm-ai-bundle-ring>i,.rpcm-auto-badge,.rpcm-auto-active-meta>span,.rpcm-update-overview-row>*,.rpcm-item-format-guide>*,.m3-me,.m3-kind,.rpcm-new-badge,.rpcm-person-record>summary>em,#rpcm-auto-start-status,.rpcm-pref-scope){font-size:11px!important}\nhtml.rpcm-mobile-layout :is(.rpcm-unified-api-dialog :is(.rpcm-ai-field>span,.rpcm-ai-help,small,.rpcm-api-usage-row>*,.rpcm-api-usage-total>span,.rpcm-api-usage-details>summary,.rpcm-api-usage-empty),#rpcm-preview-backdrop :is(.rpcm-preview-index,.rpcm-preview-reason)){font-size:11px!important}\n@media(min-width:481px) and (max-height:500px){\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-header{min-height:0!important;padding-top:4px!important;padding-bottom:4px!important}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-header :is(.rpcm-iconbtn,.rpcm-header-menu>summary){height:36px!important;min-height:36px!important}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-global-status{padding:2px 7px!important}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-global-status>.rpcm-status-idle{padding-top:2px!important;padding-bottom:2px!important}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-pending{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 10px;padding:2px 10px}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-pending :is(.rpcm-pending-controls,.rpcm-pending-actions){flex:0 0 auto;flex-wrap:nowrap;gap:6px}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-pending-overview{flex:0 0 auto}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-pending .rpcm-btn{min-height:32px!important;padding:4px 9px!important}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-work-nav{padding:2px 4px!important}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-work-nav button{min-height:36px!important}\nhtml.rpcm-mobile-layout #rpcm-modal .rpcm-footer{padding-top:4px!important;padding-bottom:calc(4px + env(safe-area-inset-bottom,0px))!important}\n}\n";
 
   function rpcmUiSavedBanner(status,checkpoint,carrier) {
     const waiting=/실패|대기/.test(carrier),empty=/주입 없음|다음 주입/.test(carrier);
@@ -39585,7 +40340,8 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       const scrollers = keyed('#rpcm-modal :is(textarea,.rpcm-read-preview,.rpcm-item-read-preview,.rpcm-inline-story-list,.rpcm-person-profiles)');
       snapshot.scrolls.forEach(([top, left], key) => { const node = scrollers.get(key); if (node) { node.scrollTop = top; node.scrollLeft = left; } });
       const focus = keyed('#rpcm-modal :is(input,textarea,select,button,summary)').get(snapshot.focusKey);
-      if (focus && isElementVisible(focus)) {
+      // 다시 그린 직후 다른 입력 칸을 골랐으면(새 카드의 이름 칸 등) 그대로 둔다.
+      if (focus && isElementVisible(focus) && !(overlay.contains(document.activeElement) && document.activeElement.matches('input,textarea,select'))) {
         try { focus.focus({ preventScroll:true }); } catch (_) { focus.focus(); }
         if (snapshot.selection && typeof focus.setSelectionRange === 'function') { try { focus.setSelectionRange(...snapshot.selection); } catch (_) {} }
       }
@@ -39755,10 +40511,10 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       #rpcm-modal .rpcm-ai-memory-row input[type=number]{width:62px;min-height:30px;padding:4px;background:var(--wish-card-2);border:1px solid var(--wish-line);border-radius:7px;color:var(--wish-fg);text-align:center}
       #rpcm-modal .rpcm-ai-memory-row>small{grid-column:1/-1;color:var(--wish-muted);overflow-wrap:anywhere}
       #rpcm-modal .rpcm-ai-memory-row>div{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap}
-      #rpcm-ai-memory-backdrop,#rpcm-ai-memory-baseline-dialog{position:fixed;inset:0;z-index:2147483645;display:grid;place-items:center;padding:12px;background:#000a}
-      #rpcm-ai-memory-backdrop .rpcm-update-dialog{width:min(950px,96vw);max-height:94vh;display:flex;flex-direction:column}
-      #rpcm-ai-memory-backdrop .rpcm-update-result-body{overflow:auto}
-      #rpcm-ai-memory-backdrop .rpcm-ai-memory-selection{display:grid;gap:8px;margin:10px 0;color:var(--wish-fg);font-size:12px}
+      #rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff,#rpcm-ai-memory-baseline-dialog{position:fixed;inset:0;z-index:2147483645;display:grid;place-items:center;padding:12px;background:#000a}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-dialog{width:min(950px,96vw);max-height:94vh;display:flex;flex-direction:column}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-result-body{overflow:auto}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-ai-memory-selection{display:grid;gap:8px;margin:10px 0;color:var(--wish-fg);font-size:12px}
       #rpcm-ai-memory-backdrop .rpcm-ai-memory-selection>div{display:grid;gap:5px;max-height:210px;overflow:auto}
       #rpcm-ai-memory-backdrop .rpcm-ai-memory-selection label{display:flex;align-items:center;gap:8px;padding:7px;border:1px solid var(--wish-line);border-radius:7px;background:var(--wish-card-2)}
       #rpcm-ai-memory-backdrop .rpcm-ai-memory-selection label span{flex:1;min-width:0;overflow-wrap:anywhere}
@@ -40192,35 +40948,48 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
         box-shadow:var(--wish-lift)!important;
       }
 
-      #rpcm-ai-memory-backdrop{padding:18px;background:var(--wish-scrim)!important}
-      #rpcm-ai-memory-backdrop .rpcm-update-dialog{height:auto!important;width:min(1040px,96vw);max-height:min(90vh,940px);border:1px solid var(--wish-line);border-radius:16px;box-shadow:var(--wish-shell-shadow);overflow:hidden}
-      #rpcm-ai-memory-backdrop .rpcm-update-dialog>header{align-items:center;padding:20px 24px;flex:none}
-      #rpcm-ai-memory-backdrop .rpcm-ai-review-eyebrow{display:block;margin-bottom:5px;font-size:11px;font-weight:600;letter-spacing:.025em}
-      #rpcm-ai-memory-backdrop .rpcm-update-dialog h2{font-size:19px;font-weight:600}
-      #rpcm-ai-memory-backdrop .rpcm-update-result-body{min-height:0;padding:18px 24px;overflow:auto;background:var(--wish-bg)}
-      #rpcm-ai-memory-backdrop .rpcm-update-result-status{padding:11px 13px;margin:0 0 14px;border:1px solid var(--wish-line);border-radius:9px;background:var(--wish-card);font-size:12px;line-height:1.6}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff){padding:18px;background:var(--wish-scrim)!important}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-dialog{height:auto!important;width:min(1040px,96vw);max-height:min(90vh,940px);border:1px solid var(--wish-line);border-radius:16px;box-shadow:var(--wish-shell-shadow);overflow:hidden}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-dialog>header{align-items:center;padding:20px 24px;flex:none}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-ai-review-eyebrow{display:block;margin-bottom:5px;font-size:11px;font-weight:600;letter-spacing:.025em}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-dialog h2{font-size:19px;font-weight:600}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-result-body{min-height:0;padding:18px 24px;overflow:auto;background:var(--wish-bg)}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-result-status{padding:11px 13px;margin:0 0 14px;border:1px solid var(--wish-line);border-radius:9px;background:var(--wish-card);font-size:12px;line-height:1.6}
       #rpcm-ai-memory-backdrop .rpcm-ai-memory-drift,#rpcm-ai-memory-backdrop .rpcm-ai-memory-invalid{border:2px solid #b7791f;font-weight:600}
-      #rpcm-ai-memory-backdrop .rpcm-ai-memory-selection{gap:14px;margin:0 0 16px;font-size:13px}
-      #rpcm-ai-memory-backdrop .rpcm-ai-review-note{margin:0;font-size:12px}
-      #rpcm-ai-memory-backdrop .rpcm-ai-review-change{overflow:hidden;border:1px solid var(--wish-line);border-radius:11px;background:var(--wish-card)}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-ai-memory-selection{gap:14px;margin:0 0 16px;font-size:13px}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-ai-review-note{margin:0;font-size:12px}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-ai-review-change{overflow:hidden;border:1px solid var(--wish-line);border-radius:11px;background:var(--wish-card)}
       #rpcm-ai-memory-backdrop .rpcm-ai-review-change.is-excluded{opacity:.65}
-      #rpcm-ai-memory-backdrop .rpcm-ai-review-change>header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;background:var(--wish-card)!important}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-ai-review-change>header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;background:var(--wish-card)!important}
       #rpcm-ai-memory-backdrop .rpcm-ai-review-change>header label{display:flex;align-items:center;gap:9px;flex:1;min-width:0;padding:0;border:0;background:transparent}
       #rpcm-ai-memory-backdrop .rpcm-ai-review-change input[type=checkbox]{width:17px;height:17px;flex:none;accent-color:var(--wish-accent)}
-      #rpcm-ai-memory-backdrop .rpcm-ai-review-kind{flex:none;padding:3px 8px;border:1px solid var(--wish-accent-line);border-radius:20px;background:var(--wish-accent-soft);font-size:11px;font-weight:600}
-      #rpcm-ai-memory-backdrop .rpcm-ai-review-compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0}
-      #rpcm-ai-memory-backdrop .rpcm-ai-review-compare>section{min-width:0;padding:14px;background:var(--wish-card)}
-      #rpcm-ai-memory-backdrop .rpcm-ai-review-compare>section+section{border-left:1px solid var(--wish-line);background:var(--wish-card-2)}
-      #rpcm-ai-memory-backdrop .rpcm-ai-review-compare h4{margin:0 0 8px;font-size:11px;font-weight:600}
-      #rpcm-ai-memory-backdrop .rpcm-ai-review-compare pre{margin:0;padding:0;border:0;background:transparent!important;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.8 inherit;line-height:1.8;font-family:inherit;font-size:13px}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-ai-review-kind{flex:none;padding:3px 8px;border:1px solid var(--wish-accent-line);border-radius:20px;background:var(--wish-accent-soft);font-size:11px;font-weight:600}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-ai-review-compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-ai-review-compare>section{min-width:0;padding:14px;background:var(--wish-card)}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-ai-review-compare>section+section{border-left:1px solid var(--wish-line);background:var(--wish-card-2)}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-ai-review-compare h4{margin:0 0 8px;font-size:11px;font-weight:600}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-ai-review-compare pre{margin:0;padding:0;border:0;background:transparent!important;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.8 inherit;line-height:1.8;font-family:inherit;font-size:13px}
       #rpcm-ai-memory-backdrop :is(.rpcm-ai-review-raw,.rpcm-ai-review-diff){margin:12px 0 0;padding:12px 14px;border:1px solid var(--wish-line);border-radius:10px;background:var(--wish-card)}
       #rpcm-ai-memory-backdrop :is(.rpcm-ai-review-raw,.rpcm-ai-review-diff)>summary{cursor:pointer;font-size:12px;font-weight:600}
       #rpcm-ai-memory-backdrop .rpcm-ai-review-raw p{font-size:12px}
       #rpcm-ai-memory-backdrop .rpcm-ai-review-raw textarea{height:260px;min-height:180px;margin:10px 0;font:13px/1.7 inherit;font-family:inherit;font-size:13px;line-height:1.7;resize:vertical}
-      #rpcm-ai-memory-backdrop .rpcm-update-dialog>footer{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 24px;border-top:1px solid var(--wish-line);background:var(--wish-sheet);flex:none}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-dialog>footer{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 24px;border-top:1px solid var(--wish-line);background:var(--wish-sheet);flex:none}
       #rpcm-ai-memory-backdrop .rpcm-update-dialog>footer>div{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-      #rpcm-ai-memory-backdrop .rpcm-btn{min-height:36px;padding:8px 12px;font-size:12px;border:1px solid var(--wish-line);border-radius:8px;cursor:pointer}
-      html body #rpcm-ai-memory-backdrop .rpcm-update-dialog>footer .rpcm-btn.primary{background:var(--wish-accent)!important;color:var(--wish-accent-ink)!important;border-color:var(--wish-accent)!important}
+      :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-btn{min-height:36px;padding:8px 12px;font-size:12px;border:1px solid var(--wish-line);border-radius:8px;cursor:pointer}
+      html body :is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-dialog>footer .rpcm-btn.primary{background:var(--wish-accent)!important;color:var(--wish-accent-ink)!important;border-color:var(--wish-accent)!important}
+      /* id 반복: 공통 잠긴 버튼 규칙(opacity:1!important)보다 우선하게 한다. */
+      #rpcm-ai-memory-backdrop#rpcm-ai-memory-backdrop .rpcm-btn:disabled{opacity:.5!important}
+      #rpcm-ai-applied-diff#rpcm-ai-applied-diff .rpcm-btn:disabled{opacity:.5!important}
+      #rpcm-ai-applied-diff [hidden]{display:none!important}
+      #rpcm-ai-applied-diff [role=dialog]{outline:none}
+      #rpcm-ai-applied-diff .rpcm-ai-review-change>header strong{flex:1;min-width:0;overflow-wrap:anywhere}
+      #rpcm-ai-applied-diff .rpcm-undo-filter{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}
+      #rpcm-ai-applied-diff .rpcm-undo-filter button{min-height:28px;padding:4px 11px;border-radius:20px;cursor:pointer}
+      #rpcm-ai-applied-diff .rpcm-ai-review-compare :is(del,ins){padding:1px 0;border-radius:3px;text-decoration:none;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+      #rpcm-ai-applied-diff .rpcm-ai-review-compare del{background:rgba(204,82,104,.18)}
+      #rpcm-ai-applied-diff .rpcm-ai-review-compare ins{background:rgba(64,150,108,.22)}
+      #rpcm-ai-applied-diff .rpcm-undo-none{color:var(--wish-muted)!important}
+      @media(max-width:680px){#rpcm-ai-applied-diff .rpcm-update-dialog>footer .rpcm-btn{flex:1}}
       #rpcm-ai-draft-popup{position:fixed;right:20px;bottom:24px;z-index:2147483644;box-sizing:border-box;width:min(350px,calc(100vw - 28px));padding:16px;border:1px solid var(--wish-accent-line);border-radius:13px;background:var(--wish-sheet);color:var(--wish-fg);box-shadow:var(--wish-lift);font:13px/1.6 -apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo',sans-serif}
       #rpcm-ai-draft-popup header{display:flex;align-items:center;justify-content:space-between;gap:12px}
       #rpcm-ai-draft-popup header strong{font-size:14px}
@@ -40230,7 +40999,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       #rpcm-ai-draft-popup .rpcm-btn{padding:7px 10px;border:1px solid var(--wish-accent-line);border-radius:8px;background:var(--wish-accent-soft);color:var(--wish-accent-strong);font:inherit;font-size:12px;cursor:pointer}
       #rpcm-ai-draft-popup [data-popup-close]{display:grid;place-items:center;width:28px;height:28px;min-width:28px;padding:0;border:1px solid var(--wish-line);border-radius:8px;background:transparent;color:var(--wish-fg-2);cursor:pointer}
       #rpcm-ai-draft-popup .rpcm-svg{width:16px;height:16px}
-      @media(max-width:680px){#rpcm-ai-memory-backdrop{padding:8px}#rpcm-ai-memory-backdrop .rpcm-update-dialog{width:100%;max-height:94dvh;border-radius:12px}#rpcm-ai-memory-backdrop .rpcm-update-dialog>header{padding:16px}#rpcm-ai-memory-backdrop .rpcm-update-result-body{padding:14px}#rpcm-ai-memory-backdrop .rpcm-ai-review-compare{grid-template-columns:minmax(0,1fr)}#rpcm-ai-memory-backdrop .rpcm-ai-review-compare>section+section{border-left:0;border-top:1px solid var(--wish-line)}#rpcm-ai-memory-backdrop .rpcm-update-dialog>footer{padding:12px;align-items:flex-start;flex-wrap:wrap}#rpcm-ai-memory-backdrop .rpcm-update-dialog>footer>div{flex:1}#rpcm-ai-draft-popup{right:14px;bottom:16px}}
+      @media(max-width:680px){:is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff){padding:8px}:is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-dialog{width:100%;max-height:94dvh;border-radius:12px}:is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-dialog>header{padding:16px}:is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-result-body{padding:14px}:is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-ai-review-compare{grid-template-columns:minmax(0,1fr)}:is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-ai-review-compare>section+section{border-left:0;border-top:1px solid var(--wish-line)}:is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-dialog>footer{padding:12px;align-items:flex-start;flex-wrap:wrap}:is(#rpcm-ai-memory-backdrop,#rpcm-ai-applied-diff) .rpcm-update-dialog>footer>div{flex:1}#rpcm-ai-draft-popup{right:14px;bottom:16px}}
 
       /* Settings lives below the toolbar, so opening it cannot stretch the action row. */
       #rpcm-modal #rpcm-section-item .rpcm-item-view-actions{position:static!important;display:flex;align-items:center!important;justify-content:flex-end;flex-wrap:wrap!important;gap:6px;margin:0 0 10px!important}
@@ -40871,6 +41640,15 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     lore:{label:'자료집',manual:'lore',interval:10},
     timeline:{label:'타임라인',manual:'timeline',interval:10},
   });
+  // 추론 선택 칸 전체: 기억정리 6영역 + 그 밖의 AI 호출 5종. feature=그 칸이 따르는 모델 줄, def=칸을 비웠을 때 실제로 보내는 값(없으면 추론 지정 없음).
+  const AI_EFFORT_AREAS = Object.freeze({
+    ...Object.fromEntries(Object.entries(AI_MEMORY_AREAS).map(([key,area])=>[key,{label:area.label,feature:key==='timeline'?'timeline':'summary'}])),
+    summary:{label:'AI 요약 창',feature:'summary'},
+    context:{label:'AI 맥락 검토',feature:'context',def:'low',help:'높이면 답장 전 대기가 길어질 수 있음'},
+    itemFolder:{label:'중요 물품 폴더 정리',feature:'itemFolder'},
+    utility:{label:'AI 어시스턴트·도구',feature:'utility'},
+    longTerm:{label:'장기기억 정리',feature:'summary',def:'medium'},
+  });
   const aiMemoryRuntime = {busy:false,areas:[],verifyBusy:false,commitBusy:0,roomId:'',lastPoll:new Map(),lastCounts:new Map(),verifyResults:new Map(),polling:new Set()};
   // 같은 방의 AI 기억 작업이 두 탭에서 겹쳐 유료 호출이 두 번 나가지 않게 한다(장기기억 잠금과 같은 행 형식·45초 만료·15초 갱신).
   // shortcut: 읽기와 쓰기 사이에 틈이 있어 완전한 상호 배제는 아니다, 두 탭이 같은 순간에 시작하는 문제가 실제로 보이면 쓴 뒤 다시 읽어 확인한다.
@@ -41024,7 +41802,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       const hasUndo=config.undo.some(entry=>entry.area===area),undo=node.querySelector('[data-ai-memory-undo]');
       if(hasUndo&&!undo){
         const action=document.createElement('button');action.type='button';action.className='rpcm-btn secondary';action.dataset.aiMemoryUndo=area;action.textContent='직전 적용 되돌리기';
-        action.onclick=async()=>{action.disabled=true;try{await aiMemoryUndo(room,area);renderModalIfOpen();notify('AI 적용 내용과 해당 항목 기준점을 함께 되돌렸습니다.','success');}catch(error){notify(`되돌리기 실패: ${error.message}`,'error');}finally{if(action.isConnected)action.disabled=false;}};
+        action.onclick=()=>rpcmAiMemoryAppliedDiff(room,area).catch(error=>notify(`비교 창을 열지 못했습니다: ${error.message}`,'error'));
         node.querySelector('div')?.append(action);
       }else if(!hasUndo&&undo)undo.remove();
     }
@@ -41382,17 +42160,22 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     for(const value of data.new){const label=String(value||'').trim(),name=known.get(label.toLocaleLowerCase());if(name)changed.add(name);else if(label&&!added.includes(label))added.push(label);}
     return {names:changed,newNames:added};
   }
+  // '다시 만들기' 한 번에만 붙는 사용자 지침. 비어 있으면 요청은 '바로 실행'과 같다.
+  function aiMemoryExtraBlock(extra){
+    const text=String(extra||'').trim();
+    return text?`\n\n[사용자 추가 지침]\n아래는 사용자가 적은 사실 보충과 요약 방향입니다. 정해진 출력 형식은 바꾸지 마세요.\n${text}\n[/사용자 추가 지침]`:'';
+  }
   // 1차: 이번 범위 원문과 인물 이름만 보내 변화가 있는 인물을 고른다(카드 본문은 보내지 않는다).
-  async function aiMemoryPersonPreselect(room,fresh,provider,settings,secret,onRetry){if(!manualPersonStableIndex(room))throw new Error('인물 카드 ID가 비었거나 중복되어 골라서 정리를 쓸 수 없습니다. 수동 작업자료의 전면 재구축으로 기존 카드를 정리해 주세요. 비용은 들지 않았습니다.');
+  async function aiMemoryPersonPreselect(room,fresh,provider,settings,secret,onRetry,extra=''){if(!manualPersonStableIndex(room))throw new Error('인물 카드 ID가 비었거나 중복되어 골라서 정리를 쓸 수 없습니다. 수동 작업자료의 전면 재구축으로 기존 카드를 정리해 주세요. 비용은 들지 않았습니다.');
     const names=[...new Set(manualPersonCardIndex(room).map(row=>String(row.person||'').trim()).filter(Boolean))];
     const instruction='당신은 RP Manager의 인물 선별기입니다. [PERSON_NAMES]는 기존 인물 카드가 있는 이름이고 [NEW_RP]는 이번에 새로 쌓인 RP 원문입니다. 이번 RP에서 실제로 행동·발화·인지 변화가 있었던 기존 인물 이름은 changed에, 카드가 아직 없는 새 인물 이름은 new에 담아 JSON 객체 하나로만 출력하세요. 예: {"changed":["이름"],"new":["이름"]}. 이름은 목록 표기를 그대로 쓰고 설명·코드펜스·다른 키는 쓰지 마세요. 변화가 없으면 {"changed":[],"new":[]}.';
-    const prompt=`[PERSON_NAMES]\n${JSON.stringify(names)}\n[/PERSON_NAMES]\n\n[NEW_RP]\n${formatAiDialogueTurns(fresh)}\n[/NEW_RP]`;
-    const result=await callAiSummaryProvider(provider,settings,secret,instruction,prompt,4096,onRetry,{feature:'summary',room,allowEmptyText:false});
+    const prompt=`[PERSON_NAMES]\n${JSON.stringify(names)}\n[/PERSON_NAMES]\n\n[NEW_RP]\n${formatAiDialogueTurns(fresh)}\n[/NEW_RP]${aiMemoryExtraBlock(extra)}`;
+    const result=await callAiSummaryProvider(provider,settings,secret,instruction,prompt,4096,onRetry,{feature:'summary',room,allowEmptyText:false,effort:aiMemoryEffort(['personInfo'],settings)});
     if(AI_OUTPUT_TRUNCATED_RE.test(String(result.finishReason||'')))throw new Error('인물 선별 응답이 출력 한도에서 끊겼습니다(형식 오류로 처리). 2차 호출은 하지 않았습니다.');
     return aiPersonSelectionParse(result.text,names);
   }
   // 넘침 오류·알림 카드의 '인물 골라서 정리' 승인 창. 취소하면 아무것도 바뀌지 않고 비용도 없다.
-  function openAiMemoryPersonSelectDialog(room,message){
+  function openAiMemoryPersonSelectDialog(room,message,options={}){
     document.querySelector('#rpcm-person-select-dialog')?.remove();
     const match=String(message||'').match(/이번 범위 (\d+)턴 · 약 ([\d,]+)자/),scope=match?`범위 ${match[1]}턴, 약 ${match[2]}자. `:'';
     const backdrop=document.createElement('div');backdrop.id='rpcm-person-select-dialog';
@@ -41406,7 +42189,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       close();
       if(state.currentRoom!==room)return;
       notify('인물 선별을 시작합니다. API를 기본 2번, 출력이 끊기면 최대 6번 호출합니다.','info');
-      try{await aiMemoryGenerateSplit(room,'personInfo',{force:true,personSelect:true});}
+      try{await aiMemoryGenerateSplit(room,'personInfo',{force:true,personSelect:true,...options});}
       catch(error){notify(`AI 기억정리 실패: ${error.message}`,'error',6500);}
     };
     document.body.appendChild(backdrop);
@@ -41857,7 +42640,13 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     const startingDrafts=Object.fromEntries([...new Set([area,options.pairArea].filter(key=>AI_MEMORY_AREAS[key]))].map(key=>[key,JSON.stringify(aiMemoryConfig(room).areas[key].draft||null)]));
     const settings=aiFeatureSettings(loadAiSummarySettings(),area==='timeline'?'timeline':'summary');
     const provider=settings.provider,secret=readAiSecret(provider),model=settings.models?.[provider]||'';
-    if(!secret){row.status='인증 필요';row.error='API 인증 정보가 없습니다. AI · API 설정에서 연결해 주세요.';row.failedEnd=String((aiMemoryRuntime.lastCounts.get(String(room.chatId))||{}).lastKey||'');await saveRoom(room).catch(()=>{});aiMemoryRefreshStatusUi(room);throw new Error(row.error);}
+    if(!secret){
+      const message='API 인증 정보가 없습니다. AI · API 설정에서 연결해 주세요.';
+      // 검토 대기 초안이 있으면 그 초안의 상태를 덮지 않는다.
+      if(!row.draft){row.status='인증 필요';row.error=message;row.failedEnd=String((aiMemoryRuntime.lastCounts.get(String(room.chatId))||{}).lastKey||'');await saveRoom(room).catch(()=>{});}
+      aiMemoryRefreshStatusUi(room);throw new Error(message);
+    }
+    const rowBefore={status:row.status,plannedStart:row.plannedStart,plannedEnd:row.plannedEnd};
     aiMemoryRuntime.areas=[area];aiMemoryRuntime.busy=true;aiMemoryRuntime.roomId=String(room.chatId);
     row.status='원문 확인 중';row.error='';
     const policy=Object.fromEntries(Object.keys(AI_MEMORY_AREAS).map(key=>{const config=aiMemoryConfig(room),target=config.areas[key];return [key,{globalPolicyRevision:0,autoApplyEligible:config.enabled&&target.enabled&&target.autoApply,applyRevision:target.applyRevision,globalApplyRevision:config.applyRevision,connectionStamp:AI_CONNECTION_STAMP(aiFeatureSettings(loadAiSummarySettings(),key==='timeline'?'timeline':'summary'))}];}));
@@ -41880,7 +42669,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
         // T39 1차: 이번 범위 원문과 인물 이름만 보내 변화가 있는 인물을 고른다. 2차 패킷은 선택된 인물 카드만 싣는다.
         const bounds=aiMemoryPlanBounds(room,area,turns,options);
         row.status='인물 선별 중';aiMemoryRefreshStatusUi(room);
-        const selection=await aiMemoryPersonPreselect(room,turns.slice(bounds.startIndex,bounds.maxEnd+1),provider,settings,secret,message=>{row.status=message;});
+        const selection=await aiMemoryPersonPreselect(room,turns.slice(bounds.startIndex,bounds.maxEnd+1),provider,settings,secret,message=>{row.status=message;},options.extra);
         if(state.currentRoom!==room)throw new Error('선별 중 방이 바뀌었습니다. 결과를 저장하지 않았습니다.');
         options={...options,personSelection:selection};
       }
@@ -41925,7 +42714,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       checkAttemptPolicy();
       row.status='API 생성 중';aiMemoryRefreshStatusUi(room);
       // 선별 결과 changed·new가 모두 비면 2차 호출 없이 '변경 없음' 출력으로 기존 검토 흐름(변경 없음·검토 완료)에 넘긴다.
-      const result=options.personSelection&&!options.personSelection.names.size&&!options.personSelection.newNames.length?{text:AI_PERSON_EMPTY_OUTPUT,finishReason:'stop',model,usage:null}:await callAiSummaryProvider(provider,settings,secret,instruction,bundle.draft.packet,16384,message=>{for(const key of targets)aiMemoryConfig(room).areas[key].status=message;},{feature:area==='timeline'?'timeline':'summary',room,allowEmptyText:false});
+      const result=options.personSelection&&!options.personSelection.names.size&&!options.personSelection.newNames.length?{text:AI_PERSON_EMPTY_OUTPUT,finishReason:'stop',model,usage:null}:await callAiSummaryProvider(provider,settings,secret,instruction,bundle.draft.packet+aiMemoryExtraBlock(options.extra),16384,message=>{for(const key of targets)aiMemoryConfig(room).areas[key].status=message;},{feature:area==='timeline'?'timeline':'summary',room,allowEmptyText:false,effort:aiMemoryEffort(targets,settings)});
       if(state.currentRoom!==room)throw new Error('생성 중 방이 바뀌었습니다. 결과를 저장하지 않았습니다.');
       const truncated=AI_OUTPUT_TRUNCATED_RE.test(String(result.finishReason||''))?'AI 출력이 출력 한도에서 끊겼습니다. 뒷부분이 없습니다.':'';
       const splitError=aiMemorySplitError(truncated,pairedArea,startIndex,endIndex,options);
@@ -41962,7 +42751,8 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       return accepted.find(draft=>draft.area===area)||accepted[0];
     }catch(error){const current=aiMemoryConfig(room).areas[area];if(!current.draft&&error?.code!=='RPCM_AI_OUTPUT_SPLIT'){if(error?.code==='RPCM_AI_ANCHOR_UNVERIFIED'){
         current.status='기준점 확인 필요';current.error=String(error.message||error);
-      }else{current.status='실패';current.error=String(error.message||error);current.failedEnd=String((aiMemoryRuntime.lastCounts.get(String(room.chatId))||{}).lastKey||current.failedEnd||'');}}if(pairedRow&&!pairedRow.draft&&pairedRow.status!=='실패'){pairedRow.status='대기';pairedRow.plannedStart='';pairedRow.plannedEnd='';}try{if(state.currentRoom===room)await saveRoom(room);}catch(_){}aiMemoryRefreshStatusUi(room);throw error;}
+      }else{current.status='실패';current.error=String(error.message||error);current.failedEnd=String((aiMemoryRuntime.lastCounts.get(String(room.chatId))||{}).lastKey||current.failedEnd||'');}}else if(current.draft&&JSON.stringify(current.draft)===startingDrafts[area])Object.assign(current,rowBefore); // 기존 초안이 그대로면 '생성 중' 표시를 남기지 않는다
+      if(pairedRow&&!pairedRow.draft&&pairedRow.status!=='실패'){pairedRow.status='대기';pairedRow.plannedStart='';pairedRow.plannedEnd='';}try{if(state.currentRoom===room)await saveRoom(room);}catch(_){}aiMemoryRefreshStatusUi(room);throw error;}
     finally{releaseTabLock?.();aiMemoryRuntime.busy=false;aiMemoryRuntime.roomId='';aiMemoryRuntime.areas=[];aiMemoryRefreshStatusUi(state.currentRoom);}
   }
 
@@ -42152,7 +42942,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
         const request=attempt?aiBundleRequest(pending):q,asked=pending.map(entry=>entry.area);
         const correction=attempt?(' 이전 응답의 형식 검증에 실패했습니다. results 키와 각 항목의 전체 형식을 확인하세요. 오류: '+asked.map(area=>area+': '+errors.get(area).error).join(' / ').slice(0,600)).slice(0,Math.max(0,AI_BUNDLE_LIMIT-request.prompt.length-request.instruction.length)):'';
         let response;
-        try{if(options.stats)options.stats.requests++;response=await callAiSummaryProvider(provider,settings,secret,request.instruction+correction,request.prompt,asked.length>1?32768:16384,message=>{for(const area of asked)aiMemoryConfig(room).areas[area].status=message;},{feature:asked.length===1?feature(asked[0]):'summary',room,allowEmptyText:false});}
+        try{if(options.stats)options.stats.requests++;response=await callAiSummaryProvider(provider,settings,secret,request.instruction+correction,request.prompt,asked.length>1?32768:16384,message=>{for(const area of asked)aiMemoryConfig(room).areas[area].status=message;},{feature:asked.length===1?feature(asked[0]):'summary',room,allowEmptyText:false,effort:aiMemoryEffort(asked,settings)});}
         catch(failure){if(!result)throw failure;for(const area of asked)errors.set(area,{...errors.get(area),error:'보정 요청 실패 · 받은 원문 보관: '+String(failure.message||failure)});break;}
         result=response;
         if(state.currentRoom!==room)throw new Error('생성 중 방이 바뀌었습니다. 결과를 저장하지 않았습니다.');
@@ -42274,12 +43064,34 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     // the reviewed content. The carrier is synchronized after the local commit.
     return {...prepared,candidate,baseSnapshot:JSON.stringify(room)};
   }
+  // 카드에 적는 필드의 이름표와 순서(빈 이름표는 값만 적는다). 되돌리기 창은 여기 없는 필드를 '보이지 않는 설정'으로 센다.
+  const AI_MEMORY_CARD_LABELS = Object.freeze({
+    slot:{content:''},
+    item:{title:'이름',content:''},
+    timeline:{title:'제목',dateStart:'시작 날짜',dateEnd:'종료 날짜',timelineLabel:'시간선',tags:'태그',content:''},
+    person:{person:'인물',target:'대상',fact:'확인된 사실',status:'인지 상태',knownPart:'아는 부분',actualFact:'실제 사실',hiddenFrom:'숨기는 상대',concealmentNote:'숨기는 이유·범위',concealments:'은폐 기록',address:'호칭',tone:'말투',context:'상황',official:'공식 관계',stance:'태도·감정',conflict:'남은 갈등',trajectory:'핵심 전환',evidence:'근거',ended:'상태'},
+    lore:{title:'제목',type:'종류',full:'상세',compact:'요약',micro:'한 줄',exactQuote:'원문 대사',speaker:'화자',target:'상대',context:'맥락',location:'장소',date:'날짜',aliases:'별칭',triggers:'감지어',entities:'관련 대상',evidence:'근거'},
+  });
+  function aiMemoryCardKind(card) {
+    return ['currentState','logSummary'].includes(card.id)?'slot':card.group==='item'?'item':card.cardId?'timeline':'person' in card?'person':'lore';
+  }
   function aiMemoryReadableCard(card) {
     if(!card)return '아직 저장된 항목이 없습니다.';
     if(typeof card==='string')return card;
-    if(card.content!=null)return String(card.content);
-    const labels={person:'인물',target:'대상',status:'인지 상태',fact:'확인된 사실',actualFact:'실제 사실',address:'호칭',tone:'말투',context:'상황',official:'공식 관계',stance:'태도·감정',conflict:'남은 갈등',evidence:'근거',dateStart:'시작 날짜',dateEnd:'종료 날짜',timelineLabel:'시간선',tags:'태그'};
-    return Object.entries(labels).filter(([key])=>card[key]!=null&&String(card[key]).trim()).map(([key,label])=>`${label}: ${Array.isArray(card[key])?card[key].join(' · '):card[key]}`).join('\n')||String(card.summary||card.title||'내용 없음');
+    const kind=aiMemoryCardKind(card),values={...card};
+    if(kind==='person'){
+      values.status=card.status&&(KNOWLEDGE_STATUS_LABELS[card.status]||'미지원 상태');
+      values.concealments=(Array.isArray(card.concealments)?card.concealments:[]).map(row=>`${row?.holder||''} → ${row?.target||''}${row?.scope?`: ${row.scope}`:''}${row?.publicVersion?` · 공개 설명 ${row.publicVersion}`:''}`);
+      values.ended=card.archived===true?'보관됨':card.active===false?'종료됨':'';
+    }else if(kind==='lore'){
+      // 한 줄이 없는 옛 카드에 요약을 한 번 더 적지 않도록 micro는 저장된 값만 쓴다.
+      Object.assign(values,loreCardContentFields(card),{micro:card.micro});
+      if(values.type&&!LORE_TYPES.includes(values.type))values.type='기타';
+    }
+    return Object.entries(AI_MEMORY_CARD_LABELS[kind]).map(([key,label])=>{
+      const value=Array.isArray(values[key])?values[key].join(' · '):String(values[key]??'');
+      return value.trim()&&(label?`${label}: ${value}`:value);
+    }).filter(Boolean).join('\n')||'내용 없음';
   }
   function aiMemoryReviewCardsHtml(room,area,prepared,rows) {
     const list=(r)=>area==='importantItems'?(r.slots||[]).filter(s=>s.group==='item'):area==='personInfo'?[...(r.knowledgeCards||[]),...(r.personStateRecords||[])]:area==='timeline'?r.storyTimelineCards||[]:[];
@@ -42584,9 +43396,9 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
   function rpcmRepairGuideDelete(id) { rpcmRepairGuidesSave(rpcmRepairGuidesLoad().filter(g => g.id !== id)); }
   function rpcmRepairGuideHtml(area) {
     const base = area === 'logSummary' ? getAiSystemInstruction('logSummary') : '입력의 [GUIDE]와 [OUTPUT_CONTRACT] 형식에 맞춰 형식 오류만 고칩니다. 없는 사실을 만들거나 내용을 빼지 않습니다.';
-    return `<div class="rpcm-repair-guide" style="margin:8px 0"><label>고치기 지침 <select data-repair-guide-choice aria-label="고치기 지침 선택"></select></label><details><summary>${area === 'logSummary' ? '기본 지침 보기 (2,000자 초과 시 쓰는 날짜로그 지침 전체)' : '기본 지침 보기'}</summary><pre style="white-space:pre-wrap;max-height:200px;overflow:auto">${esc(base)}</pre></details><div data-repair-guide-edit hidden><input type="text" data-repair-guide-name maxlength="30" placeholder="이름 (비우면 저장 N)" aria-label="내 지침 이름"><textarea data-repair-guide-text rows="4" maxlength="${RPCM_REPAIR_GUIDE_TEXT_MAX}" spellcheck="false" placeholder="기본 지침 뒤에 덧붙일 방향을 적어 주세요. 비우면 기본 지침만 씁니다." aria-label="추가 지침"></textarea><div><button type="button" class="rpcm-btn secondary" data-repair-guide-save>내 지침으로 저장</button> <button type="button" class="rpcm-btn secondary" data-repair-guide-delete hidden>삭제</button> <button type="button" class="rpcm-btn secondary" data-repair-guide-reset>기본 지침으로</button></div></div><small data-repair-guide-note></small></div>`;
+    return `<div class="rpcm-repair-guide" style="margin:8px 0"><label>추가 지침 <select data-repair-guide-choice aria-label="추가 지침 선택"></select></label><details><summary>${area === 'logSummary' ? '기본 지침 보기 (2,000자 초과 시 쓰는 날짜로그 지침 전체)' : '기본 지침 보기'}</summary><pre style="white-space:pre-wrap;max-height:200px;overflow:auto">${esc(base)}</pre></details><div data-repair-guide-edit hidden><input type="text" data-repair-guide-name maxlength="30" placeholder="이름 (비우면 저장 N)" aria-label="내 지침 이름"><textarea data-repair-guide-text rows="4" maxlength="${RPCM_REPAIR_GUIDE_TEXT_MAX}" spellcheck="false" placeholder="모델이 잘못 이해한 사실이나 덧붙일 방향을 적어 주세요. 예: 등장인물의 실제 나이·관계, 비유 표현의 뜻. 비우면 기본 지침만 씁니다." aria-label="추가 지침"></textarea><div><button type="button" class="rpcm-btn secondary" data-repair-guide-save>내 지침으로 저장</button> <button type="button" class="rpcm-btn secondary" data-repair-guide-delete hidden>삭제</button> <button type="button" class="rpcm-btn secondary" data-repair-guide-reset>기본 지침으로</button></div></div><small data-repair-guide-note></small></div>`;
   }
-  function rpcmWireRepairGuide(root) {
+  function rpcmWireRepairGuide(root, initial = '') {
     const q = selector => root.querySelector(selector), sel = q('[data-repair-guide-choice]');
     if (!sel) return () => '';
     const edit = q('[data-repair-guide-edit]'), text = q('[data-repair-guide-text]'), name = q('[data-repair-guide-name]'), note = q('[data-repair-guide-note]'), del = q('[data-repair-guide-delete]');
@@ -42600,6 +43412,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       if (g) { text.value = g.text; name.value = g.name; } else { text.value = ''; name.value = ''; }
     };
     fill('default'); sync();
+    if (initial) { sel.value = 'direct'; sync(); text.value = initial; }
     sel.onchange = sync;
     q('[data-repair-guide-reset]').onclick = () => { fill('default'); sync(); };
     q('[data-repair-guide-save]').onclick = () => {
@@ -42620,7 +43433,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     const instruction=shrink?getAiSystemInstruction('logSummary'):`당신은 Wish RP Manager의 ${AI_MEMORY_AREAS[area].label} 결과에서 형식 오류만 고칩니다. 입력 [GUIDE]와 [OUTPUT_CONTRACT]의 형식을 따르세요. 현재 결과에 없는 사실을 만들거나 내용을 빼지 마세요. 코드펜스와 설명 없이 고친 결과 전체만 출력하세요.${['currentState','importantItems'].includes(area)?` 이번 출력은 JSON이 아니라 ${AI_MEMORY_AREAS[area].label} 전체 본문만입니다.`:''}`;
     const prompt=shrink?rpcmDateShrinkPrompt(checked.blocks.filter(block=>block.body.length>2000),{repair:true,extra}):`[GUIDE]\n${packet.guideText||''}\n[/GUIDE]\n\n${contract}\n\n[형식 오류]\n${reason}${overflow?`\n\n${overflow}`:''}${String(extra||'').trim()?`\n\n[사용자 추가 지침]\n${String(extra).trim()}`:''}\n\n[현재 결과]\n${source}`;
     assertAiRequestFits(instruction,prompt,'AI 결과 고치기');
-    const result=await callAiSummaryProvider(provider,settings,secret,instruction,prompt,16384,()=>{},{feature,room,noAutoRetry:true});
+    const result=await callAiSummaryProvider(provider,settings,secret,instruction,prompt,16384,()=>{},{feature,room,noAutoRetry:true,effort:aiMemoryEffort([area],settings)});
     if(state.currentRoom!==room)throw new Error('고치는 중 방이 바뀌었습니다. 후보를 채택하지 않았습니다.');
     aiMemoryConfig(room).areas[area].lastUsage=result.usage||null;
     if(AI_OUTPUT_TRUNCATED_RE.test(String(result.finishReason||'')))throw new Error('고친 결과도 출력 한도에서 끊겼습니다.');
@@ -42633,12 +43446,12 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     if(state.currentRoom!==room||String(room.chatId)!==draft.roomId)return null;
     try{return [...(verify.warnings||[]).filter(w=>w==='RP 원문'),...aiMemorySyncDriftWarnings(room,area,draft,true)];}catch(_){return null;}
   }
-  function aiMemoryReviewDialog(room,area) {
+  function aiMemoryReviewDialog(room,area,extra='') {
     const row=aiMemoryConfig(room).areas[area],draft=row.draft;
     if(!draft){notify('검토할 AI 초안이 없습니다.','warn');return;}
     document.querySelector('#rpcm-ai-memory-backdrop')?.remove();
     const backdrop=document.createElement('div');backdrop.id='rpcm-ai-memory-backdrop';
-    backdrop.innerHTML=`<section class="rpcm-update-dialog rpcm-update-result-dialog" role="dialog" aria-modal="true" aria-labelledby="rpcm-ai-review-title"><header><div><span class="rpcm-ai-review-eyebrow">AI 기억정리 · ${draft.invalid?'실패 초안 확인 필요':'검토 대기'}</span><h2 id="rpcm-ai-review-title">${esc(AI_MEMORY_AREAS[area].label)} 변경 내용</h2><p>완료 RP ${draft.startIndex+1}–${draft.endIndex+1}턴 · ${draft.turnCount}턴 분석 · 아직 적용되지 않았어요</p></div><button type="button" class="rpcm-update-dialog-close" data-ai-memory-close aria-label="닫기" data-rpcm-close="icon">${rpcmUiIcon('close')}</button></header><div class="rpcm-update-result-body"><div class="rpcm-update-result-status" role="status">변경 내용을 불러오고 있어요…</div>${draft.invalid?`<div class="rpcm-update-result-status rpcm-ai-memory-invalid" role="alert">${draft.invalid.changed?'자동으로 적용하지 않은 결과예요':'이 결과는 그대로 적용할 수 없어요'} · ${esc(draft.invalid.error)} ${draft.invalid.changed?'':draft.invalid.truncated?'뒷부분이 없어 AI 고치기로 복구되지 않습니다. 직접 완성하거나, 이 초안을 버리고 ‘바로 실행’으로 다시 만들어 주세요.':'아래 초안 원문을 직접 고치거나 ‘AI로 결과 고치기’를 누른 뒤 ‘변경 내용 확인’을 눌러 주세요.'}</div>`:''}<div class="rpcm-ai-memory-selection"></div><details class="rpcm-ai-review-raw"${draft.invalid?' open':''}><summary>초안 원문 수정</summary><p>직접 수정한 뒤 변경 내용 확인을 눌러 주세요.</p><textarea class="rpcm-ai-memory-output" spellcheck="false" aria-label="${esc(AI_MEMORY_AREAS[area].label)} 초안 원문"></textarea><button type="button" class="rpcm-btn secondary" data-ai-memory-save-draft>수정 초안 저장</button>${draft.invalid&&!draft.invalid.changed&&!draft.invalid.truncated?rpcmRepairGuideHtml(area):''}${draft.invalid&&!draft.invalid.changed?`<button type="button" class="rpcm-btn secondary" data-ai-memory-fix${draft.invalid.truncated?' disabled':''}>AI로 결과 고치기 (API 1회)</button>`:''}<div class="rpcm-ai-memory-partial" data-ai-memory-partial hidden><p></p><textarea readonly spellcheck="false" aria-label="줄어든 AI 후보"></textarea><button type="button" class="rpcm-btn secondary" data-ai-memory-partial-use>후보를 초안 원문에 넣기</button><button type="button" class="rpcm-btn secondary" data-ai-memory-partial-drop>후보 버리기</button></div></details><details class="rpcm-ai-review-diff" hidden><summary>자세한 변경 비교</summary><div class="rpcm-update-diff"></div></details></div><footer><button type="button" class="rpcm-btn secondary" data-ai-memory-discard>초안 버리기</button><div><button type="button" class="rpcm-btn secondary" data-ai-memory-check>변경 내용 확인</button><button type="button" class="rpcm-btn primary" data-ai-memory-apply disabled>선택한 항목 적용</button></div></footer></section>`;
+    backdrop.innerHTML=`<section class="rpcm-update-dialog rpcm-update-result-dialog" role="dialog" aria-modal="true" aria-labelledby="rpcm-ai-review-title"><header><div><span class="rpcm-ai-review-eyebrow">AI 기억정리 · ${draft.invalid?'실패 초안 확인 필요':'검토 대기'}</span><h2 id="rpcm-ai-review-title">${esc(AI_MEMORY_AREAS[area].label)} 변경 내용</h2><p>완료 RP ${draft.startIndex+1}–${draft.endIndex+1}턴 · ${draft.turnCount}턴 분석 · 아직 적용되지 않았어요</p></div><button type="button" class="rpcm-update-dialog-close" data-ai-memory-close aria-label="닫기" data-rpcm-close="icon">${rpcmUiIcon('close')}</button></header><div class="rpcm-update-result-body"><div class="rpcm-update-result-status" role="status">변경 내용을 불러오고 있어요…</div>${draft.invalid?`<div class="rpcm-update-result-status rpcm-ai-memory-invalid" role="alert">${draft.invalid.changed?'자동으로 적용하지 않은 결과예요':'이 결과는 그대로 적용할 수 없어요'} · ${esc(draft.invalid.error)} ${draft.invalid.changed?'':draft.invalid.truncated?'뒷부분이 없어 AI 고치기로 복구되지 않습니다. 직접 완성하거나, 이 초안을 버리고 ‘바로 실행’으로 다시 만들어 주세요.':'형식만 틀렸으면 아래 초안 원문을 직접 고치거나 ‘AI로 결과 고치기’를 누른 뒤 ‘변경 내용 확인’을 눌러 주세요. 거절문이거나 내용이 틀렸으면 ‘RP 원문으로 다시 만들기’를 눌러 주세요.'}</div>`:''}<div class="rpcm-ai-memory-selection"></div><details class="rpcm-ai-review-raw"${draft.invalid?' open':''}><summary>초안 원문 수정</summary><p>직접 수정한 뒤 변경 내용 확인을 눌러 주세요.</p><textarea class="rpcm-ai-memory-output" spellcheck="false" aria-label="${esc(AI_MEMORY_AREAS[area].label)} 초안 원문"></textarea><button type="button" class="rpcm-btn secondary" data-ai-memory-save-draft>수정 초안 저장</button>${draft.invalid&&!draft.invalid.changed&&!draft.invalid.truncated?rpcmRepairGuideHtml(area):''}${draft.invalid&&!draft.invalid.changed?`<button type="button" class="rpcm-btn secondary" data-ai-memory-fix${draft.invalid.truncated?' disabled':''}>AI로 결과 고치기 (API 1회)</button>`:''}${draft.invalid&&!draft.invalid.changed&&!draft.invalid.truncated?` <button type="button" class="rpcm-btn secondary" data-ai-memory-regen>RP 원문으로 다시 만들기 (API 1회~)</button><p>고치기: 내용은 맞고 형식만 틀렸을 때. RP 원문은 보내지 않아요.<br>다시 만들기: 거절문이거나 내용이 틀렸을 때. RP 원문을 다시 보내 새로 정리해요. 출력이 끊기면 범위를 나눠 최대 3회 호출해요.</p>`:''}<div class="rpcm-ai-memory-partial" data-ai-memory-partial hidden><p></p><textarea readonly spellcheck="false" aria-label="줄어든 AI 후보"></textarea><button type="button" class="rpcm-btn secondary" data-ai-memory-partial-use>후보를 초안 원문에 넣기</button><button type="button" class="rpcm-btn secondary" data-ai-memory-partial-drop>후보 버리기</button></div></details><details class="rpcm-ai-review-diff" hidden><summary>자세한 변경 비교</summary><div class="rpcm-update-diff"></div></details></div><footer><button type="button" class="rpcm-btn secondary" data-ai-memory-discard>초안 버리기</button><div><button type="button" class="rpcm-btn secondary" data-ai-memory-check>변경 내용 확인</button><button type="button" class="rpcm-btn primary" data-ai-memory-apply disabled>선택한 항목 적용</button></div></footer></section>`;
     const input=backdrop.querySelector('textarea');
     let companion=null;
     if(!draft.sharedCurrentItems&&['currentState','importantItems'].includes(area)){
@@ -42677,7 +43490,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       selection.innerHTML=aiMemoryReviewCardsHtml(room,area,initial,rows);
       cachedNote=cached?'미리 검사한 결과 · 적용할 때 원문을 다시 확인합니다. ':'';
       showSelectedDiff();status.textContent=cachedNote+status.textContent;
-    }catch(error){prepared=null;showDrift([]);cachedNote='';status.textContent=`적용 불가: ${error.message}`;}finally{check.disabled=false;}};
+    }catch(error){prepared=null;showDrift([]);cachedNote='';if(!busy)status.textContent=`적용 불가: ${error.message}`;}finally{check.disabled=busy;}};
     check.onclick=()=>runCheck(false);
     apply.onclick=async()=>{if(!prepared||busy)return;if(!confirm(`${AI_MEMORY_AREAS[area].label} ${aiMemoryIsNoChange(room,area,prepared)?'변경 없음으로 검토를 완료할까요?':'AI 초안을 저장할까요?'}\n수동 체크포인트는 변경하지 않습니다.${warnings.length?`\n초안 생성 뒤 바뀐 내용(${warnings.join(', ')})은 초안 기준으로 교체됩니다.`:''}`))return;busy=true;apply.disabled=true;status.textContent='원문·저장본 최종 확인 및 저장 중…';const roomKey=String(room.chatId);let releaseAiCommit=null;const releaseOwnedCommit=()=>{if(releaseAiCommit){manualUpdateRuntime.commits.delete(roomKey);manualUpdateRuntime.commitLocks.delete(roomKey);releaseAiCommit();releaseAiCommit=null;}};try{
       const handlerAssertStarted=Date.now();
@@ -42691,7 +43504,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     backdrop.querySelector('[data-ai-memory-save-draft]').onclick=async()=>{if(busy)return;const current=aiMemoryConfig(room).areas[area].draft;if(!current||current.createdAt!==draft.createdAt||current.area!==draft.area){status.textContent='초안이 교체되거나 처리됐습니다. 창을 닫고 다시 열어 주세요.';return;}const output=editableOutput(),edited=input.value!==initialInput;const rows=[...new Set([draft,current])],before=rows.map(row=>[row.output,row.invalid?.edited]);for(const row of rows){row.output=output;if(row.invalid&&edited)row.invalid.edited=true;}busy=true;try{await saveRoom(room);prepared=null;apply.disabled=true;status.textContent='수정한 초안을 저장했습니다. 적용 전에 다시 검증해 주세요.';}catch(error){rows.forEach((row,i)=>{row.output=before[i][0];if(row.invalid)row.invalid.edited=before[i][1];});status.textContent=`초안 저장 실패: ${error.message}`;}finally{busy=false;}};
     backdrop.querySelector('[data-ai-memory-discard]').onclick=async()=>{if(busy||!confirm('미적용 AI 초안을 버릴까요? 저장된 기억은 그대로 유지됩니다.'+(draft.invalid?'\n자동 생성은 다음 주기 턴이 쌓이면 다시 시작합니다. 바로 돌리려면 ‘바로 실행’을 누르세요.':'')))return;const discardBefore={draft:row.draft,status:row.status,plannedStart:row.plannedStart,plannedEnd:row.plannedEnd};row.draft=null;row.status='대기';row.plannedStart='';row.plannedEnd='';try{await saveRoom(room);}catch(error){row.draft=discardBefore.draft;row.status=discardBefore.status;row.plannedStart=discardBefore.plannedStart;row.plannedEnd=discardBefore.plannedEnd;status.textContent=`초안 폐기 저장 실패: ${error.message}`;return;}backdrop.remove();renderModalIfOpen();};
     const fix=backdrop.querySelector('[data-ai-memory-fix]');
-    const getRepairExtra=rpcmWireRepairGuide(backdrop);
+    const getRepairExtra=rpcmWireRepairGuide(backdrop,extra);
     const partialBox=backdrop.querySelector('[data-ai-memory-partial]'),partialText=partialBox.querySelector('textarea');
     const showPartial=()=>{const p=draft.shrinkPartial,on=!!p&&p.source===input.value;partialBox.hidden=!on;if(on){partialBox.querySelector('p').textContent=`AI가 줄였지만 아직 2,000자를 넘어 적용하지 못한 결과예요 · ${(p.remaining||[]).join(' · ')}`;partialText.value=p.text;}};
     showPartial();input.addEventListener('input',showPartial);
@@ -42702,7 +43515,8 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       const source=input.value;let reason='';
       try{aiMemoryPrepare(room,area,draft,editableOutput(),true);}catch(error){reason=String(error.message||error);}
       if(!reason){status.textContent='형식 오류가 없어 API를 쓰지 않았습니다. ‘변경 내용 확인’을 눌러 주세요.';return;}
-      busy=true;fix.disabled=true;check.disabled=true;apply.disabled=true;status.textContent='AI로 결과 고치는 중… (API 1회)';
+      const label=fix.textContent;
+      busy=true;fix.disabled=true;check.disabled=true;apply.disabled=true;regen.disabled=true;fix.textContent='고치는 중…';status.textContent='AI로 결과 고치는 중… (API 1회)';
       let fixed=false;
       try{
         const next=await aiMemoryRepairOutput(room,area,draft,source,reason,getRepairExtra());
@@ -42710,8 +43524,27 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
         aiMemoryPrepare(room,area,draft,editableOutput(next),true);
         input.value=next;prepared=null;initialPrepared=null;fixed=true;
       }catch(error){const partial=rpcmShrinkPartialOf(error,source);if(partial&&input.value===source){draft.shrinkPartial=partial;try{await saveRoom(room);}catch(_){}showPartial();status.textContent='AI 고치기 미달 · 원래 결과 유지 · 아직 2,000자를 넘지만 줄어든 결과를 아래에 보관했어요. 초안 원문에 넣거나 버릴 수 있어요.';}else status.textContent=`AI 고치기 실패 · 원래 결과 유지 · ${friendlyAiErrorMessage(error)}`;}
-      finally{busy=false;fix.disabled=false;check.disabled=false;}
+      finally{busy=false;fix.disabled=false;check.disabled=false;regen.disabled=false;fix.textContent=label;}
       if(fixed)void check.onclick();
+    };
+    const regen=backdrop.querySelector('[data-ai-memory-regen]');
+    if(regen)regen.onclick=async()=>{
+      if(busy||((input.value!==initialInput||draft.invalid.edited)&&!confirm('직접 고친 내용은 새 결과가 나오면 사라집니다. 다시 만들까요?')))return;
+      const guide=getRepairExtra(),buttons=[regen,fix,check],label=regen.textContent;let failure=null;
+      busy=true;input.readOnly=true;apply.disabled=true;buttons.forEach(button=>{button.disabled=true;});regen.textContent='다시 만드는 중…';status.textContent='RP 원문으로 다시 만드는 중…';
+      try{await aiMemoryGenerateSplit(room,area,{force:true,replaceDraft:true,extra:guide});}catch(error){failure=error;}
+      busy=false;
+      if(state.currentRoom!==room){backdrop.remove();return;}
+      // 또 거절되면 오류와 함께 새 실패 초안이 저장되므로, 오류가 아니라 초안이 바뀌었는지로 가른다.
+      const next=aiMemoryConfig(room).areas[area].draft;
+      if(next?.createdAt===draft.createdAt&&failure?.code!=='RPCM_PERSON_OVERFLOW'){
+        input.readOnly=false;buttons.forEach(button=>{button.disabled=false;});regen.textContent=label;
+        status.textContent=`다시 만들기 실패 · 기존 초안 유지 · ${friendlyAiErrorMessage(failure)}`;return;
+      }
+      backdrop.remove();renderModalIfOpen();
+      if(next?.createdAt===draft.createdAt)openAiMemoryPersonSelectDialog(room,failure.message,{replaceDraft:true,extra:guide});
+      else if(next)aiMemoryReviewDialog(room,area,next.invalid?guide:'');
+      else notify(failure?`다시 만들기 실패 · ${friendlyAiErrorMessage(failure)}`:`${AI_MEMORY_AREAS[area].label} 다시 만들기 완료 · 자동 반영 설정에 따라 처리했습니다.`,failure?'error':'success');
     };
     backdrop.querySelector('[data-ai-memory-close]').onclick=()=>{if(!busy)backdrop.remove();};
     backdrop.onkeydown=event=>{if(event.key==='Escape'&&!busy)backdrop.remove();};
@@ -42744,12 +43577,14 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     catch(error){if(rpcmRollbackDesiredPending(room,pendingBefore,attemptedPending))await saveRoom(room).catch(()=>{});throw error;}
   }
 
-  async function aiMemoryUndo(room,area) {
+  async function aiMemoryUndo(room,area,sameRoom=()=>true) {
     const config=aiMemoryConfig(room),index=config.undo.map(entry=>entry.area).lastIndexOf(area);
     if(index<0)throw new Error('이 항목에 되돌릴 AI 적용 기록이 없습니다.');
     const entry=config.undo[index];
-    if(!await rpcmAfterMatches(aiMemoryAreaSnapshot(room,area),entry))throw new Error('AI apply was followed by a manual edit. Undo is blocked to protect it.');
-    if(!confirm(`${AI_MEMORY_AREAS[area].label}의 직전 AI 적용 내용과 AI 기준점을 되돌릴까요? 현재 저장본의 이후 수동 편집은 덮어쓸 수 있습니다.`))return;
+    const assertRoom=()=>{if(!sameRoom())throw Object.assign(new Error('방이 바뀌어 되돌리지 않았습니다.'),{code:'RPCM_HISTORY_STALE'});};
+    const matches=await rpcmAfterMatches(aiMemoryAreaSnapshot(room,area),entry);assertRoom();
+    if(!matches)throw new Error('AI apply was followed by a manual edit. Undo is blocked to protect it.');
+    if(!confirm(`${AI_MEMORY_AREAS[area].label}의 직전 AI 적용 내용과 AI 기준점을 되돌릴까요?`))return;
     const stored=await aiMemorySettleReviewedSave(room,area);
     const undoBase=JSON.stringify(room);
     if(JSON.stringify(aiMemoryConfig(room).undo[index])!==JSON.stringify(entry))throw new Error('되돌리기 기록이 바뀌었습니다. 다시 열어 확인해 주세요.'); // settle이 다른 탭 저장분을 합치면 index가 낡을 수 있다
@@ -42758,12 +43593,14 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     const target=aiMemoryConfig(candidate).areas[area];target.cursor=entry.cursor;target.baseline=entry.baseline;target.appliedAt=entry.appliedAt;target.lastAppliedStart=entry.lastAppliedStart;target.lastAppliedEnd=entry.lastAppliedEnd;target.lastAttemptKey=entry.lastAttemptKey||'';target.failedEnd='';candidate.aiMemorySourceAnchors||={};if(entry.sourceAnchor)candidate.aiMemorySourceAnchors[area]=structuredClone(entry.sourceAnchor);else delete candidate.aiMemorySourceAnchors[area];target.status='되돌림';target.draft=null;
     candidate.aiMemoryAutomation.undo.splice(index,1);candidate.updatedAt=nowIso();
     await stampVerifiedResult(candidate,AI_MEMORY_AREAS[area].manual,'ai-memory-undo');
+    assertRoom();
     const writeStartedAt=nowIso();
     await roomCommitIf(room.chatId,raw=>{if(JSON.stringify(raw||null)!==JSON.stringify(stored)||JSON.stringify(room)!==undoBase){traceRoomWrite(candidate,'ai-memory-undo:'+area,'stale-rejected',room._rpcmRevision,raw?._rpcmRevision,'',{startedAt:writeStartedAt,before:raw||{}});return null;}return candidate;},{abortMessage:'저장본 변경 또는 IndexedDB 실패 · 되돌리지 않았습니다.',onComplete:()=>{traceRoomWrite(candidate,'ai-memory-undo:'+area,'committed',room._rpcmRevision,candidate._rpcmRevision,'',{startedAt:writeStartedAt,before:stored});}});
     const verifiedUndo=await readManualStoredRoom(room);
     if(!verifiedUndo||aiMemoryAreaSnapshot(verifiedUndo,area)!==aiMemoryAreaSnapshot(candidate,area))throw new Error('되돌린 결과를 IndexedDB에서 확인하지 못했습니다.');
     const finalizedUndo=await finalizeStoredResultReceipts(room,verifiedUndo,[AI_MEMORY_AREAS[area].manual],'ai-memory-undo:'+area);
     const lateEdits=JSON.stringify(room)!==undoBase;rpcmReplaceRoomObject(room,rpcmKeepLateEdits(JSON.parse(undoBase),room,finalizedUndo));rpcmRememberRoomBaseline(finalizedUndo);if(lateEdits)await saveRoom(room,'ai-memory-undo-late-edits');if(room.pending){try{const result=await aiMemorySyncPending(room,area);if(result?.suspended||room.pending?.reanchorRetry)notify('로컬 되돌리기 완료 · 현재 주입 반영 대기','warn');}catch(error){notify(`로컬 되돌리기 완료 · 현재 주입 반영 대기: ${error.message}`,'warn');}}
+    return true;
   }
 
   function bindAiMemoryPreferences(overlay,room) {
@@ -42826,7 +43663,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       try{await saveRoom(room);}
       catch(error){row.interval=previous;input.value=String(previous);notify('자동 정리 주기 저장 실패: '+error.message,'error');}
     })));
-    overlay.querySelectorAll('[data-ai-memory-run]').forEach(button=>button.addEventListener('click',async()=>{try{const area=button.dataset.aiMemoryRun,row=aiMemoryConfig(room).areas[area];if(row.draft&&!confirm('기존 미적용 초안을 버리고 새로 생성할까요?'))return;await aiMemoryGenerateSplit(room,area,{force:true,replaceDraft:true});}catch(error){if(error.code==='RPCM_PERSON_OVERFLOW'){openAiMemoryPersonSelectDialog(room,error.message);return;}notify(`AI 기억정리 실패: ${error.message}`,'error',6500);}}));
+    overlay.querySelectorAll('[data-ai-memory-run]').forEach(button=>button.addEventListener('click',async()=>{try{const area=button.dataset.aiMemoryRun,row=aiMemoryConfig(room).areas[area];if(row.draft&&!confirm('기존 미적용 초안을 버리고 새로 생성할까요?'))return;await aiMemoryGenerateSplit(room,area,{force:true,replaceDraft:true});}catch(error){if(error.code==='RPCM_PERSON_OVERFLOW'){openAiMemoryPersonSelectDialog(room,error.message,{replaceDraft:true});return;}notify(`AI 기억정리 실패: ${error.message}`,'error',6500);}}));
     overlay.querySelectorAll('[data-ai-bundle-interval]').forEach(input=>input.addEventListener('change',()=>savePolicyControl(async()=>{
       const rows=AI_MEMORY_BUNDLE_GROUPS[input.dataset.aiBundleInterval].areas.map(area=>aiMemoryConfig(room).areas[area]),value=Number(input.value),previous=rows.map(row=>row.interval);
       if(!Number.isInteger(value)||value<1||value>100){notify('주기는 1~100 완료 턴으로 지정해 주세요.','warn');return;}
@@ -42836,7 +43673,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     })));
     overlay.querySelectorAll('[data-ai-bundle-run]').forEach(button=>button.addEventListener('click',async()=>{button.disabled=true;button.setAttribute('aria-busy','true');try{await aiMemoryBundleRun(room,button.dataset.aiBundleRun);}catch(error){notify(`묶음 정리 실패: ${error.message}`,'error',6500);}finally{button.removeAttribute('aria-busy');aiMemoryRefreshStatusUi(state.currentRoom);}}));
     overlay.querySelectorAll('[data-ai-memory-review]').forEach(button=>button.addEventListener('click',()=>aiMemoryReviewDialog(room,button.dataset.aiMemoryReview)));
-    overlay.querySelectorAll('[data-ai-memory-undo]').forEach(button=>button.addEventListener('click',async()=>{try{await aiMemoryUndo(room,button.dataset.aiMemoryUndo);renderModalIfOpen();notify('AI 적용 내용과 해당 항목 기준점을 함께 되돌렸습니다.','success');}catch(error){notify(`되돌리기 실패: ${error.message}`,'error');}}));
+    overlay.querySelectorAll('[data-ai-memory-undo]').forEach(button=>button.addEventListener('click',()=>rpcmAiMemoryAppliedDiff(room,button.dataset.aiMemoryUndo).catch(error=>notify(`비교 창을 열지 못했습니다: ${error.message}`,'error'))));
     overlay.querySelectorAll('[data-ai-memory-now]').forEach(button=>button.addEventListener('click',async()=>{
       const area=button.dataset.aiMemoryNow,row=aiMemoryConfig(room).areas[area];
       if(row.draft&&!confirm('검토 대기 중인 초안을 버리고 지금부터 새 RP만 셀까요?'))return;
@@ -42955,6 +43792,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     // 비동기 설정 변경 후 전체 재렌더가 필요해도 사용자가 보고 있던 위치를 유지합니다.
     const previousBody = overlay.querySelector('.rpcm-body');
     const previousScrollTop = previousBody ? previousBody.scrollTop : null;
+    const previousPersonScrolls = ['.rpcm-person-advanced','.rpcm-person-advanced-content','.rpcm-person-big-nav'].map(selector => { const node = overlay.querySelector(selector); return [selector, node?.scrollTop || 0, node?.scrollLeft || 0]; });
     const previousContentScrollTop = overlay.querySelector('.rpcm-work-content')?.scrollTop || 0;
     const previousTimelineMonths = [...overlay.querySelectorAll('.rpcm-inline-story-month[data-month-key]')];
     if (previousTimelineMonths.length) state.timelineMonthOpenByRoom.set(String(room.chatId), new Map(previousTimelineMonths.map(node => [String(node.dataset.monthKey), node.open])));
@@ -43100,7 +43938,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
           <div class="rpcm-global-status">${pending ? '' : '<div class="rpcm-status-idle" role="status">대기 중 · 주입할 항목을 선택해 주세요.</div>'}</div>
           <div class="rpcm-mobile-editbar"><button type="button" id="rpcm-mobile-edit-done">완료</button><strong id="rpcm-mobile-edit-title">내용 편집</strong><span id="rpcm-mobile-edit-count">0자</span></div>
           <div class="rpcm-body">
-            ${!pending&&room.carrierCleanup?.length?`<div class="rpcm-pending needs-check" role="status"><div><strong>주입 OFF · 서버 잔여 주입 정리 대기 ${room.carrierCleanup.length}건</strong> <button type="button" class="rpcm-btn" id="rpcm-cleanup-retry">정리 다시 시도</button></div></div>`:''}${pending ? `<div class="rpcm-pending ${pending.reanchorRetry ? 'is-retrying' : pending.verified ? 'is-verified' : 'needs-check'}" role="status"><div class="rpcm-pending-main"><span class="rpcm-pending-dot" aria-hidden="true"></span><strong>${pending.reanchorRetry ? '복구 대기' : pending.verified ? '주입 확인됨' : '서버 확인 필요'}</strong><span class="rpcm-pending-summary">${stats.count}개 항목 · 숨김 맥락 ${formatCount(pending.injectedChars)}자</span></div><div class="rpcm-pending-controls"><div class="rpcm-pending-overview"><button type="button" class="rpcm-btn secondary" id="rpcm-current-injected-rooms">현재 주입중인 방</button></div><div class="rpcm-pending-actions">${pending.reanchorRetry ? '<button class="rpcm-btn secondary" id="rpcm-retry-reanchor">다시 시도</button>' : '<button class="rpcm-btn secondary" id="rpcm-show-raw">주입 내용</button><button class="rpcm-btn secondary" id="rpcm-reverify">재검증</button>'}<button class="rpcm-btn warn" id="rpcm-restore-now">주입 해제</button></div></div></div>` : ''}
+            ${!pending&&room.carrierCleanup?.length?`<div class="rpcm-pending needs-check" role="status"><div><strong>주입 OFF · 서버 잔여 주입 정리 대기 ${room.carrierCleanup.length}건</strong> <button type="button" class="rpcm-btn" id="rpcm-cleanup-retry">정리 다시 시도</button></div></div>`:''}${pending ? `<div class="rpcm-pending ${rpcmCarrierRestoreLock(room) ? 'needs-check' : pending.reanchorRetry ? 'is-retrying' : pending.verified ? 'is-verified' : 'needs-check'}" role="status"><div class="rpcm-pending-main"><span class="rpcm-pending-dot" aria-hidden="true"></span><strong>${rpcmPendingStateLabel(room,'주입 확인됨')}</strong><span class="rpcm-pending-summary">${stats.count}개 항목 · 숨김 맥락 ${formatCount(pending.injectedChars)}자</span></div><div class="rpcm-pending-controls"><div class="rpcm-pending-overview"><button type="button" class="rpcm-btn secondary" id="rpcm-current-injected-rooms">현재 주입중인 방</button></div><div class="rpcm-pending-actions">${pending.reanchorRetry ? '<button class="rpcm-btn secondary" id="rpcm-retry-reanchor">다시 시도</button>' : '<button class="rpcm-btn secondary" id="rpcm-show-raw">주입 내용</button><button class="rpcm-btn secondary" id="rpcm-reverify">재검증</button>'}<button class="rpcm-btn warn" id="rpcm-restore-now">주입 해제</button></div></div></div>` : ''}
             <div class="rpcm-quickbar">
               <div class="rpcm-mobile-nav-strip" aria-label="RP 매니저 모바일 메뉴"><button type="button" class="rpcm-jump" data-jump="rpcm-section-overview">${rpcmUiIcon('home')}<span>확인</span></button><button type="button" class="rpcm-jump" data-jump="rpcm-section-basic">${rpcmUiIcon('memory')}<span>기억</span></button><button type="button" class="rpcm-jump" data-jump="rpcm-section-lore">${rpcmUiIcon('book')}<span>자료집</span></button><button type="button" class="rpcm-jump" data-jump="rpcm-section-people">${rpcmUiIcon('people')}<span>인물</span></button><button type="button" class="rpcm-jump" data-jump="rpcm-section-update">${rpcmUiIcon('database')}<span>자료 관리</span></button><button type="button" class="rpcm-jump" data-jump="rpcm-section-longterm"><span>🧷</span><span>장기기억</span></button><button type="button" class="rpcm-jump" data-jump="rpcm-section-preferences">${rpcmUiIcon('settings')}<span>설정</span></button><button type="button" class="rpcm-jump" data-jump="rpcm-section-ai">${rpcmUiIcon('sparkle')}<span>AI</span></button></div><span class="rpcm-mobile-nav-hint" aria-hidden="true">›</span>
 
@@ -43124,7 +43962,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
               <button type="button" class="rpcm-jump" data-workview="preferences" data-jump="rpcm-section-preferences"><span class="rpcm-nav-emoji" aria-hidden="true">⚙️</span><span>일반·UI</span></button>
             </nav>
             <div class="rpcm-overview" id="rpcm-overview" aria-label="현재 방 요약">
-              <div class="rpcm-overview-card"><small>주입 상태</small><strong>${pending ? '주입 중' : '대기 중'}</strong><span>${pending ? '현재 ' + stats.count + '개 항목 유지 중' : '항목 ' + stats.count + '개 준비됨'}</span></div>
+              <div class="rpcm-overview-card"><small>주입 상태</small><strong data-carrier-state>${pending ? rpcmPendingStateLabel(room,'주입 중') : '대기 중'}</strong><span>${pending ? '현재 ' + stats.count + '개 항목 유지 중' : '항목 ' + stats.count + '개 준비됨'}</span></div>
               <div class="rpcm-overview-card"><small>용량 · ${formatCount(maxChars)}자 / 요청 ${formatCount(APP.safeCarrierPayloadBytes)}B</small><strong>${formatCount(capacity.total)}자</strong><span>${esc(st.label)} · ${esc(carrierCapacityDetailText(room, capacity))}</span><div class="rpcm-overview-progress" role="progressbar" aria-label="carrier 글자 용량" aria-valuenow="${Math.max(0, Math.min(maxChars, capacity.total))}" aria-valuemin="0" aria-valuemax="${maxChars}"><i style="width:${Math.max(0, Math.min(100, capacity.total / maxChars * 100))}%"></i></div></div>
               <div class="rpcm-overview-card" data-lore-omitted="${loreOmitted}"><small>확인할 일</small><strong>${duplicateItemGroups.length + duplicateGroups.length + (storyReviewDue ? 1 : 0) + knowledgeConflictCount + (loreOmitted ? 1 : 0) + maintenanceExtraImmediate.length}건</strong><span>${[duplicateItemGroups.length ? '중복 물품 ' + duplicateItemGroups.length : '', duplicateGroups.length ? '중복 로그 ' + duplicateGroups.length : '', storyReviewDue ? '타임라인 검토' : '', knowledgeConflictCount ? '인지 카드 충돌' : '', loreOmitted ? '자료집 용량 제외' : '', ...maintenanceExtraImmediate.map(entry => entry.title)].filter(Boolean).join(' · ') || '현재 표시할 검토 알림 없음'}</span>${duplicateItemGroups.length || duplicateGroups.length || storyReviewDue || knowledgeConflictCount || loreOmitted || maintenanceExtraImmediate.length ? `<div class="rpcm-overview-issues">${duplicateGroups.length ? `<button type="button" data-overview-issue="logs">중복 로그 ${duplicateGroups.length}건</button>` : ''}${duplicateItemGroups.length ? `<button type="button" data-overview-issue="items">중복 물품 ${duplicateItemGroups.length}건</button>` : ''}${storyReviewDue ? '<button type="button" data-overview-issue="timeline">타임라인 검토</button>' : ''}${knowledgeConflictCount ? `<button type="button" data-overview-issue="knowledge">인지 충돌 ${knowledgeConflictCount}건</button>` : ''}${loreOmitted ? `<button type="button" data-overview-issue="lore">자료집 용량 제외 ${loreOmitted}개</button>` : ''}${maintenanceExtraImmediate.map((entry, index) => `<button type="button" data-overview-maintenance="${index}">${esc(entry.title)}</button>`).join('')}</div>` : ''}<div class="rpcm-maintenance-actions"><em data-maintenance-count>정리 추천 ${maintenanceReport.updates.length + maintenanceReport.capacityItems.length}건</em><button type="button" class="rpcm-btn secondary" id="rpcm-maintenance-open">정리 점검</button></div></div>
             </div>
@@ -43207,7 +44045,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
               <section class="rpcm-person-guide-panel" id="rpcm-person-guide-panel" hidden><div><strong>인물정보 지침 <span id="rpcm-person-guide-modified"></span></strong><button type="button" class="rpcm-btn secondary" id="rpcm-person-guide-reset">기본값 복원</button><button type="button" class="rpcm-btn secondary" id="rpcm-person-guide-save">저장</button></div><textarea id="rpcm-person-guide-text" spellcheck="false"></textarea></section>
               <div class="rpcm-person-import" id="rpcm-person-import" hidden><div class="rpcm-person-paste-head"><label for="rpcm-person-import-text">인물 결과 TXT</label><button type="button" class="rpcm-btn secondary" data-person-import-close aria-label="닫기" data-rpcm-close="icon">${rpcmUiIcon('close')}</button></div><textarea id="rpcm-person-import-text" spellcheck="false" placeholder="[[WISH_PERSON_V1]]&#10;{...}&#10;[[/WISH_PERSON_V1]]"></textarea><div><input id="rpcm-person-import-file" type="file" accept=".txt,text/plain" hidden><button type="button" class="rpcm-btn secondary" id="rpcm-person-import-file-button">TXT 파일 선택</button><button type="button" class="rpcm-btn secondary" data-person-import-close>닫기</button><button type="button" class="rpcm-btn primary" id="rpcm-person-preview">분류 미리보기</button></div></div>
               <div id="rpcm-person-core" class="rpcm-person-core" aria-label="인물·인지"></div>
-              <details class="rpcm-person-advanced" ${state.personAdvancedOpen ? 'open' : 'hidden'}><summary>카드 편집 <button type="button" class="rpcm-person-core-editor-close">읽기 화면으로</button></summary><div class="rpcm-person-advanced-content">
+              <details class="rpcm-person-advanced" tabindex="-1" ${state.personAdvancedOpen ? 'open' : 'hidden'}><summary>👤 인물정보 크게 편집 <button type="button" class="rpcm-person-core-editor-close">완료</button></summary><div class="rpcm-person-advanced-content"><nav class="rpcm-person-big-nav" id="rpcm-person-big-nav" aria-label="인물 선택"></nav>
               <div class="rpcm-person-edit-context" id="rpcm-person-edit-context" hidden><strong></strong><button type="button" class="rpcm-btn secondary">편집 마치고 인물 카드로</button></div>
               <div class="rpcm-person-tabs" role="tablist" aria-label="인물정보 종류"><button type="button" data-person-pane="knowledge" role="tab">인물·인지</button><button type="button" data-person-pane="speech" role="tab">호칭·말투</button><button type="button" data-person-pane="relationship" role="tab">관계·감정선</button><button type="button" data-person-pane="review" role="tab">이전 검토</button></div>
               <section class="rpcm-person-pane" data-person-content="knowledge" role="tabpanel"><section id="rpcm-knowledge-panel" class="rpcm-knowledge-panel" aria-label="인물별 인지 현황"></section></section>
@@ -43254,7 +44092,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
             </div>
           </div>
         <div class="rpcm-footer">
-          <div class="rpcm-footer-actions"><button class="rpcm-btn rpcm-footer-arm${pending ? ' is-armed' : ''}" id="rpcm-arm" ${armDisabledReason ? `disabled title="${esc(armDisabledReason)}"` : pending ? 'title="현재 주입 해제"' : 'title="주입 시작 · Ctrl+Enter"'}><span class="rpcm-footer-dot" aria-hidden="true"></span><span class="rpcm-footer-arm-label">${pending ? pending.reanchorRetry ? '복구 대기' : pending.verified ? '주입 중' : '서버 확인 필요' : '주입 시작'}</span></button><button type="button" class="rpcm-btn secondary rpcm-footer-preview" id="rpcm-footer-preview">${rpcmUiIcon('eye')}<span>미리보기</span></button></div>
+          <div class="rpcm-footer-actions"><button class="rpcm-btn rpcm-footer-arm${pending ? ' is-armed' : ''}" id="rpcm-arm" ${armDisabledReason ? `disabled title="${esc(armDisabledReason)}"` : pending ? 'title="현재 주입 해제"' : 'title="주입 시작 · Ctrl+Enter"'}><span class="rpcm-footer-dot" aria-hidden="true"></span><span class="rpcm-footer-arm-label">${pending ? rpcmPendingStateLabel(room,'주입 중') : '주입 시작'}</span></button><button type="button" class="rpcm-btn secondary rpcm-footer-preview" id="rpcm-footer-preview">${rpcmUiIcon('eye')}<span>미리보기</span></button></div>
           <div class="rpcm-footer-status"><span class="rpcm-arm-reason" id="rpcm-arm-reason" ${armDisabledReason ? '' : 'hidden'}>${esc(armDisabledReason)}</span><span class="rpcm-save-status saved" id="rpcm-save-status">로컬 저장됨</span><button type="button" class="rpcm-mini" id="rpcm-save-retry" hidden>저장 다시 시도</button><span class="rpcm-carrier-status idle" id="rpcm-carrier-status" role="status" ${pending ? '' : 'hidden'}>현재 주입 유지 중</span>${pending ? '' : room.carrierCleanup?.length ? '<span class="rpcm-footer-off">주입 OFF · 서버 잔여 주입 정리 대기</span>' : '<span class="rpcm-footer-off">주입 OFF · 기억은 그대로</span>'}</div>
         </div>
         </div>
@@ -45498,9 +46336,10 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       if (reverifyButton) reverifyButton.onclick = async () => {
         try {
           const r = await reverifyPending(room, {recoverLatest:true});
-          notify(r.verified ? '서버 재검증 성공 ✓' : '서버에서 숨김 주입 블록을 확인하지 못했습니다. ‘지금 해제’ 후 다시 주입해 주세요.', r.verified ? 'success' : 'error', 6500);
+          if (rpcmCarrierRestoreLock(room)) notify(RPCM_LOCKED_HELP, 'warn', 6500);
+          else notify(r.verified ? '서버 재검증 성공 ✓' : '서버에서 숨김 주입 블록을 확인하지 못했습니다. ‘지금 해제’ 후 다시 주입해 주세요.', r.verified ? 'success' : 'error', 6500);
           renderModalIfOpen();
-        } catch (e) { notify(`재검증 실패: ${e.message}`, 'error', 6000); }
+        } catch (e) { notify(rpcmCarrierRestoreLock(room) ? RPCM_LOCKED_HELP : `재검증 실패: ${e.message}`, 'error', 6000); renderCarrierSyncStatusUi(room); }
       };
       const retryReanchorButton = overlay.querySelector('#rpcm-retry-reanchor');
       if (retryReanchorButton) retryReanchorButton.onclick = async () => {
@@ -45509,7 +46348,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
           const result=await reverifyPending(room,{recoverLatest:true});
           notify(result.verified?'최신 AI 기준 주입 복구 확인 ✓':'숨김 주입을 확인하지 못했습니다. 복구정보는 보존됩니다.',result.verified?'success':'warn',5600);
           renderModalIfOpen();
-        } catch (e) { notify(`다시 시도 실패 · 설정은 보존됨: ${e.message}`, 'error', 6500); }
+        } catch (e) { notify(rpcmCarrierRestoreLock(room) ? RPCM_LOCKED_HELP : `다시 시도 실패 · 설정은 보존됨: ${e.message}`, 'error', 6500); }
       };
       overlay.querySelector('#rpcm-restore-now').onclick = async () => {
         try { await restorePending(room, 'manual'); }
@@ -45720,6 +46559,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       if (nextBody) nextBody.scrollTop = previousScrollTop;
       const nextContent=overlay.querySelector('.rpcm-work-content');
       if (nextContent) nextContent.scrollTop=previousContentScrollTop;
+      for (const [selector,top,left] of previousPersonScrolls) { const node=overlay.querySelector(selector); if (node) { node.scrollTop=top; node.scrollLeft=left; } }
     }
     rpcmRenderContinuityTools(overlay,room);
     noticeRenderGuidance();
@@ -45744,11 +46584,17 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       room.apiChatId=apiChatId;room.maxChars=APP.defaultMaxChars;
       const characterId=getCharacterIdFromPath();
       if(characterId&&room.characterScopeId!==characterId)room.characterScopeId=characterId;
-      const meta=await fetchRoomMeta(apiChatId);if(!current())return;
-      if(!room.label&&meta.label)room.label=meta.label;
-      if(meta.available)room.chatTitle=String(meta.chatTitle||'');
-      room.characterScopeIds=[...new Set([characterId,room.characterScopeId,...(room.characterScopeIds||[]),...(meta.characterScopeIds||[])].filter(Boolean).map(String))];
-      await saveRoom(room);if(!current())return;
+      const applyMeta=meta=>{
+        if(!room.label&&meta.label)room.label=meta.label;
+        if(meta.available)room.chatTitle=String(meta.chatTitle||'');
+        room.characterScopeIds=[...new Set([characterId,room.characterScopeId,...(room.characterScopeIds||[]),...(meta.characterScopeIds||[])].filter(Boolean).map(String))];
+      };
+      // 방 정보는 3초만 기다리고 늦으면 나중에 채운다. 서버가 답하지 않을 때 저장된 자료까지 못 여는 것을 막는다.
+      const metaRequest=fetchRoomMeta(apiChatId),meta=await Promise.race([metaRequest,sleep(3000)]);if(!current())return;
+      applyMeta(meta||{});
+      if(!meta)void metaRequest.then(async late=>{if(late.available&&current()&&state.currentRoom===room){applyMeta(late);await saveRoom(room);}}).catch(error=>console.warn('[RP매니저] 늦은 방 정보 저장 실패',error));
+      const full=await saveRoomUnlessFull(room);if(!current())return;
+      if(full)notify('브라우저 저장공간이 꽉 차서 새 내용이 저장되지 않습니다. 전체 백업을 받은 뒤 공간을 비워 주세요.','warn',12000);
       state.currentRoom=room;ensureManagerButton();updateFab();sanitizeRenderedContextSoon();rpcmScheduleRefinerMemoryWarmup(room,epoch);
     })();
     state.roomLoadKey=roomKey;state.roomLoadPromise=run;
@@ -45760,9 +46606,11 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     const apiChatId = getChatIdFromPath();
     const roomKey = apiChatId ? getRoomScopeKey(apiChatId, href) : null;
     state.lastUrl = href;
+    if (state.modal && !state.modal.isConnected) closeModal(); // 사이트가 창을 지우면 WISH 버튼이 잠긴 채 남는다
     if (roomKey !== state.currentChatId || (roomKey && !state.currentRoom)) {
       closeQuickInjectionPanel({ cancelQueued:true });
       if (state.modal) closeModal();
+      state.personAdvancedOpen = false; // 큰 편집 창은 화면을 덮으므로 다음 방까지 이어 열지 않는다.
       await ensureCurrentRoom(apiChatId, true);
       if (getRoomScopeKey(getChatIdFromPath(),location.href) !== roomKey || state.currentRoom?.chatId !== roomKey) return;
       await cleanOrphanMarkerInCurrentRoom();
@@ -45922,9 +46770,9 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       const provider=settings.provider,secret=readAiSecret(provider);
       if(provider!=='openai'&&!secret)throw new Error('RP Manager의 AI 탭에서 연결을 설정해 주세요.');
       const retryNotice=typeof options.onRetry==='function'?options.onRetry:()=>{};
-      const argon=/^gemini-4-(?:argon|carbon|hydrogen|neon)$/.test(settings.models[provider]);
+      const bigModel=/^(?:gemini-4-(?:carbon|hydrogen|neon)|gemini-helium)$/.test(settings.models[provider]);
       let outputTokens=32768;
-      if(options.test)outputTokens=options.responseRefiner&&argon?32768:2048;
+      if(options.test)outputTokens=options.responseRefiner&&bigModel?32768:2048;
       else if(options.responseRefiner)outputTokens=Math.max(16384,Math.min(32768,Number(options.maxOutputTokens)||16384));
       const started=Date.now();try{const result=await callAiSummaryProvider(provider,settings,secret,
         'You are an RP continuity checker. Follow the supplied correction contract exactly.',
@@ -46565,7 +47413,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
   function rpcmManagerDialogOpen() { return !!(document.getElementById('rpcm-overlay') || document.getElementById('rpcm-import-backdrop') || document.getElementById('rpcm-full-rebuild-dialog') || rpcmLtmBackdrops.length > 0); }
 
   const MODEL_OPTIONS = Object.freeze([
-    { id:'gemini-4-argon', label:'Gemini 4 Argon', short:'4 ARGON', defaultThinking:'medium' },
+    { id:'gemini-helium', label:'Gemini Helium', short:'HELIUM', defaultThinking:'high' },
     { id:'gemini-4-carbon', label:'Gemini 4 Carbon', short:'4 CARBON', defaultThinking:'medium' },
     { id:'gemini-4-neon', label:'Gemini 4 Neon', short:'4 NEON', defaultThinking:'high' },
     { id:'gemini-4-hydrogen', label:'Gemini 4 Hydrogen', short:'4 HYDROGEN', defaultThinking:'high' },
@@ -46827,6 +47675,7 @@ A correction requires a supported contradiction, a materially relevant persisten
         try { GM_setValue(SETTINGS_KEY, JSON.stringify(loaded)); } catch (_) {}
       }
       if (!['basic','custom'].includes(loaded.template)) loaded.template = 'basic';
+      if (loaded.model === 'gemini-4-argon') loaded.model = 'gemini-4-carbon'; // 아르곤은 12-15부터 카본이 답한다
       if (!MODEL_IDS.has(loaded.model)) loaded.model = DEFAULT_MODEL;
       if (!['ai-studio','firebase'].includes(loaded.provider)) loaded.provider = 'ai-studio';
       if (!modelThinkingLevels(loaded.model).includes(loaded.thinkingLevel)) loaded.thinkingLevel = modelMeta(loaded.model).defaultThinking;
@@ -46841,8 +47690,8 @@ A correction requires a supported contradiction, a materially relevant persisten
       loaded.resupplementConfirm = loaded.resupplementConfirm !== false;
       loaded.longTermRefreshTurns=Math.max(1,Math.min(100,Math.floor(Number(stored.longTermRefreshTurns)||30)));
       loaded.reviewTopics=normalizeReviewTopics(stored.reviewTopics,loaded.checkUserImpersonation);
-      loaded.responseRefinerThinkingLevel=['low','medium','high','xhigh'].includes(stored.responseRefinerThinkingLevel)?stored.responseRefinerThinkingLevel:normalizeThinkingLevel(stored.thinkingLevel||DEFAULT_SETTINGS.responseRefinerThinkingLevel,loaded.model);
-      loaded.responseRefinerModels=stored.responseRefinerModels && typeof stored.responseRefinerModels==='object'&&!Array.isArray(stored.responseRefinerModels)?{...stored.responseRefinerModels}:{};
+      loaded.responseRefinerThinkingLevel=['minimal','low','medium','high','xhigh'].includes(stored.responseRefinerThinkingLevel)?stored.responseRefinerThinkingLevel:normalizeThinkingLevel(stored.thinkingLevel||DEFAULT_SETTINGS.responseRefinerThinkingLevel,loaded.model);
+      loaded.responseRefinerModels=stored.responseRefinerModels && typeof stored.responseRefinerModels==='object'&&!Array.isArray(stored.responseRefinerModels)?Object.fromEntries(Object.entries(stored.responseRefinerModels).map(([key,value])=>[key,value==='gemini-4-argon'?'gemini-4-carbon':value])):{};
       loaded.outputFormat=normalizeOutputFormat(stored.outputFormat);
       loaded.reviewMigrated076=true;
       try{GM_setValue(SETTINGS_KEY,JSON.stringify(loaded));}catch(_){}
@@ -46867,12 +47716,13 @@ A correction requires a supported contradiction, a materially relevant persisten
 
 
   function modelThinkingLevels(modelId) {
-    return /^gemini-4-(?:hydrogen|neon)$/.test(String(modelId || '').trim().toLowerCase()) ? ['low','medium','high','xhigh'] : ['low','medium','high'];
+    const name = String(modelId || '').trim().toLowerCase();
+    return name === 'gemini-helium' ? ['minimal','low','medium','high','xhigh'] : /^gemini-4-(?:hydrogen|neon)$/.test(name) ? ['low','medium','high','xhigh'] : ['low','medium','high'];
   }
 
-  // 모델을 바꿨는데 현재 xhigh가 새 모델에서 불가하면 새 모델 기본값으로 내립니다. 다른 단계는 건드리지 않습니다.
+  // 모델을 바꿨는데 현재 xhigh·minimal이 새 모델에서 불가하면 새 모델 기본값으로 내립니다. 다른 단계는 건드리지 않습니다.
   function refinerLevelForModel(level, model, allowed) {
-    if (level !== 'xhigh' || !allowed.length || allowed.includes(level)) return level;
+    if (!['xhigh','minimal'].includes(level) || !allowed.length || allowed.includes(level)) return level;
     const base = modelMeta(model).defaultThinking;
     return allowed.includes(base) ? base : allowed.includes('high') ? 'high' : allowed[0] || 'medium';
   }
@@ -48366,9 +49216,9 @@ async function rpcmRefinerRawMessagesOnce(limit = 20, readOptions = null) {
 
 
   function reviewOutputTokenBudget(options={},target=activeReviewTarget,config=settings){
-    const modelId=currentModelId(),argon=/^gemini-4-(?:argon|carbon|hydrogen|neon)$/.test(modelId);
-    if(options.test)return argon?32768:2048;
-    if(argon)return /^gemini-4-(?:hydrogen|neon)$/.test(modelId)?65536:32768;
+    const modelId=currentModelId(),bigModel=/^(?:gemini-4-(?:carbon|hydrogen|neon)|gemini-helium)$/.test(modelId);
+    if(options.test)return bigModel?32768:2048;
+    if(bigModel)return /^(?:gemini-4-(?:hydrogen|neon)|gemini-helium)$/.test(modelId)?65536:32768;
     const level=normalizeThinkingLevel(config.responseRefinerThinkingLevel);
     const reserve=level==='high'?32768:level==='medium'?24576:16384;
     const textAllowance=Math.ceil(String(target?.content||'').length*1.5)+4096;
@@ -49834,7 +50684,6 @@ function scheduleAutoCheck(delay=1200) {
     const modelSelect=document.createElement('select');modelSelect.dataset.refinerModel='true';modelSelect.setAttribute('aria-label','응답교정 모델');modelSelect.style.cssText='width:100%;background:var(--rr-control);color:var(--rr-fg);border:1px solid var(--rr-line);border-radius:7px;padding:9px;';
     const googleRefinerProvider=['gemini','firebase','vertex'].includes(shared.provider);
     let modelChoices=shared.models?.length?[...shared.models]:googleRefinerProvider?MODEL_OPTIONS.map(row=>({value:row.id,label:row.label})):[];
-    if(shared.models?.length&&googleRefinerProvider&&!modelChoices.some(choice=>choice.value==='gemini-4-argon')){const argonModel=MODEL_OPTIONS.find(row=>row.id==='gemini-4-argon');modelChoices.unshift({value:argonModel.id,label:argonModel.label});}
     for(const choice of modelChoices){const opt=document.createElement('option');opt.value=choice.value;opt.textContent=choice.label;modelSelect.appendChild(opt);}
     const selectedModel=settings.responseRefinerModels[shared.provider]||shared.model||'';
     if(selectedModel&&![...modelSelect.options].some(opt=>opt.value===selectedModel)){const opt=document.createElement('option');opt.value=selectedModel;opt.textContent=selectedModel;modelSelect.appendChild(opt);}
@@ -49847,7 +50696,7 @@ function scheduleAutoCheck(delay=1200) {
       thinkingSelect.replaceChildren();
       const fixedLevel=refinerLevelForModel(settings.responseRefinerThinkingLevel,model,allowed);
       if(fixedLevel!==settings.responseRefinerThinkingLevel){settings.responseRefinerThinkingLevel=fixedLevel;saveSettings();}
-      for(const level of ['low','medium','high','xhigh']){if(level==='xhigh'&&!allowed.includes('xhigh'))continue;const opt=document.createElement('option');opt.value=level;opt.textContent=level==='xhigh'?'XHigh · 매우 높음':level[0].toUpperCase()+level.slice(1);opt.disabled=!allowed.includes(level);thinkingSelect.appendChild(opt);}
+      for(const level of ['minimal','low','medium','high','xhigh']){if((level==='xhigh'||level==='minimal')&&!allowed.includes(level))continue;const opt=document.createElement('option');opt.value=level;opt.textContent=level==='xhigh'?'XHigh · 매우 높음':level[0].toUpperCase()+level.slice(1);opt.disabled=!allowed.includes(level);thinkingSelect.appendChild(opt);}
       modelSelect.value=settings.responseRefinerModels[shared.provider]||shared.model||'';modelSelect.disabled=workerBusy;
       thinkingSelect.value=settings.responseRefinerThinkingLevel;thinkingSelect.disabled=workerBusy||!allowed.includes(settings.responseRefinerThinkingLevel)&&allowed.length===0;
       thinkingHint.textContent=fastReview()?'선택한 추론 수준을 사용합니다. 빠른 검토는 장면과 관련된 참고자료와 출력 설명을 압축합니다. 사용자 고정 규칙·현재상태·검사 항목은 유지합니다. 30초 내 완료를 목표로 하지만 서버와 선택한 추론 수준에 따라 더 걸릴 수 있습니다.':allowed.length?(allowed.includes(settings.responseRefinerThinkingLevel)?'응답교정에만 적용됩니다. 검토가 느리거나 출력 한도에 도달하면 Low를 선택하면 도움이 됩니다. 출력 예산은 선택한 추론 수준에 맞춰 자동 계산합니다.':'이 모델은 선택한 수준을 지원하지 않습니다. 지원되는 수준을 선택하면 적용됩니다.'):'현재 모델·연결에서는 추론 수준을 별도로 지정하지 않습니다. 저장한 선택값은 유지됩니다.';
@@ -50183,6 +51032,12 @@ function scheduleAutoCheck(delay=1200) {
     refinerHeaderPlacementFrame=requestAnimationFrame(()=>{refinerHeaderPlacementFrame=null;if(!document.hidden)injectHeaderButton();});
   }
 
+  // 떠 있는 깃털 버튼은 관리 창보다 위에 있어 창 안의 버튼을 가린다. 창이 열린 동안 숨긴다.
+  function syncRefinerButtonVisibility() {
+    const button = document.getElementById('wish-rpcore-refiner-button');
+    if (button) button.style.display = button.dataset.wishPlacement === 'fallback' && rpcmManagerDialogOpen() ? 'none' : 'inline-flex';
+  }
+
   function mountRefinerHeaderButton(button, header) {
     button.style.setProperty('flex-shrink', '0');
     if (header) {
@@ -50203,6 +51058,7 @@ function scheduleAutoCheck(delay=1200) {
       if (button.parentElement !== document.body) document.body.appendChild(button);
       button.dataset.wishPlacement = 'fallback';
     }
+    syncRefinerButtonVisibility();
   }
 
   function injectHeaderButton() {
@@ -50416,7 +51272,7 @@ function scheduleAutoCheck(delay=1200) {
     let refinerRecoveryTimer=null,managerOpen=false;
     const observer = new MutationObserver(mutations => {
       const open=rpcmManagerDialogOpen();
-      if(open!==managerOpen){managerOpen=open;syncQuickReviewButton();if(!open)refreshQuickReviewPosition();}
+      if(open!==managerOpen){managerOpen=open;syncQuickReviewButton();syncRefinerButtonVisibility();if(!open)refreshQuickReviewPosition();}
       if(!settings.showButton||document.hidden)return;
       const own=node=>node?.closest?.('[id^="rpcm-"],[id^="wish-rpcore-"],.wish-rpcore-refiner-ui');
       if(mutations.every(m=>own(m.target)||[...m.addedNodes,...m.removedNodes].every(own)))return;
