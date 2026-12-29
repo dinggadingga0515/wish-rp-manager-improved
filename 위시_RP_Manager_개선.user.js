@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         🪽위시 RP Manager(키메라 버전)
 // @namespace    local.rp.context.manager
-// @version      0.18.4.92
+// @version      0.18.4.97
 // @description  [키메라 버전] 장기 RP의 현재상태·날짜로그·인물·타임라인·자료집을 관리하고, 검수형 AI 생성·컨텍스트 주입·통합 백업·기존 백업 이사를 지원합니다.
 // @author       딩가딩가
 // @license      All Rights Reserved
@@ -188,7 +188,7 @@ const wrpmStartup=(()=>{
       host=document.createElement('div');host.id='wish-rpcm-startup-status';
       const root=host.attachShadow({mode:'open'}),style=document.createElement('style'),card=document.createElement('section'),title=document.createElement('strong'),text=document.createElement('span'),close=document.createElement('button');
       style.textContent=':host{all:initial}section{box-sizing:border-box;width:280px;border:1px solid #a8afc0;border-radius:12px;background:#202638;color:#f1f3f8;padding:12px;font:13px/1.5 system-ui;box-shadow:0 4px 20px #0005}strong,span{display:block}span{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:5px}button{font:inherit;margin-top:8px;padding:5px 9px;border:1px solid #a8afc0;border-radius:6px;background:#343c51;color:#fff;cursor:pointer}';
-      title.textContent='WISH 0.18.4.92 · 키메라 버전 실행 상태';text.setAttribute('role','status');text.setAttribute('aria-live','polite');close.type='button';close.textContent='닫기';close.onclick=()=>{dismissed=true;host?.remove();host=null;stop();};
+      title.textContent='WISH 0.18.4.97 · 키메라 버전 실행 상태';text.setAttribute('role','status');text.setAttribute('aria-live','polite');close.type='button';close.textContent='닫기';close.onclick=()=>{dismissed=true;host?.remove();host=null;stop();};
       card.append(title,text,close);root.append(style,card);document.documentElement.append(host);
       for(const [k,v]of Object.entries({position:'fixed',right:'16px',top:'200px','z-index':'2147483647',display:'block',visibility:'visible',opacity:'1',width:'280px',height:'auto'}))host.style.setProperty(k,v,'important');
     }
@@ -1203,13 +1203,13 @@ const wrpmFullBackupV2 = (() => {
   // 버전별 키를 쓰면 구버전과 신버전이 동시에 설치됐을 때 둘 다 실행될 수 있습니다.
   // 모든 버전이 공유하는 고정 키로 중복 실행을 막습니다.
   if(window.__WISH_RP_MANAGER_LOADED__){wrpmStartup.status('duplicate','다른 RP Manager가 실행 중입니다. 버전: '+String(window.__WISH_RP_MANAGER_LOADED__.version||'알 수 없음'));return;}
-  window.__WISH_RP_MANAGER_LOADED__ = { version: '0.18.4.92(키메라 버전)', loadedAt: Date.now() };
+  window.__WISH_RP_MANAGER_LOADED__ = { version: '0.18.4.97(키메라 버전)', loadedAt: Date.now() };
   // 같은 페이지에 남아 있는 v0.8.10 복사본이 뒤늦게 시작되는 경우도 차단합니다.
   window.__RP_MANAGER_0810_LOADED__ = true;
 
   const APP = {
     name: '🪽위시 RP Manager(키메라 버전)',
-    version: '0.18.4.92',
+    version: '0.18.4.97',
     releaseStage: '키메라 버전',
     buildLabel: '',
     dbName: 'RPContextManagerDB',
@@ -9834,20 +9834,33 @@ ${dialogueText}`;
     return enabled;
   }
 
-  async function togglePersonInjectionSafely(room,arg,overlay) {
-    const keys=['knowledgeInjectionEnabled','speechInjectionEnabled','relationshipInjectionEnabled','personStateInjectionEnabled','personBundleV01411'];
-    const snap=keys.map(key=>[key,Object.prototype.hasOwnProperty.call(room,key),room[key]]);
+  // enabled를 주면 그 값으로, 없으면 반대로 바꾼다.
+  async function togglePersonInjectionSafely(room,arg,overlay,enabled) {
+    const kinds=['knowledge','speech','relationship'],values=()=>kinds.map(kind=>personInjectionEnabled(room,kind));
+    const before=values();let changed=before;
     try {
-      togglePersonInjection(room,arg);
-      await saveRoom(room);
+      if(typeof enabled==='boolean')setPersonInjectionEnabled(room,arg,enabled);else togglePersonInjection(room,arg);
+      changed=values();
+      // 설정만 먼저 저장하면 반영 중 새로고침했을 때 화면과 실제 주입이 어긋난다. 바뀐 주입 항목이 있으면 재계산이 설정까지 함께 저장한다.
+      if(!await rebuildPendingKnowledgeItem(room))await saveRoom(room);
     } catch (error) {
-      for(const [key,had,value] of snap){if(had)room[key]=value;else delete room[key];}
+      // 이번에 바꾼 종류만, 그사이 사용자가 다시 바꾸지 않았을 때 되돌린다.
+      const now=values();
+      kinds.forEach((kind,i)=>{if(before[i]!==changed[i]&&now[i]===changed[i])setPersonInjectionEnabled(room,kind,before[i]);});
+      // 연달아 누르거나 앞서 미룬 변경이 있으면 항목이 섞여 남는다. 남은 설정으로 다시 계산하고, 서버와 다르면 주입 확인이 이어서 보낸다.
+      const pending=room.pending,items=clonePendingItems(pending?.items);
+      if(items.length){
+        await rebuildPendingKnowledgeItem(room,{sync:false});
+        if(!pending.items.length)pending.items=items;
+        else if(Array.isArray(pending.lastVerifiedItems)){
+          const same=rpcmCarrierItemsSignature(activePendingItems(pending))===rpcmCarrierItemsSignature(pending.lastVerifiedItems);
+          if(!same)pendingMarkUnverified(room,pending,{verifiedAt:null});
+          else if(!pending.verified){pending.verified=true;pending.verifiedAt=Date.now();}
+        }
+      }
+      await saveRoom(room).catch(()=>{});
       notify(`인물정보 주입 갱신 실패: ${error.message}`,'error',6000);
-      renderPersonCoreUi(room,overlay);
-      return;
     }
-    try { await rebuildPendingKnowledgeItem(room); }
-    catch (error) { notify(`인물정보 주입 갱신 실패: ${error.message}`,'error',6000); }
     renderPersonCoreUi(room,overlay);
   }
 
@@ -10076,44 +10089,32 @@ ${dialogueText}`;
     return [...byName.values()];
   }
 
-  function personInformationItem(room, bundle, prepared = null, relevantKnowledgeIds = null) {
-    const conflict = prepared?.conflicts || knowledgeConflicts(room);
+  // knownLines: 이 인물 혼자 갖는 인지 문장. sharedNote: 공용 항목에 이름이 있는 인물은 다른 내용이 없어도 자기 항목을 갖는다(null이면 해당 없음).
+  function personInformationItem(room, bundle, prepared = null, knownLines = [], sharedNote = null) {
     const name = bundle.name;
     const player = prepared?.player ?? currentPersonPlayerName(room,prepared);
-    const valid = room.knowledgeInjectionEnabled ? bundle.knowledge.filter(card => {
-      const key = `${card.person.trim().toLocaleLowerCase()}\u0000${card.fact.trim().toLocaleLowerCase()}`;
-      return card.fact.trim() && rpcmKnowledgeCanInject(card)
-        && (card.status !== 'mistaken' || card.actualFact.trim()) && !conflict.has(key);
-    }) : [];
-    const candidates = valid.filter(card => card.autoPinned !== true && card.inject && card.autoExcluded !== true);
-    const knowledge = valid.filter(card => card.autoPinned === true
-      || (candidates.includes(card) && (!relevantKnowledgeIds || relevantKnowledgeIds.has(card.id))));
-    // 무관한 일반 후보는 버리지 않고 한 줄(카드당 80자 이내)로만 남긴다. 세부 문구는 넣지 않는다.
-    const briefLine = card => `- ${String(card.fact).replace(/\s+/g, ' ').trim().slice(0, 60)}: 장면과 무관, 세부 생략`;
-    const shortKeep = relevantKnowledgeIds ? candidates.filter(card => !relevantKnowledgeIds.has(card.id) && briefLine(card).length >= rpcmKnowledgeLine(card, bundle.name).length) : [];
-    knowledge.push(...shortKeep);
-    const brief = relevantKnowledgeIds ? candidates.filter(card => !relevantKnowledgeIds.has(card.id) && !shortKeep.includes(card))
-      .map(briefLine) : [];
     const speech = personInjectionEnabled(room,'speech') ? bundle.speech.filter(record => record.inject && (!player || record.target.trim() === player)) : [];
     const relationships = personInjectionEnabled(room,'relationship') ? bundle.relationship.filter(record => record.inject && (!player || record.target.trim() === player)) : [];
-    if (!knowledge.length && !brief.length && !speech.length && !relationships.length) return null;
-    const labels = KNOWLEDGE_STATUS_LABELS;
+    const own = knownLines.length > 0 || speech.length > 0 || relationships.length > 0;
+    if (!own && sharedNote === null) return null;
     const related = relationships.map(record => [record.official && `실제 관계: ${record.official}`, record.stance && `${name}의 태도: ${record.stance}`, record.conflict && `남은 갈등·경계: ${record.conflict}`, record.trajectory && `핵심 전환: ${record.trajectory}`].filter(Boolean).join('\n')).join('\n\n');
     const spoken = speech.map(record => [record.address && `호칭: ${record.address}`, record.tone && `말투: ${record.tone}`, record.context && `적용 조건: ${record.context}`].filter(Boolean).join(' · ')).join('\n');
-    const known = [...knowledge.map(card=>rpcmKnowledgeLine(card,name)), ...brief].join('\n');
-    const content = [
-      `[${name} → ${player || '상대'} · 인물정보]`,
+    const known = knownLines.join('\n');
+    // 인지는 그 인물 자신의 지식이라 상대 이름이 필요 없다. 빈 글이면 항목만 남고 전송 글에서는 빠진다.
+    const content = !own ? sharedNote : [
+      related || spoken ? `[${name} → ${player || '상대'} · 인물정보]` : `[${name} · 인지정보]`,
       '한 인물의 인지·태도·호칭은 다른 인물의 지식이나 USER의 내면으로 옮기지 않는다.',
       related && `[관계·감정선]\n${related}`,
       spoken && `[호칭·말투]\n${spoken}`,
       known && `[인지 상태]\n${known}`,
+      sharedNote,
     ].filter(Boolean).join('\n\n');
     return { slotId:'person:' + encodeURIComponent(name), personName:name, title:`${name} · 인물정보`, group:'knowledge', content,
       totalTurns:APP.defaultRetentionTurns, usedTurns:0, autoType:'person', recallReason:`최근 RP에서 ${name} 언급 · 인지·관계·호칭 함께 선택` };
   }
 
   function relevantKnowledgeCardIds(room, bundles, contextText, scan) {
-    const out = new Set();
+    const out = new Map(); // 카드 ID → 관련도 점수
     const query = stripAutomationNoise(contextText);
     if (!room.knowledgeInjectionEnabled || !query) return out;
     const queryLower = query.toLowerCase(), queryTokens = tokenizeRecallText(query);
@@ -10134,12 +10135,17 @@ ${dialogueText}`;
     }
     // 같은 방 모든 카드 기준 문서: 희귀도(df)와 흔한 단어 판정에 쓴다. 카드 문장은 제목이 아니라 본문이다.
     const sep = /[·|｜,/]+/;
-    const docById = new Map(), all = [];
+    // 같은 문구를 여러 인물이 가져도 한 문서로 센다. 인물 수만큼 세면 드문 사실이 흔한 말로 보인다.
+    const docById = new Map(), docByText = new Map(), all = [];
     for (const card of scan.cards) {
       if (!String(card.fact || '').trim()) continue;
-      const line = [card.fact, card.actualFact, card.knownPart].map(v => String(v || '').trim()).filter(Boolean).join(' ');
+      const parts = [card.fact, card.actualFact, card.knownPart].map(v => String(v || '').trim());
+      const textKey = parts.join('\u0000'), known = docByText.get(textKey);
+      if (known) { docById.set(card.id, known); continue; }
+      const line = parts.filter(Boolean).join(' ');
       const base = recallDocForBlock({ key:'knowledge:' + card.id, raw:line, events:'', body:line });
       const doc = { ...base, phrases:String(card.fact).split(sep).map(v => v.trim().toLowerCase()).filter(v => v.length >= 2) };
+      docByText.set(textKey, doc);
       docById.set(card.id, doc);
       all.push(doc);
     }
@@ -10167,57 +10173,149 @@ ${dialogueText}`;
         const ev = localRecallCoreEvidence(doc, queryTokens, queryLower, characterTerms, all.length, df, matchedAll[indexOf.get(doc)]);
         const words = [...new Set(ev.matchedCoreTokens)];
         const meaningful = words.filter(w => !words.some(o => o !== w && o.includes(w)));
-        if (ev.matchedPhrases.length || (meaningful.length >= 2 && ev.coreScore >= 4)) out.add(card.id);
+        if (ev.matchedPhrases.length || (meaningful.length >= 2 && ev.coreScore >= 4)) out.set(card.id, ev.coreScore);
       }
     }
     return out;
   }
 
-  function knowledgeInjectionItems(room, contextText = '', prepared = null) {
+  const KNOWLEDGE_INJECTION_MAX_CHARS = 6000;
+  const KNOWLEDGE_SHARED_NOTE = "다른 인물과 문장이 같은 인지는 '여러 인물의 인지 상태'에 있음";
+
+  // 고정 표시 → 경계 카드(오해·모름·숨김) → 관련도순으로 상한까지 고른다. 출력 문장이 글자까지 같은 카드만 인물 이름을 묶는다.
+  // sharedOff: 공용 항목을 끈 주입 세션. 출력되지 않는 공용 문장이 상한을 차지하지 않게 한다.
+  function allocateKnowledgeLines(bundles, scan, scores, sharedOff = false) {
+    const units = new Map();
+    for (const bundle of bundles) for (const card of bundle.knowledge) {
+      const key = `${card.person.trim().toLocaleLowerCase()}\u0000${card.fact.trim().toLocaleLowerCase()}`;
+      const pinned = card.autoPinned === true && !!card.fact.trim() && rpcmKnowledgeCanInject(card) && !scan.conflicts.has(key);
+      if (!pinned && !scores.has(card.id)) continue;
+      const line = rpcmKnowledgeLine(card, bundle.name);
+      if (!units.has(line)) units.set(line, { line, names:new Set(), pinned:false, guard:false, score:0 });
+      const unit = units.get(line);
+      unit.names.add(bundle.name);
+      unit.pinned ||= pinned;
+      unit.guard ||= ['mistaken','does-not-know'].includes(card.status) || !!card.hiddenFrom?.length || !!card.concealments?.length;
+      unit.score = Math.max(unit.score, scores.get(card.id) || 0);
+    }
+    let used = 0;
+    return [...units.values()].sort((a, b) => b.pinned - a.pinned || b.guard - a.guard || b.score - a.score).filter(unit => {
+      const size = unit.names.size === 1 ? unit.line.length + 1 : sharedOff ? 0 : unit.line.length + [...unit.names].join(', ').length + 2;
+      if (!unit.pinned && used + size > KNOWLEDGE_INJECTION_MAX_CHARS) return false;
+      used += size;
+      return true;
+    });
+  }
+
+  // excluded: 이번 주입 세션에서 뺀 항목 ID. keep: 최근 RP에서 감지되지 않아도 항목을 유지할 ID(간편 주입에서 직접 켠 인물).
+  function knowledgeInjectionItems(room, contextText = '', prepared = null, { excluded = new Set(), keep = new Set() } = {}) {
     const cleanText = String(contextText || '');
     if (!cleanText.trim()) return [];
     const scan = prepared || rpcmPreparePersonScan(room);
+    const idOf = name => 'person:' + encodeURIComponent(name);
     const detected = scan.bundles.filter(bundle => {
+      if (keep.has(idOf(bundle.name))) return true;
       const slot = scan.slots.get(bundle.name);
       const evidence = characterRpDetectionEvidence(cleanText,
         { ...slot, title:bundle.name }, scan.owners, bundle.name);
       return evidence.accepted;
     });
-    const relevant = relevantKnowledgeCardIds(room, detected, cleanText, scan);
-    return detected.map(bundle => personInformationItem(room, bundle, scan, relevant)).filter(Boolean);
+    const sharedOff = excluded.has('knowledge:master');
+    const lines = room.knowledgeInjectionEnabled
+      ? allocateKnowledgeLines(detected.filter(bundle => !excluded.has(idOf(bundle.name))), scan, relevantKnowledgeCardIds(room, detected, cleanText, scan), sharedOff) : [];
+    const shared = lines.filter(unit => unit.names.size > 1);
+    const sharedNames = new Set(shared.flatMap(unit => [...unit.names]));
+    const note = sharedOff ? '' : KNOWLEDGE_SHARED_NOTE;
+    const out = detected.map(bundle => personInformationItem(room, bundle, scan,
+      lines.filter(unit => unit.names.size === 1 && unit.names.has(bundle.name)).map(unit => unit.line),
+      sharedNames.has(bundle.name) ? note : keep.has(idOf(bundle.name)) ? '' : null)).filter(Boolean);
+    if (shared.length) out.push({ slotId:'knowledge:master', title:'여러 인물의 인지 상태', group:'knowledge',
+      content:'각 줄의 상태는 적힌 인물 각각에게만 적용한다. 다른 인물이나 USER의 지식으로 옮기지 않는다.\n'
+        + shared.map(unit => `- ${[...unit.names].join(', ')} ${unit.line.slice(2)}`).join('\n'),
+      totalTurns:APP.defaultRetentionTurns, usedTurns:0, autoType:'person', recallReason:'최근 RP에서 언급된 여러 인물의 인지 문장이 같아 이름만 묶음' });
+    return out;
   }
 
   function isKnowledgePendingItem(item) {
     return item?.slotId === 'knowledge:master' || String(item?.slotId || '').startsWith('person:');
   }
 
-  async function rebuildPendingKnowledgeItem(room) {
+  // sync:false는 항목만 다시 계산한다. 전송과 실패 복구는 부른 쪽(간편 주입)이 맡는다.
+  async function rebuildPendingKnowledgeItem(room, { sync = true, keep } = {}) {
     if (!room?.pending) return;
     const pending = room.pending;
-    ensureVerifiedPendingSnapshot(pending);
+    if (sync) ensureVerifiedPendingSnapshot(pending);
     const pendingBefore=rpcmRoomClone(pending);
     const oldItems = clonePendingItems(pending.items);
     const scan = rpcmPreparePersonScan(room);
     const removedKeys = new Set(quickRemovedPendingItems(pending).map(item => item.slotId));
-    const fresh = knowledgeInjectionItems(room, room.autoRecallContextText, scan);
+    // 유지 턴이 끝난 인물은 공용 문장으로도 되살리지 않는다.
+    const active = new Set(activePendingItems(pending).map(item => item.slotId));
+    const expired = oldItems.filter(item => String(item.slotId || '').startsWith('person:') && !active.has(item.slotId)).map(item => item.slotId);
+    const fresh = knowledgeInjectionItems(room, room.autoRecallContextText, scan, { excluded:new Set([...removedKeys, ...expired]), keep });
     const previousById = new Map((pending.items || []).filter(isKnowledgePendingItem).map(item => [item.slotId, item]));
     pendingApply(pending, items => ({ items: [
       ...items.filter(item => !isKnowledgePendingItem(item)),
       ...fresh.filter(item => !removedKeys.has(item.slotId)).map(item => {
-        const previous = previousById.get(item.slotId);
+        let previous = previousById.get(item.slotId);
+        // 공용 항목에 새 인물이 들어오면 유지 턴을 처음부터 센다.
+        if (item.slotId === 'knowledge:master' && previous) {
+          const names = row => String(row.content).split('\n').filter(line => line.startsWith('- ')).flatMap(line => line.slice(2).split(' [')[0].split(', '));
+          const before = new Set(names(previous));
+          if (names(item).some(name => !before.has(name))) previous = null;
+        }
         return { ...item, totalTurns:previous?.totalTurns ?? item.totalTurns, usedTurns:previous?.usedTurns ?? 0 };
       }),
     ] }));
+    if (!sync) return;
     const before = oldItems.filter(isKnowledgePendingItem).map(item => [item.slotId,item.content,item.totalTurns,item.usedTurns]);
     const after = pending.items.filter(isKnowledgePendingItem).map(item => [item.slotId,item.content,item.totalTurns,item.usedTurns]);
     if (JSON.stringify(before) === JSON.stringify(after)) return;
-    const attemptedPending=rpcmRoomClone(room.pending);
+    if (!activePendingItems(room.pending).length) {
+      ensureDirectReleasePendingItems(room, room.pending);
+      applyQuickItemSuppression(room.pending);
+    }
+    // 보낼 항목이 없으면 해제와 같다. 해제는 끊겨도 이어서 정리하는 기존 경로를 쓴다.
+    if (!activePendingItems(room.pending).length) {
+      // 해제 표시를 설정과 한 번에 저장한다. 저장이 안 되는 상태면 여기서 멈춰 주입을 그대로 둔다.
+      room.pending = rpcmRoomClone(pendingBefore);
+      const stopKeys = ['pending','carrierRevision','carrierStopRequested','carrierCleanup'], prior = new Map(stopKeys.filter(key => Object.hasOwn(room, key)).map(key => [key, rpcmRoomClone(room[key])]));
+      pendingStop(room);
+      try { await saveRoom(room); }
+      catch (error) { for (const key of stopKeys) if (prior.has(key)) room[key] = prior.get(key); else delete room[key]; throw error; }
+      // 해제 표시 뒤에 방을 옮기는 등으로 정리가 미뤄져도 꺼진 상태가 맞다. 남은 정리는 방을 다시 열 때 이어진다.
+      const ended = await restorePending(room, 'empty').catch(error => { if (room.pending) throw error; return {}; });
+      if (ended.restored) notifyInjectionEnded(room, 'empty');
+      return { active:0, cleared:true };
+    }
+    let attemptedPending=rpcmRoomClone(room.pending);
     try {
+      // 서버 반영이 끊겨도 방을 열 때의 주입 확인이 이어서 보내도록 새 항목을 '확인 전'으로 먼저 저장한다.
+      pendingMarkUnverified(room, room.pending, { verifiedAt:null });
+      await saveRoom(room);
+      attemptedPending=rpcmRoomClone(room.pending);
       return await syncPendingCarrier(room, 'person-bundles-edit');
     } catch (error) {
+      // 답변이 생성·교체 중이라 미뤄졌을 뿐이면 저장해 둔 새 항목을 주입 확인이 이어서 보낸다.
+      if (['RPCM_CARRIER_TARGET_CHANGED','RPCM_HISTORY_STALE'].includes(error?.code)) {
+        if (room.pending && room === state.currentRoom) {
+          state.lastCarrierVerifyAt = 0;
+          setCarrierSyncStatusUi(room, 'idle');
+          notify('대화가 바뀌는 중입니다. 바꾼 내용은 저장했고, 주입은 잠시 뒤 자동으로 반영합니다.', 'info', 5000);
+        }
+        return { active:activePendingItems(room.pending).length, cleared:false, suspended:true };
+      }
       if(rpcmRollbackDesiredPending(room,pendingBefore,attemptedPending))await saveRoom(room);
       throw error;
     }
+  }
+
+  // 인물 항목을 직접 빼거나 지운 뒤, 전송하기 전에 공용 문장도 맞춘다. 인지 주입이 OFF이고 공용 항목도 없으면 다시 계산하지 않는다.
+  async function refreshSharedKnowledge(room) {
+    const pending = room?.pending;
+    if (!pending || !String(room.autoRecallContextText || '').trim()) return;
+    if (!room.knowledgeInjectionEnabled && !(pending.items || []).some(item => item.slotId === 'knowledge:master')) return;
+    await rebuildPendingKnowledgeItem(room, { sync:false, keep:new Set(activePendingItems(pending).map(item => item.slotId)) });
   }
 
   function knowledgeSimilarCandidates(cards,limit=20) {
@@ -10263,7 +10361,7 @@ ${dialogueText}`;
     const label = KNOWLEDGE_STATUS_LABELS;
     const categoryTabs = `<div class="rpcm-knowledge-category-tabs" role="tablist" aria-label="인지 카드 카테고리"><button type="button" data-knowledge-category="all" aria-selected="${activeCategory === 'all'}">전체 <small>${cards.length}</small></button>${KNOWLEDGE_CATEGORY_DEFS.map(row => `<button type="button" data-knowledge-category="${row.id}" aria-selected="${activeCategory === row.id}">${row.label} <small>${categoryCounts[row.id] || 0}</small></button>`).join('')}</div>`;
     panel.innerHTML = `<div class="rpcm-knowledge-head"><div><strong>🔎 인물별 인지 현황 · ${cards.length}개</strong><span>인지 카드를 내용별로 자동 분류해 모아 봅니다. 카드 편집에서 분류를 직접 고정할 수도 있습니다.</span></div><label><input type="checkbox" id="rpcm-knowledge-enabled" ${room.knowledgeInjectionEnabled ? 'checked' : ''}> 인지 주입 ${room.knowledgeInjectionEnabled ? 'ON' : 'OFF'}</label><button type="button" id="rpcm-knowledge-add">＋ 카드 추가</button></div>
-      <div class="rpcm-knowledge-note">확인되지 않은 ‘모름’은 만들지 마세요. <b>미확인</b>은 저장만 되고 주입에서 빠집니다. 이름과 사실이 같은 카드의 판정이 충돌하면 해당 카드들을 주입하지 않습니다. ${room.knowledgeInjectionEnabled ? `현재 주입 가능 ${Math.max(0, actual)}개` : `주입 OFF · 포함 체크 ${eligible}개`}${conflicts.size ? ` · <b>충돌 ${conflicts.size}건 확인 필요</b>` : ''}</div>
+      <div class="rpcm-knowledge-note">확인되지 않은 ‘모름’은 만들지 마세요. <b>미확인</b>은 저장만 되고 주입에서 빠집니다. 이름과 사실이 같은 카드의 판정이 충돌하면 해당 카드들을 주입하지 않습니다. ${room.knowledgeInjectionEnabled ? `현재 주입 가능 ${Math.max(0, actual)}개 · 인지 문장 기본 한도 6,000자(고정 카드는 넘어도 포함 · 제목·안내문 별도), 관련도순` : `주입 OFF · 포함 체크 ${eligible}개`}${conflicts.size ? ` · <b>충돌 ${conflicts.size}건 확인 필요</b>` : ''}</div>
       ${duplicateCandidates.length?`<details class="rpcm-knowledge-duplicates"><summary>중복 표현 검토 후보 ${duplicateCandidates.length}쌍 (자동 병합 안 함)</summary>${duplicateCandidates.map(row=>`<p><b>${esc(row.a.person)}</b> · ${esc(row.a.fact)} / ${esc(row.b.fact)} <small>${row.sameStatus?'같은 상태':'서로 다른 상태'} · ${row.sameEvidence?'같은 근거':'근거 다름'} · 각각 편집하여 확인</small></p>`).join('')}</details>`:''}
       ${categoryTabs}
       <div class="rpcm-knowledge-list">${visibleCards.length ? visibleCards.map(card => {
@@ -10316,8 +10414,7 @@ ${dialogueText}`;
     });
     listen('change', event => {
       if (event.target.id === 'rpcm-knowledge-enabled') {
-        setPersonInjectionEnabled(room, 'knowledge', event.target.checked);
-        void persist().then(() => renderModalIfOpen());
+        void togglePersonInjectionSafely(room, 'knowledge', overlay, event.target.checked).then(() => renderModalIfOpen());
       } else if (event.target.matches('[data-field]')) {
         editCard(event.target, true);
         if (event.target.dataset.field === 'person' && overlay.querySelector('#rpcm-person-filter')?.value) state.personFilter = event.target.value.trim(); // 고른 인물로 거르는 중이면 이름을 바꾼 카드가 사라지지 않게 따라간다
@@ -11252,6 +11349,10 @@ ${dialogueText}`;
     backdrop.querySelector('[data-delete-confirm]').onclick=async()=>{
       const button=backdrop.querySelector('[data-delete-confirm]');button.disabled=true;
       const cascade=backdrop.querySelector('[data-delete-incoming]').checked;
+      // 주입을 옮기는 중에 지우면 저장본만 지워지고 화면과 서버에는 남는다. 진행 중인 주입 작업이 끝난 뒤 지운다.
+      const carrierKey=pendingCarrierSyncKey(room);
+      if(state.pendingCarrierSyncQueues.has(carrierKey))notify('진행 중인 주입 작업이 끝나면 삭제합니다.','info',3000);
+      while(state.pendingCarrierSyncQueues.has(carrierKey))await state.pendingCarrierSyncQueues.get(carrierKey).catch(()=>{}).then(()=>new Promise(resolve=>setTimeout(resolve,0)));
       const before=JSON.stringify(room),candidate=structuredClone(room);
       const removedIds=new Set((candidate.slots||[]).filter(slot=>slot.group==='character'&&same(slot.title)).map(slot=>String(slot.id)));
       candidate.slots=(candidate.slots||[]).filter(slot=>!(slot.group==='character'&&same(slot.title)));
@@ -11263,7 +11364,17 @@ ${dialogueText}`;
       if(candidate.pending){
         const keep=item=>!removedIds.has(String(item.slotId||''))&&String(item.slotId||'')!==`person:${encodeURIComponent(name)}`;
         pendingApply(candidate.pending,(items,removed)=>({items:items.filter(keep),quickRemovedItems:removed.filter(keep)}));
+        // 남은 인물과 공용 문장을 저장 전에 다시 계산한다. 저장 뒤에 하면 끊겼을 때 옛 문장이 이어서 나간다.
+        if(String(candidate.autoRecallContextText||'').trim())await rebuildPendingKnowledgeItem(candidate,{sync:false,keep:new Set(activePendingItems(candidate.pending).map(item=>item.slotId))});
       }
+      const changed=!!candidate.pending&&rpcmCarrierItemsSignature(activePendingItems(candidate.pending))!==rpcmCarrierItemsSignature(activePendingItems(room.pending));
+      if(changed){
+        ensureDirectReleasePendingItems(candidate,candidate.pending);applyQuickItemSuppression(candidate.pending);
+        // 빈 목록으로 저장하면 다시 열 때 켜 둔 설정으로 채워진다. 보낼 항목이 없으면 해제로 저장한다.
+        if(activePendingItems(candidate.pending).length)pendingMarkUnverified(null,candidate.pending,{verifiedAt:null});else pendingStop(candidate);
+      }
+      if(!backdrop.isConnected)return; // 기다리는 사이 취소하면 지우지 않는다.
+      const wanted=clonePendingItems(candidate.pending?.items);
       try{
         if(JSON.stringify(room)!==before)throw new Error('인물 정보가 변경되었습니다. 삭제 범위를 다시 확인해 주세요.');
         await saveRoom(candidate);
@@ -11273,7 +11384,15 @@ ${dialogueText}`;
         if(JSON.stringify(room)!==before)throw new Error('삭제 중 방 데이터가 바뀌었습니다. 새로고침 후 확인해 주세요.');
         rpcmReplaceRoomObject(room,stored);state.personCoreSelectedActor='';state.personFilter='';
         close();closeEditor();renderPersonCoreUi(room,overlay);renderPersonPanel(room,overlay);
-        if(room.pending)try{await syncPendingCarrier(room,'person-delete');}catch(error){notify(`인물은 로컬에서 삭제됐지만 현재 주입 갱신에 실패했습니다: ${error.message}`,'error');}
+        if(changed)try{
+          if(room.pending)await syncPendingCarrier(room,'person-delete');
+          else{if(!(await restorePending(room,'empty')).restored)return;notifyInjectionEnded(room,'empty');}
+        }catch(error){
+          // 서버를 직전 본문으로 되돌렸으면 주입 항목도 삭제 전으로 돌아와 있다. 삭제한 상태로 맞춰 두면 주입 확인이 이어서 보낸다.
+          if(room.pending){pendingApply(room.pending,()=>({items:wanted}));pendingMarkUnverified(room,room.pending,{verifiedAt:null});state.lastCarrierVerifyAt=0;await saveRoom(room).catch(()=>{});}
+          notify(`${name} 인물은 삭제했지만 서버 주입 정리가 남았습니다. 자동으로 다시 시도합니다: ${error.message}`,'warn',6500);
+          return;
+        }
         notify(`${name} 인물 삭제를 저장했습니다.`,'success');
       }catch(error){notify(`인물 삭제 실패: ${error.message}`,'error');button.disabled=false;}
     };
@@ -11501,9 +11620,7 @@ ${dialogueText}`;
         if (editing.has(node.dataset.personRecord)) { node.open = true; node.querySelector('.rpcm-person-fields').hidden = false; node.querySelector('.rpcm-person-read').hidden = true; }
       }
       parent.querySelector('.rpcm-person-injection').onchange = async event => {
-        setPersonInjectionEnabled(room,type,event.target.checked);
-        await saveRoom(room);
-        try { await rebuildPendingKnowledgeItem(room); } catch (error) { notify(`인물정보 주입 갱신 실패: ${error.message}`, 'error', 5400); }
+        await togglePersonInjectionSafely(room,type,overlay,event.target.checked);
         renderModalIfOpen();
       };
       parent.querySelector('.rpcm-person-add').onclick = async () => {
@@ -20035,7 +20152,9 @@ ${dialogueText}`;
   const WISH_CONTEXT_GUIDE = "[RP 연속성 참고]\n아래는 RP의 진행 지시·설정·기억을 모은 관리 자료다. 지시와 참고 내용을 구분해 적용한다. 사용자 고정 지침·명시한 OOC·필수 조건·금지는 그대로 적용하며, 참고 안내를 이유로 그 의미·강도·직접성·구체성·강제도를 약화하거나 자료를 임의로 삭제·순화·재해석하지 않는다. 블록·안내문 자체는 출력하거나 극중 정보로 취급하지 않으며, 기록된 내용은 인물별 경험·인지 범위에서 활용한다.\n사실·시점: 사용자의 직접 지시·정정(OOC)과 RP에서 확정된 최신 변화가 저장 기록보다 우선한다. 사용자 고정 지침은 인물의 주장·추측·AI 해석으로 변경하지 않는다. 사건·상태 저장값이 충돌하면 현재 장면 시점에 유효한 최신 확정값을 우선하고, 선후가 불명확하면 해당 정보의 전용 칸을 기준으로 한다. 발언·주장·생각의 존재와 그 내용의 진위는 별개다. 과거 장면은 당시 인지 범위를 따르며, 옛 값의 재현·언급은 현재값의 변경이 아니다.\n사용: 기록은 필요할 때 참고하며, 실렸다는 이유로 모두 드러내거나 기록된 반응을 매번 재현할 필요는 없고, 아직 결말이 나지 않은 서사 고리도 장면이 그 일로 이어질 때 자연스럽게 반영할 뿐 억지로 꺼내거나 해결하지 않는다. 기록에 없는 과거를 없던 일로 단정하거나 임의로 채우지 않는다. 응답은 저장 기록체가 아닌 해당 RP의 언어·문체·출력 지시를 따른다.\n표기: 기호는 각 기록의 작성 규약을 따르고, 규약이 드러나지 않으면 문맥으로 읽는다. 뜻이 분명하지 않은 기호로 방향·선후·인과를 단정하지 않는다. 인용·약속어·암호·사용자 작성문의 기호는 원래 뜻을 유지한다.\n\n";
 
   function buildContextBlockFromItems(items, formatCache = null) {
-    const active = (items || []).filter(i => String(i.content || '').trim());
+    let active = (items || []).filter(i => String(i.content || '').trim());
+    // 남은 것이 빈 인물 항목뿐이면 이름만 보내 주입을 이어 간다.
+    if (!active.length) active = (items || []).filter(isKnowledgePendingItem);
     if (!active.length) return '';
     const groupLabels = { character:'캐릭터', item:'중요 물품', extra:'기타', lore:'자료집' };
     const grouped = { character:[], item:[], extra:[], lore:[] };
@@ -23328,6 +23447,7 @@ ${dialogueText}`;
         }
       }
       if (!changed) return;
+      if ([...desired.keys()].some(key => isKnowledgePendingItem(known.get(key)))) await refreshSharedKnowledge(room);
       attemptedPending=rpcmRoomClone(room.pending);
       const result = await syncPendingCarrier(room, 'quick-panel');
       if (result.cleared || !room.pending) {
@@ -24576,6 +24696,7 @@ ${dialogueText}`;
       if (!removed.some(item => pendingItemIdentity(item) === identity)) removed.push({ ...current });
       return { quickRemovedItems: removed, items: items.filter(item => pendingItemIdentity(item) !== identity) };
     });
+    if (isKnowledgePendingItem(current)) await refreshSharedKnowledge(room);
     await syncPendingCarrier(room, 'main-log-remove');
     await saveRoom(room);
   }
@@ -24721,8 +24842,9 @@ ${dialogueText}`;
 
 
   function autoDetectPersonProfiles(room, cleanFreshText) {
-    const found = knowledgeInjectionItems(room, cleanFreshText);
-    if (!room.pending) return found.map(item => item.personName);
+    const found = knowledgeInjectionItems(room, cleanFreshText, null, { excluded:new Set(quickRemovedPendingItems(room.pending).map(item => item.slotId)) });
+    const names = found.map(item => item.personName).filter(Boolean); // 공용 항목은 인물 수에 세지 않는다
+    if (!room.pending) return names;
     const foundIds = new Set(found.map(item => item.slotId));
     pendingApply(room.pending, (items, removed) => {
       const removedKeys = new Set(removed.map(item => item.slotId));
@@ -24736,7 +24858,7 @@ ${dialogueText}`;
       }
       return { items: nextItems };
     });
-    return found.map(item => item.personName);
+    return names;
   }
 
   function refreshPendingLoreItems(room, contextText = '') {
@@ -24913,7 +25035,7 @@ ${dialogueText}`;
       else if(item.group==='item'||item.group==='character'){
         method='로컬 RP 언급 감지';const slot=room.slots.find(row=>row.id===item.slotId);
         reason=slot?.autoExcluded||(slot?.manualInjectionOverride==='off'&&!characterUncheckedAutoSelectionAllowed(room,slot))?'사용자 자동 주입 제외 설정':slot?.enabled===false?'최근 RP에서 감지 조건을 충족하지 못해 자동 선택 해제':'현재 주입 용량에 맞추는 과정에서 제외';
-      }else if(item.autoType==='person') {method='로컬 RP 언급 감지';reason='최근 RP의 인물 언급·주입 조건을 충족하지 못함';}
+      }else if(item.autoType==='person') {method='로컬 RP 언급 감지';reason='인물 언급·관련도·분량 제한에 따라 제외';}
       else if(item.group==='lore'){
         const candidate=lore.get(id);method=candidate?injectionRecheckMethod(candidate):(vectors?'로컬 + Gemini 의미검색':'로컬 검색');
         reason=candidate?'검색 후보에는 포함됐으나 자료집 개수·주입 용량 제한에서 제외':'팩·카드 설정 또는 현재 문맥의 검색 기준을 충족하지 못함';
@@ -31726,6 +31848,8 @@ Existing REF must come from this packet. NEW REF are temporary, and a NEW_P pack
     return { candidate, baseSnapshot, summary, loreDiff:diff, rawInputs:manualResultInputs('lore', values) };
   }
 
+  // API로 보내거나 여러 영역을 한 글에 묶을 때만 작게 만든다. 사용자가 복사하는 작업자료는 미리 계산할 때도 최종본과 같은 한도를 쓴다.
+  function manualPacketBudget(selection) { return selection.aiMemoryFocus || selection.integrated ? 112000 : 585000; }
   async function buildManualLorePacket(room, packetMode = 'standalone', selection = { mode:'checkpoint' }) {
     if(manualBatchRuntime.busy&&!selection.batchCreation)throw new Error('일괄 작업자료 생성이 끝난 뒤 진행해 주세요.');
     const guide = manualLoreGuideSlot(room);
@@ -31749,7 +31873,11 @@ Existing REF must come from this packet. NEW REF are temporary, and a NEW_P pack
     const mode = refs.packs.some(pack => pack.managedBy === 'ai') ? 'CONTINUE' : 'INITIAL';
     const resultContract = guide.text.includes('[[WISH_LORE_V2]]') ? MANUAL_LORE_V2_OUTPUT_CONTRACT : MANUAL_LORE_OUTPUT_CONTRACT;
     const packetBase = `[RP_MANAGER_TASK]\nTASK=lore\nMODE=${mode}\nPACKET_MODE=${packetMode}\nSOURCE_RANGE=${rangeMode}\nSOURCE_START=${sourceStart}\nSOURCE_END=${sourceEnd}\nTURN_COUNT=${fresh.length}\nOUTPUT=INCREMENTAL_UPSERT_NO_DELETE\nFACT_SOURCE=THIS_PACKET_ONLY\nROOM_SCOPE=${String(room.chatId || '')}\nGUIDE_NAME=${guideMeta.name}\nGUIDE_VERSION=${guideMeta.version}\nGUIDE_HASH=${guideMeta.hash}\nGUIDE_SOURCE=${guideMeta.source}\n[/RP_MANAGER_TASK]${guideBlock}${memoBlock ? `\n\n${memoBlock}` : ''}\n\n[REF_SNAPSHOT]\n${JSON.stringify({ packs:refs.packs, cards:refs.cards }, null, 2)}\n[/REF_SNAPSHOT]\n\n[SOURCE_MANIFEST]\n${JSON.stringify(sourceManifest, null, 2)}\n[/SOURCE_MANIFEST]\n\n[NEW_RP]\n${sourceTurns.map(([key, text]) => `[RP_TURN sourceTurnKey=${JSON.stringify(key)}]\n${text}\n[/RP_TURN]`).join('\n\n')}\n[/NEW_RP]\n\n[OUTPUT_CONTRACT]\n${resultContract}\n[/OUTPUT_CONTRACT]`;
-    const readPolicy=rpcmLoreReadPacket(packetBase+rpcmDateHintBlock(room,sourceTurns,Math.max(0,(selection.dryRun?112000:585000)-packetBase.length)),refs,sourceTurns,selection.dryRun?112000:585000);
+    // 카드가 많으면 먼저 작은 한도로 줄여 담고, 원문만으로 넘칠 때만 한도를 늘린다.
+    const small=manualPacketBudget(selection),limits=small<585000?[small]:selection.batchCreation?[112000,585000]:selection.fileExport&&selection.mode!=='checkpoint'?[585000,Infinity]:[585000];
+    let readPolicy;
+    for(const limit of limits)try{readPolicy=rpcmLoreReadPacket(packetBase+rpcmDateHintBlock(room,sourceTurns,Math.max(0,Math.min(limit,585000)-packetBase.length)),refs,sourceTurns,limit);break;}
+    catch(error){if(error.code!=='RPCM_FULL_SPLIT_REQUIRED'||limit===limits.at(-1))throw error;}
     const packet = withManualFullBuildNotice(readPolicy.packet.replace('[/RP_MANAGER_TASK]',`[/RP_MANAGER_TASK]\n\n${aiMemoryHistoryForPacket(room,'lore',startIndex,endIndex,turns)}`), selection.fullBuild);
     if (packet.length > 600000 && !selection.fileExport) throw manualPacketSizeError(packet.length, rangeMode === 'full');
     const draft = { createdAt:Date.now(), startMessageId:sourceStart, endMessageId:sourceEnd,
@@ -32284,7 +32412,7 @@ Existing REF must come from this packet. NEW REF are temporary, and a NEW_P pack
       const mid = Math.floor((low + high) / 2);
       let candidate = null;
       try { candidate = await buildManualUpdatePacket(room, task, packetMode, { mode:'custom', startKey, endKey:String(turns[mid].key), loadedTurns:turns, dryRun:true }); }
-      catch (error) { if (!/안전 표시 한도/.test(error.message)) throw error; }
+      catch (error) { if (error.code !== 'RPCM_FULL_SPLIT_REQUIRED' && !/안전 표시 한도/.test(error.message)) throw error; }
       // Leave room for the final split metadata and notice added after planning.
       if (candidate && candidate.draft.packet.length <= 495000) { best = { endIndex:mid, length:candidate.draft.packet.length }; low = mid + 1; }
       else high = mid - 1;
@@ -33448,7 +33576,7 @@ function rpcmRenderContinuityTools(overlay,room){
       const index=checks[0].index;
       const fresh=all.slice(index+1,index+1+limit);if(!fresh.length)throw new Error('시작점 이후 완료된 새 RP가 없습니다.');
       const turns=index>=0?[all[index],...fresh]:fresh,source=turns.map(turn=>[String(turn.key),String(turn.text)]),drafts={},blocks=[];
-      for(const task of tasks){const {draft}=await buildManualUpdatePacket(room,task,'standalone',{mode:'custom',loadedTurns:turns,startKey:fresh[0].key,endKey:fresh.at(-1).key,dryRun:true,batchCreation:true});draft.rangeMode='checkpoint';draft.historyTurns=[];drafts[task]=draft;blocks.push(`[DOMAIN task=${task}]\n${draft.packet.replace(/\[EXTERNAL_CHAT_TITLE\][\s\S]*?\[\/EXTERNAL_CHAT_TITLE\]/g,'').replace(/\[NEW_RP\][\s\S]*?\[\/NEW_RP\]/g,'').replace(/\[SOURCE_MANIFEST\][\s\S]*?\[\/SOURCE_MANIFEST\]/g,'')}\n[/DOMAIN]`);}
+      for(const task of tasks){const {draft}=await buildManualUpdatePacket(room,task,'standalone',{mode:'custom',loadedTurns:turns,startKey:fresh[0].key,endKey:fresh.at(-1).key,dryRun:true,batchCreation:true,integrated:true});draft.rangeMode='checkpoint';draft.historyTurns=[];drafts[task]=draft;blocks.push(`[DOMAIN task=${task}]\n${draft.packet.replace(/\[EXTERNAL_CHAT_TITLE\][\s\S]*?\[\/EXTERNAL_CHAT_TITLE\]/g,'').replace(/\[NEW_RP\][\s\S]*?\[\/NEW_RP\]/g,'').replace(/\[SOURCE_MANIFEST\][\s\S]*?\[\/SOURCE_MANIFEST\]/g,'')}\n[/DOMAIN]`);}
       const jobId='continue-'+crypto.randomUUID(),manifest=fresh.map(t=>({messageId:String(t.key),contentHash:simpleHash(t.text)})),sourceHash=await longTermHash(JSON.stringify(source));
       const outputs={currentItems:{status:'updated',reason:'변경 이유',currentState:'현재상태 전체 본문',importantItems:'중요 물품 전체 본문'},logSummary:{status:'updated',reason:'변경 이유',result:'신규·수정 날짜의 완성 블록'},personInfo:{status:'updated',reason:'변경 이유',result:'[[WISH_PERSON_V1]]\n유효한 모든 카드 JSONL 및 근거 있는 end\n[[/WISH_PERSON_V1]]'},timeline:{status:'updated',reason:'변경 이유',result:'[TIMELINE]\nREF 전체 결과\n[/TIMELINE]'},lore:{status:'updated',reason:'변경 이유',result:'[[WISH_LORE_V2]] 형식의 증분 결과 문자열'}};
       const contract={format:INTEGRATED_FORMAT,jobId,sourceHash,outputs};
@@ -33908,6 +34036,13 @@ function rpcmRenderContinuityTools(overlay,room){
     const blob=manualSplitZipBytes(files),url=URL.createObjectURL(blob),anchor=document.createElement('a');anchor.href=url;anchor.download=filename;document.body.append(anchor);anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
 
+  // 첫 구간을 만들면 알림함이 자동 저장을 예약해 '저장 중'이 된다. 예약된 저장을 지금 끝내고 이어 간다. 저장에 실패하면 그 오류로 멈춘다.
+  async function manualSettleAutoSave(room){
+    const key=String(room.chatId||''),timer=state.autoSaveTimers.get(key);
+    if(timer){clearTimeout(timer);state.autoSaveTimers.delete(key);await saveRoom(room,'split-browse-flush');}
+    const queue=state.roomSaveQueues?.get(key);if(queue)await queue;
+  }
+
   async function manualFullBuildBrowseRanges(room,task,result,turns,isOpen=()=>true){
     const progress=manualFullBuildFor(room,task),ranges=[];
     let start=0,part=1;
@@ -33917,6 +34052,7 @@ function rpcmRenderContinuityTools(overlay,room){
       if(start===result.startIndex)plan={startIndex:start,endIndex:result.endIndex};
       else {
         const saved=(progress?.partRanges||[]).find(row=>row.startIndex===start);
+        if(!saved)await manualSettleAutoSave(room);
         plan=saved||await planManualFullBuildPart(room,task,result.draft.packetMode,turns,start);
         if(start<result.startIndex)plan={...plan,endIndex:Math.min(plan.endIndex,result.startIndex-1)};
       }
@@ -33951,6 +34087,7 @@ function rpcmRenderContinuityTools(overlay,room){
       let packet=current?result.draft.packet:cache.get(selected);
       if(!packet){
         const part={...result.draft.fullBuild,...row,estimatedParts:ranges.length,totalTurns:turns.length};
+        await manualSettleAutoSave(room);
         const preview=await buildManualUpdatePacket(room,task,result.draft.packetMode,{mode:'custom',startKey:String(turns[row.startIndex].key),endKey:String(turns[row.endIndex].key),loadedTurns:turns,fullBuild:part,dryRun:true});
         packet=preview.draft.packet.replace('[/RP_MANAGER_TASK]','BROWSE_PREVIEW=YES\n[/RP_MANAGER_TASK]')+'\n\n[BROWSE_NOTE]\n이 자료는 전체 구간 탐색용입니다. EXISTING_RESULT와 REFERENCE_DATA는 탐색 시점의 저장본입니다. 같은 작업방에서 순차 처리한다면 앞 구간의 실제 완성 결과를 다음 구간의 기존 결과로 함께 제공하고 누적 처리하세요. RP Manager에서 적용할 때는 앞 구간을 먼저 저장한 뒤 최신 작업자료를 생성해 해당 구간 결과를 검증합니다. 빠진 앞 구간의 사실을 추측하지 마세요.\n[/BROWSE_NOTE]';
         cache.set(selected,packet);if(cache.size>3)cache.delete(cache.keys().next().value);
@@ -34165,7 +34302,7 @@ function rpcmRenderContinuityTools(overlay,room){
     const packetPerson = text => task === 'personInfo' && personOutputMode === 'DELTA' ? personPacketOmitEmpty(personPacketExistingText(text)) : text;
     const packetBase = `[RP_MANAGER_TASK]\nTASK=${task}\nMODE=${mode}\nPACKET_MODE=${packetMode}\nSOURCE_RANGE=${rangeMode}\nSOURCE_START=${sourceStart}\nSOURCE_END=${sourceEnd}\nTURN_COUNT=${fresh.length}\nFULL_OUTPUT=${task==='personInfo'&&personOutputMode==='DELTA'?'NO':info.fullOutput?'YES':'NO'}${task==='personInfo'?`\nPERSON_OUTPUT_MODE=${personOutputMode}`:''}\nFACT_SOURCE=THIS_PACKET_ONLY\nROOM_SCOPE=${String(room.chatId || '')}${task === 'timeline' || task === 'logSummary' ? `\nACTIVE_TIMELINE=${activeLogTimelineLabel(snapshotRoom)}` : ''}\nGUIDE_NAME=${guideMeta.name}\nGUIDE_VERSION=${guideMeta.version}\nGUIDE_HASH=${guideMeta.hash}\nGUIDE_SOURCE=${guideMeta.source}\n[/RP_MANAGER_TASK]${guideBlock}${memoBlock ? `\n\n${memoBlock}` : ''}\n\n[EXISTING_RESULT]\n${logFocus?logFocus.existing:personFocus?packetPerson(personFocus.existing):packetPerson(existing)}\n[/EXISTING_RESULT]${task==='personInfo'?`\n\n[PERSON_CARD_INDEX]\n${personPacketCardIndexText(personFocus?personFocus.index:personCardIndex)}\n[/PERSON_CARD_INDEX]`:''}${personFocus?.omitted.length?`\n\n[PERSON_NOT_IN_THIS_PACKET]\n이번 RP에 이름이 나오지 않아 기존 카드를 생략한 인물입니다. 카드는 그대로 유지되니 이 인물의 카드는 출력하지 마세요.\n${personFocus.omitted.join(', ')}\n[/PERSON_NOT_IN_THIS_PACKET]`:''}${personFocus?.newNames?.length?`\n\n[PERSON_NEW_IN_THIS_RP]\n이번 RP에 새로 등장한 것으로 확인된 인물입니다. 기존 카드가 없으면 지침에 따라 새 인물 카드를 추가하세요.\n${personFocus.newNames.join(', ')}\n[/PERSON_NEW_IN_THIS_RP]`:''}${logFocus?.omitted.length?`\n\n[LOG_DATES_NOT_IN_THIS_PACKET]\n기존 기록이 있지만 본문을 보내지 않은 날짜입니다. 기록은 그대로 유지되니 이 날짜의 블록은 출력하지 마세요.\n${logFocus.omitted.join(', ')}\n[/LOG_DATES_NOT_IN_THIS_PACKET]`:''}\n\n[REFERENCE_DATA]\n${manualReferenceData(snapshotRoom, task)}\n[/REFERENCE_DATA]\n\n[SOURCE_MANIFEST]\n${JSON.stringify(sourceManifest, null, 2)}\n[/SOURCE_MANIFEST]\n\n[NEW_RP]\n${formatAiDialogueTurns(fresh)}\n[/NEW_RP]\n\n[OUTPUT_CONTRACT]\n${manualOutputContract(task,personOutputMode)}\n[/OUTPUT_CONTRACT]`;
     const packetBody = withManualFullBuildNotice(packetBase.replace('[/RP_MANAGER_TASK]',`[/RP_MANAGER_TASK]\n\n${aiMemoryHistoryForPacket(room,task,startIndex,endIndex,turns)}`), selection.fullBuild);
-    const packet = packetBody+rpcmDateHintBlock(room,fresh,Math.max(0,(selection.dryRun?112000:585000)-packetBody.length));
+    const packet = packetBody+rpcmDateHintBlock(room,fresh,Math.max(0,manualPacketBudget(selection)-packetBody.length));
     if (selection.packetLimit ? packet.length > selection.packetLimit : packet.length > 600000 && !selection.fileExport) throw manualPacketSizeError(packet.length, rangeMode === 'full');
     const draft = { createdAt:Date.now(), startMessageId:sourceStart, endMessageId:sourceEnd,
       endAnchorEvidence:rpcmManualAnchorEvidence(room,fresh.at(-1)),turnCount:fresh.length,sourceManifest,sourceHash:simpleHash(JSON.stringify(sourceManifest)),guideSource:guide.source,guideHash:guideMeta.hash,packetMode,packet,rangeMode, startIndex, endIndex, checkpointIndex, fullBuild:selection.fullBuild || null };
@@ -39898,16 +40035,17 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
   function rpcmUiManualGuideHtml(room) {
     if(!room)return '';
     const counts=manualUpdateRuntime.counts.get(String(room.chatId)),keys=counts?.turnKeys,known=Array.isArray(keys);
-    const turn=key=>{if(!key)return '없음';const i=keys?.indexOf(String(key))??-1;return i>=0?`${i+1}턴`:'기준점 확인 필요';};
+    const at=key=>{const i=keys?.indexOf(String(key))??-1;return i<0?(counts?.turnUserKeys||[]).indexOf(String(key)):i;}; // AI 기준점은 USER 메시지 ID다.
+    const turn=key=>{if(!key)return '없음';const i=at(key);return i>=0?`${i+1}턴`:'기준점 확인 필요';};
     const metric=(label,value)=>`<div><dt>${esc(label)}</dt><dd title="${esc(value)}">${esc(value)}</dd></div>`;
     const card=(title,rows,attributes='',note='')=>`<article ${attributes}><strong>${esc(title)}</strong><dl>${rows}</dl>${note?`<small>${esc(note)}</small>`:''}</article>`;
     const tasks=Object.entries(MANUAL_UPDATE_TASKS).map(([task,meta])=>{
-      const checkpoint=manualCheckpointForTask(room,task),key=checkpoint.endMessageId,i=key&&known?keys.indexOf(String(key)):-1;
+      const checkpoint=manualCheckpointForTask(room,task),key=checkpoint.endMessageId,i=key&&known?at(key):-1;
       const range=counts?.[task]?.error||(!known?'범위 확인 전':key&&i<0?'기준점 확인 필요':i+1>=keys.length?'새 RP 대기':`${i+2}~${keys.length}턴`);
       const areas=task==='currentItems'?['currentState','importantItems']:[task];
       const applied=[...new Set(areas.map(a=>room.aiMemoryAutomation?.areas?.[a]?.lastAppliedEnd).filter(Boolean).map(turn))];
       const rewindIdx=known&&counts?.[task]?.reprocess&&counts[task].count>0?keys.length-counts[task].count-1:null;
-      const aiIdxs=areas.map(a=>{const raw=room.aiMemoryAutomation?.areas?.[a],cursor=String(raw?.cursor||raw?.baseline||''),rec=room.aiMemorySourceAnchors?.[a],ignored=!!rec&&rec.key===cursor&&rec.supersededCheckpoint===String(key||''),c=[cursor,ignored?'':key].filter(Boolean).map(String),pos=c.map(k=>keys?.indexOf(k)??-1);return {bad:pos.some(p=>p<0),idx:rewindIdx!==null&&!ignored?rewindIdx:Math.max(-1,...pos)};});
+      const aiIdxs=areas.map(a=>{const raw=room.aiMemoryAutomation?.areas?.[a],cursor=String(raw?.cursor||raw?.baseline||''),rec=room.aiMemorySourceAnchors?.[a],ignored=!!rec&&rec.key===cursor&&rec.supersededCheckpoint===String(key||''),c=[cursor,ignored?'':key].filter(Boolean).map(String),pos=c.map(at);return {bad:pos.some(p=>p<0),idx:rewindIdx!==null&&!ignored?rewindIdx:Math.max(-1,...pos)};});
       const aiMin=Math.min(...aiIdxs.map(x=>x.idx));
       const aiNext=!known?'범위 확인 전':aiIdxs.some(x=>x.bad)?'기준점 확인 필요':aiMin+1>=keys.length?'새 RP 대기':`${aiMin+2}~${keys.length}턴`;
       return card(meta.title,metric('수동 확정',turn(key))+metric('AI 적용',applied.length?applied.join(' · '):'미정리')+metric('권장 범위',range)+metric('다음 AI 실행 대상',aiNext),`data-ui40-task="${esc(task)}"`,'권장 범위는 수동 확정 기준입니다. 다음 AI 실행 대상은 AI 적용 기준으로 정해집니다.');
@@ -42200,6 +42338,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     let bundle=null,endIndex=maxEnd,last=null;
     for(;endIndex>=startIndex;endIndex--){
       try{
+        await manualSettleAutoSave(room); // 원문을 읽는 사이 자동 저장이 예약되면 저장 중 검사에 걸려 다음 주기까지 멈춘다.
         const candidate=await buildManualUpdatePacket(room,AI_MEMORY_AREAS[area].manual,'standalone',{mode:'custom',startKey:turns[startIndex].key,endKey:turns[endIndex].key,loadedTurns:turns,dryRun:true,aiMemoryFocus:true,priorCheckpoint:aiMemoryIgnoredManualAnchor(room,area),...(person?{packetLimit:options.personSelection?AI_PERSON_ABS_LIMIT:Infinity,personSelection:options.personSelection||null}:{})});
         last=candidate;
         const length=candidate.draft.packet.length;
@@ -42580,7 +42719,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       notify(error.message,'info');
       // 앞 범위에서 고른 '새 인물' 힌트가 줄어든 범위에 섞이지 않도록 인물 선별은 줄어든 범위로 다시 한다.
       const {personSelection,...rest}=options;
-      try{return await aiMemoryGenerateSplit(room,area,{...rest,endLimit:error.splitEnd,splitDepth:(options.splitDepth||0)+1});}
+      try{await manualSettleAutoSave(room);return await aiMemoryGenerateSplit(room,area,{...rest,endLimit:error.splitEnd,splitDepth:(options.splitDepth||0)+1});}
       catch(retryError){
         // 재시도 직전 검사(저장 중·방 변경 등)는 생성 함수의 기록 구간 밖에서 던져 상태가 '생성 중'으로 남는다. 실패를 행에 남긴다.
         const row=aiMemoryConfig(room)?.areas?.[area];
@@ -42886,6 +43025,8 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
           // 첫 항목만 RP 범위를 줄여 맞춘다(지침·기존 자료는 줄이지 않는다). 뒤 항목은 전체 범위로 안 들어가면 다음 주기로 미뤄 짧은 범위 반복을 막는다.
           while(!entries.length&&size()>bundleLimit&&entry.endIndex>entry.startIndex)Object.assign(entry,await aiMemoryPacketPlan(room,area,turns,{endLimit:entry.endIndex-1}));
           if(size()>bundleLimit){if(entries.length)continue;throw new Error(`${AI_MEMORY_AREAS[area].label}: 한 턴·지침·기존 자료가 API 안전 입력량을 넘습니다. 수동 범위로 정리해 주세요.`);}
+          // 뒤 항목의 원문을 읽는 동안 사용자가 고친 내용을 알아채도록 비교 기준은 작업자료를 만든 지금 잡는다.
+          Object.assign(entry,{areaSnapshot:aiMemoryAreaSnapshot(room,area),memoHash:simpleHash(userCanonMemoBlock(room)),sharedSlots:structuredClone((room.slots||[]).filter(slot=>slot.id==='currentState'||slot.group==='item'))});
           entries.push(entry);
         }catch(error){failedAreas.set(area,error);}
       }
@@ -42914,8 +43055,8 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
         }
       };
       const bundleId=`bundle_${Date.now()}_${Math.random().toString(36).slice(2)}`,config0=aiMemoryConfig(room);
-      const policies={},snapshots={},metas={},memoHash=simpleHash(userCanonMemoBlock(room)),sharedSlots=structuredClone((room.slots||[]).filter(slot=>slot.id==='currentState'||slot.group==='item'));
-      for(const {area,bundle} of entries){const row=config0.areas[area];policies[area]={globalPolicyRevision:0,autoApplyEligible:config0.enabled&&row.enabled&&row.autoApply,applyRevision:row.applyRevision,globalApplyRevision:config0.applyRevision,connectionStamp:AI_CONNECTION_STAMP(connection(area))};snapshots[area]=aiMemoryAreaSnapshot(room,area);metas[area]=manualGuideMetadata(room,AI_MEMORY_AREAS[area].manual,bundle.guide);}
+      const policies={},metas={};
+      for(const {area,bundle} of entries){const row=config0.areas[area];policies[area]={globalPolicyRevision:0,autoApplyEligible:config0.enabled&&row.enabled&&row.autoApply,applyRevision:row.applyRevision,globalApplyRevision:config0.applyRevision,connectionStamp:AI_CONNECTION_STAMP(connection(area))};metas[area]=manualGuideMetadata(room,AI_MEMORY_AREAS[area].manual,bundle.guide);}
       checkAttemptPolicy();
       attemptSnap=new Map(entries.map(({area})=>{const row=aiMemoryConfig(room).areas[area];return [area,{lastAttemptKey:row.lastAttemptKey,plannedStart:row.plannedStart,plannedEnd:row.plannedEnd}];}));
       for(const {area,turns,startIndex,endIndex} of entries){const row=aiMemoryConfig(room).areas[area];row.plannedStart=aiMemoryStableTurnKey(turns[startIndex]);row.plannedEnd=aiMemoryStableTurnKey(turns[endIndex]);row.lastAttemptKey=aiMemoryStableTurnKey(turns.at(-1));row.status='API 생성 중';row.error='';}
@@ -42924,9 +43065,9 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       aiMemoryRuntime.areas=entries.map(entry=>entry.area);
       aiMemoryRefreshStatusUi(room);
       const draftFor=(entry,raw)=>{
-        const {area,turns,startIndex,endIndex,bundle}=entry,history=aiMemoryHistoryFingerprint(turns,endIndex);
+        const {area,turns,startIndex,endIndex,bundle,areaSnapshot,memoHash,sharedSlots}=entry,history=aiMemoryHistoryFingerprint(turns,endIndex);
         const got=outputs.get(area)?.result||result;
-        const draft={...policies[area],roomId:String(room.chatId),area,bundleId,startKey:aiMemoryStableTurnKey(turns[startIndex]),endKey:aiMemoryStableTurnKey(turns[endIndex]),startIndex,endIndex,turnCount:endIndex-startIndex+1,historyPrefix:history.historyPrefix,historyAssistantIds:history.historyAssistantIds,historyFingerprint:true,historyStartKey:String(turns[0].key),endAnchorEvidence:aiMemoryAnchorEvidenceRecord(room,area,turns[endIndex],true),sourceHash:history.sourceHash,areaSnapshot:snapshots[area],memoHash,guideHash:metas[area].hash,guideVersion:metas[area].version,createdAt:nowIso(),packetDraft:aiMemoryCompactPacketDraft(bundle.draft),output:raw,provider,model:got?.model||settings.models?.[provider]||'',usage:got?.usage||null};
+        const draft={...policies[area],roomId:String(room.chatId),area,bundleId,startKey:aiMemoryStableTurnKey(turns[startIndex]),endKey:aiMemoryStableTurnKey(turns[endIndex]),startIndex,endIndex,turnCount:endIndex-startIndex+1,historyPrefix:history.historyPrefix,historyAssistantIds:history.historyAssistantIds,historyFingerprint:true,historyStartKey:String(turns[0].key),endAnchorEvidence:aiMemoryAnchorEvidenceRecord(room,area,turns[endIndex],true),sourceHash:history.sourceHash,areaSnapshot,memoHash,guideHash:metas[area].hash,guideVersion:metas[area].version,createdAt:nowIso(),packetDraft:aiMemoryCompactPacketDraft(bundle.draft),output:raw,provider,model:got?.model||settings.models?.[provider]||'',usage:got?.usage||null};
         const pair=pairOf(entry),mate=pair&&outputs.has(pair.area)?pair:null;
         if(mate){draft.sharedCurrentItems=true;draft.sharedCallId=bundleId+'_pair';draft.sharedCurrentItemsSlots=structuredClone(sharedSlots);draft.sharedOtherOutput=outputs.get(mate.area).raw;}
         return draft;
