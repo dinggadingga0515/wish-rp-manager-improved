@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         🪽위시 RP Manager(키메라 버전)
 // @namespace    local.rp.context.manager
-// @version      0.18.4.98
+// @version      0.18.4.101
 // @description  [키메라 버전] 장기 RP의 현재상태·날짜로그·인물·타임라인·자료집을 관리하고, 검수형 AI 생성·컨텍스트 주입·통합 백업·기존 백업 이사를 지원합니다.
 // @author       딩가딩가
 // @license      All Rights Reserved
@@ -188,7 +188,7 @@ const wrpmStartup=(()=>{
       host=document.createElement('div');host.id='wish-rpcm-startup-status';
       const root=host.attachShadow({mode:'open'}),style=document.createElement('style'),card=document.createElement('section'),title=document.createElement('strong'),text=document.createElement('span'),close=document.createElement('button');
       style.textContent=':host{all:initial}section{box-sizing:border-box;width:280px;border:1px solid #a8afc0;border-radius:12px;background:#202638;color:#f1f3f8;padding:12px;font:13px/1.5 system-ui;box-shadow:0 4px 20px #0005}strong,span{display:block}span{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:5px}button{font:inherit;margin-top:8px;padding:5px 9px;border:1px solid #a8afc0;border-radius:6px;background:#343c51;color:#fff;cursor:pointer}';
-      title.textContent='WISH 0.18.4.98 · 키메라 버전 실행 상태';text.setAttribute('role','status');text.setAttribute('aria-live','polite');close.type='button';close.textContent='닫기';close.onclick=()=>{dismissed=true;host?.remove();host=null;stop();};
+      title.textContent='WISH 0.18.4.101 · 키메라 버전 실행 상태';text.setAttribute('role','status');text.setAttribute('aria-live','polite');close.type='button';close.textContent='닫기';close.onclick=()=>{dismissed=true;host?.remove();host=null;stop();};
       card.append(title,text,close);root.append(style,card);document.documentElement.append(host);
       for(const [k,v]of Object.entries({position:'fixed',right:'16px',top:'200px','z-index':'2147483647',display:'block',visibility:'visible',opacity:'1',width:'280px',height:'auto'}))host.style.setProperty(k,v,'important');
     }
@@ -1203,13 +1203,13 @@ const wrpmFullBackupV2 = (() => {
   // 버전별 키를 쓰면 구버전과 신버전이 동시에 설치됐을 때 둘 다 실행될 수 있습니다.
   // 모든 버전이 공유하는 고정 키로 중복 실행을 막습니다.
   if(window.__WISH_RP_MANAGER_LOADED__){wrpmStartup.status('duplicate','다른 RP Manager가 실행 중입니다. 버전: '+String(window.__WISH_RP_MANAGER_LOADED__.version||'알 수 없음'));return;}
-  window.__WISH_RP_MANAGER_LOADED__ = { version: '0.18.4.98(키메라 버전)', loadedAt: Date.now() };
+  window.__WISH_RP_MANAGER_LOADED__ = { version: '0.18.4.101(키메라 버전)', loadedAt: Date.now() };
   // 같은 페이지에 남아 있는 v0.8.10 복사본이 뒤늦게 시작되는 경우도 차단합니다.
   window.__RP_MANAGER_0810_LOADED__ = true;
 
   const APP = {
     name: '🪽위시 RP Manager(키메라 버전)',
-    version: '0.18.4.98',
+    version: '0.18.4.101',
     releaseStage: '키메라 버전',
     buildLabel: '',
     dbName: 'RPContextManagerDB',
@@ -3616,7 +3616,7 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
   }
 
   function loadUiPrefs() {
-    const fallback = { density: 'comfortable', editorHeights: {}, desktopQuickTriggerVisible: true, monitorTapAction: 'quick' };
+    const fallback = { density: 'comfortable', editorHeights: {}, desktopQuickTriggerVisible: true, monitorTapAction: 'quick', personMapView: 'clan' };
     try {
       const parsed = JSON.parse(localStorage.getItem(APP.uiPrefsKey) || 'null');
       if (!parsed || typeof parsed !== 'object') return fallback;
@@ -3625,6 +3625,7 @@ USER 캐릭터의 다음 항목은 직접 RP, USER의 명시적 서술 또는 �
         editorHeights: parsed.editorHeights && typeof parsed.editorHeights === 'object' ? parsed.editorHeights : {},
         desktopQuickTriggerVisible: parsed.desktopQuickTriggerVisible !== false,
         monitorTapAction: parsed.monitorTapAction === 'manager' ? 'manager' : 'quick',
+        personMapView: parsed.personMapView === 'flat' ? 'flat' : 'clan',
       };
     } catch (_) { return fallback; }
   }
@@ -10310,12 +10311,20 @@ ${dialogueText}`;
     }
   }
 
-  // 인물 항목을 직접 빼거나 지운 뒤, 전송하기 전에 공용 문장도 맞춘다. 인지 주입이 OFF이고 공용 항목도 없으면 다시 계산하지 않는다.
-  async function refreshSharedKnowledge(room) {
+  // 인물 항목을 직접 빼거나 지운 뒤, 전송하기 전에 공용 문장도 맞춘다. 인지 주입이 OFF이고 공용 항목도 없으면 다시 켠(restored) 때만 계산한다.
+  async function refreshSharedKnowledge(room, restored = false) {
     const pending = room?.pending;
     if (!pending || !String(room.autoRecallContextText || '').trim()) return;
-    if (!room.knowledgeInjectionEnabled && !(pending.items || []).some(item => item.slotId === 'knowledge:master')) return;
-    await rebuildPendingKnowledgeItem(room, { sync:false, keep:new Set(activePendingItems(pending).map(item => item.slotId)) });
+    const keep = new Set(activePendingItems(pending).map(item => item.slotId));
+    if (!room.knowledgeInjectionEnabled && !(pending.items || []).some(item => item.slotId === 'knowledge:master')) {
+      if (!restored) return;
+      // 켜져 있는 인물의 글만 지금 카드·설정으로 바꾼다. 고르지 않은 인물은 넣지 않는다.
+      const fresh = new Map(knowledgeInjectionItems(room, room.autoRecallContextText, null, { keep }).map(item => [item.slotId, item]));
+      pendingApply(pending, items => ({ items:items.flatMap(item => !isKnowledgePendingItem(item) || !keep.has(item.slotId) ? [item]
+        : fresh.has(item.slotId) ? [{ ...fresh.get(item.slotId), totalTurns:item.totalTurns, usedTurns:item.usedTurns }] : []) }));
+      return;
+    }
+    await rebuildPendingKnowledgeItem(room, { sync:false, keep });
   }
 
   function knowledgeSimilarCandidates(cards,limit=20) {
@@ -10421,7 +10430,8 @@ ${dialogueText}`;
         if (['inject','status','category'].includes(event.target.dataset.field)) setTimeout(() => renderModalIfOpen(), 0);
       }
     });
-    panel.querySelector('#rpcm-knowledge-add').onclick = async () => {
+    panel.querySelector('#rpcm-knowledge-add').onclick = async event => {
+      event.currentTarget.focus({preventScroll:true}); // 커서가 글 칸에 남으면 새 카드가 바로 그려지지 않는다.
       const card = { id:'kc_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 9), person:overlay.querySelector('#rpcm-person-filter')?.value ? state.personFilter : '', fact:'', status:'unconfirmed', category:'auto', evidence:'', inject:false, updatedAt:nowIso() };
       room.knowledgeCards.push(card);
       state.personKnowledgeCategory = 'all';
@@ -11209,6 +11219,290 @@ ${dialogueText}`;
     return `<svg class="rpcm-map-svg" role="img" aria-label="인물 관계도"><g class="rpcm-map-world" transform="translate(${r(view.x)} ${r(view.y)}) scale(${Math.round(view.k*1000)/1000})">${edges.join('')}${locks.join('')}${nodes.join('')}</g></svg>`;
   }
 
+  // 세력: 관계 카드의 소속·구성원 → 인물 편집 창의 소속·모임 → 많이 이어진 사람끼리(추정) 순으로 정한다. 읽기만 하고 저장하지 않는다.
+  // 소속이 둘 이상이면 이어진 구성원이 가장 많은 쪽에 한 번만 두고 나머지는 상세에 적는다.
+  function personRelationClans(graph,room,vm){
+    const key=relationshipMapNorm,names=new Map(graph.nodes.map(n=>[key(n.name),n.name])),alias=new Map();
+    for(const actor of vm.actors)for(const word of actor.aliases){const k=key(word);if(k&&!names.has(k))alias.set(k,alias.has(k)&&alias.get(k)!==actor.name?'':actor.name);}
+    const who=value=>names.get(key(value))||names.get(key(alias.get(key(value))))||'';
+    const label=new Map(),claims=new Map(graph.nodes.map(n=>[n.name,new Map()])),loose=new Map(),adj=new Map(graph.nodes.map(n=>[n.name,new Set()]));
+    const claim=(name,group)=>{const g=key(group);if(!name||!g)return;if(!label.has(g))label.set(g,group);claims.get(name).set(g,(claims.get(name).get(g)||0)+1);};
+    for(const p of graph.pairs){adj.get(p.a).add(p.b);adj.get(p.b).add(p.a);}
+    for(const record of graph.pairs.flatMap(p=>p.relations)){
+      const g=normalizeRelationshipGraph(record.graph,record.person,record.target);if(!g?.group)continue;
+      if(g.members.length)new Set(g.members.map(who)).forEach(name=>claim(name,g.group));
+      else for(const name of [who(record.person),who(record.target)])if(name)loose.set(name,(loose.get(name)||new Set()).add(g.group));
+    }
+    for(const row of Array.isArray(room?.personUiActors)?room.personUiActors:[]){const name=who(row?.name);if(name&&!claims.get(name).size)claim(name,String(row.groupName||'').trim());}
+    const degree=name=>adj.get(name).size;
+    const pc=graph.nodes.find(n=>n.pc)?.name,center=pc||graph.nodes[0]?.name,home=new Map(),groups=new Map();
+    const put=(id,name,saved,member)=>{if(!groups.has(id))groups.set(id,{name,saved,members:[]});groups.get(id).members.push(member);home.set(member,id);};
+    for(const [name,mine] of claims){
+      if(!mine.size)continue;
+      const links=g=>[...adj.get(name)].filter(other=>claims.get(other).has(g)).length;
+      const [best]=[...mine].map(([g,cards])=>[g,links(g),cards]).sort((a,b)=>b[1]-a[1]||b[2]-a[2]||(a[0]<b[0]?-1:1))[0];
+      put('s:'+best,label.get(best),true,name);
+    }
+    // 소속이 없는 사람: PC를 빼고 이웃이 많이 속한 무리를 따라간다. 3명이 안 되면 무리로 보지 않는다.
+    const free=graph.nodes.map(n=>n.name).filter(name=>!home.has(name)&&name!==pc),lab=new Map((pc?free:free.sort()).map((name,i)=>[name,i])); // PC가 없으면 목록 순서(고정 등)에 결과가 흔들리지 않게 이름순
+    for(let round=0;round<8;round++)for(const name of free){
+      const count=new Map();for(const other of adj.get(name))if(lab.has(other))count.set(lab.get(other),(count.get(lab.get(other))||0)+1);
+      if(count.size)lab.set(name,[...count].sort((a,b)=>b[1]-a[1]||a[0]-b[0])[0][0]);
+    }
+    const near=new Map();for(const name of free)near.set(lab.get(name),[...(near.get(lab.get(name))||[]),name]);
+    if(pc&&!home.has(pc))put('c:',`${pc} 주변`,false,pc);
+    for(const members of near.values()){
+      const hub=[...members].sort((a,b)=>degree(b)-degree(a))[0];
+      for(const name of members)if(members.length>2)put('n:'+hub,`${hub} 주변`,false,name);else if(adj.get(name).has(pc))put('c:',`${pc} 주변`,false,name);else put('o:','그 밖의 인물',false,name);
+    }
+    const first=g=>g.members.includes(center),list=[...groups.values()].sort((a,b)=>first(b)-first(a)||b.members.length-a.members.length);
+    let color=0;list.forEach(g=>{g.color=g.name==='그 밖의 인물'&&!g.saved?'none':pc&&first(g)?'main':String(color++%8);g.members.sort((a,b)=>(b===center)-(a===center)||degree(b)-degree(a));});
+    const of=new Map(list.flatMap(g=>g.members.map(name=>[name,{group:g,others:[...claims.get(name).keys()].filter(k=>k!==home.get(name).slice(2)).map(k=>label.get(k)),loose:[...(loose.get(name)||[])].filter(text=>!claims.get(name).has(key(text)))}])));
+    return {list,of,center,saved:list.filter(g=>g.saved).length};
+  }
+
+  // 관계 종류마다 선 모양도 다르게 해서 색을 구분하기 어려워도 읽히게 한다. [이름, 점선, 굵기]
+  const PERSON_CLAN_LINES={family:['가족',[],2],hierarchy:['지휘·고용',[9,6],2],peer:['친구·동료',[0.1,6],2.6],romance:['연인',[],3.4],'':['호칭·기타',[3,5],1.6]};
+  const personClanKind=p=>PERSON_CLAN_LINES[p.kind]?p.kind:'';
+  const personClanKey=kind=>`<svg class="rpcm-clan-key${kind?' k-'+kind:''}" viewBox="0 0 24 8" aria-hidden="true"><path d="M2 4H22" stroke-width="${PERSON_CLAN_LINES[kind][2]}" stroke-dasharray="${PERSON_CLAN_LINES[kind][1].map(v=>v*0.62).join(' ')}"/></svg>`;
+
+  // 세력 지도 그림판. 글자까지 canvas에 그리고, 움직임이 끝나면 그리기를 완전히 멈춘다. 버튼은 키보드·화면 낭독기용이다.
+  function personClanBoard(backdrop,host,graph,clans,view,shown,choose){
+    const TAU=Math.PI*2,D=48,DIR=Array.from({length:D},(_,i)=>[Math.cos(i*TAU/D),Math.sin(i*TAU/D)]);
+    host.innerHTML='<canvas aria-hidden="true"></canvas><div class="rpcm-clan-buttons"></div><i class="rpcm-clan-probe" hidden></i>';
+    const canvas=host.querySelector('canvas'),buttons=host.querySelector('.rpcm-clan-buttons'),probe=host.querySelector('.rpcm-clan-probe'),g=canvas.getContext('2d');
+    const reduced=matchMedia('(prefers-reduced-motion:reduce)').matches,FF=getComputedStyle(backdrop).fontFamily||'sans-serif';
+    const cut=(text,max)=>{const chars=Array.from(text);return chars.length>max?chars.slice(0,max-1).join('')+'…':text;};
+    const N=graph.nodes.map((n,i)=>({name:n.name,text:cut(n.name,8),i,pc:n.pc,deg:0})),byName=new Map(N.map(o=>[o.name,o]));
+    const pairs=graph.pairs.map(p=>({p,a:byName.get(p.a),b:byName.get(p.b),kind:personClanKind(p)}));
+    const adj=N.map(()=>new Set());for(const {a,b} of pairs){adj[a.i].add(b.i);adj[b.i].add(a.i);}
+    const gal=clans.list.map(c=>({c,m:c.members.map(name=>byName.get(name).i),a:1}));
+    const centerIndex=byName.get(clans.center)?.i;
+    let W=0,H=0,ratio=1,base=1,ext=[0,0,0,0],col={},safe={w:1,h:1,x:0,y:0},cam={k:1,x:0,y:0,tk:1,tx:0,ty:0},born=0,touched=false;
+    let hover=-1,lit=new Set(),dim=false,dirty=true,whole=false,checked=0,awake=0,last=0,raf=0;
+
+    // ── 배치: 줄 세우지 않고 흩어 놓은 뒤 이름이 겹치는 만큼만 민다 ──
+    const outline=q=>DIR.map((n,i)=>{const d=(q.r[(i+1)%D]-q.r[(i+D-1)%D])*D/(2*TAU),h=q.r[i];return[q.o[0]+h*n[0]-d*n[1],q.o[1]+h*n[1]+d*n[0]];});
+    // 둥근 구역: 방향마다 가장 먼 점까지의 거리를 재고 이웃끼리 섞어 모서리만 없앤다.
+    const blob=(pts,c)=>{const far=DIR.map(n=>Math.max(...pts.map(p=>(p[0]-c[0])*n[0]+(p[1]-c[1])*n[1])));let h=far;for(let r=0;r<7;r++)h=h.map((v,i)=>(h[(i+D-1)%D]+2*v+h[(i+1)%D])/4);const d=Math.max(...far.map((v,i)=>v-h[i]));return h.map(v=>v+d+4);};
+    const apart=(z,q,x,y)=>{const dx=x-z.o[0],dy=y-z.o[1];if(Math.hypot(dx,dy)>z.far+q.far+18)return true;return DIR.some((n,i)=>dx*n[0]+dy*n[1]>z.r[i]+q.r[(i+D/2)%D]+18);};
+    const width=(font,text)=>{g.font=font+FF;return g.measureText(text).width;};
+    function build(){
+      const tall=safe.h>safe.w*1.05,fx=tall?0.75:1.35,fy=tall?1.35:0.8;
+      for(const o of N){o.deg=adj[o.i].size;o.w=width(o.pc?'700 15px ':'500 13px ',o.text)+20;}
+      gal.forEach((q,k)=>{
+        q.name=cut(q.c.name,16);
+        q.m.forEach((id,j)=>{const o=N[id],r=j?(k?46:66)+Math.sqrt(j)*34:0,a=k*1.9+j*2.39996;o.g=q;o.hub=!j;o.r=o.pc?14:6+Math.min(3,o.deg*0.4);o.p=[Math.cos(a)*r*1.2,Math.sin(a)*r*0.9];});
+        for(let r=0;r<200;r++){
+          let hit=false;
+          for(let i=0;i<q.m.length;i++)for(let j=i+1;j<q.m.length;j++){
+            const a=N[q.m[i]],b=N[q.m[j]],dx=b.p[0]-a.p[0],dy=b.p[1]-a.p[1],ox=(a.w+b.w)/2+4-Math.abs(dx),oy=(a.pc?86:58)-Math.abs(dy);if(ox<=0||oy<=0)continue;
+            hit=true;const X=ox<oy*1.4,s=(X?ox*(dx<0?-1:1):oy*(dy<0?-1:1))*0.5,d=X?0:1;
+            if(!i)b.p[d]+=s*1.2;else{a.p[d]-=s*0.6;b.p[d]+=s*0.6;}
+          }
+          if(!hit)break;
+        }
+        const xs=q.m.map(id=>N[id].p[0]),top=Math.min(...q.m.map(id=>N[id].p[1]-N[id].r-5));
+        q.nw=width('600 15px ',q.name);q.cw=width('400 13px ',String(q.m.length));q.lw=q.nw+q.cw+7;q.lp=[(Math.min(...xs)+Math.max(...xs))/2,top-20];
+        const pts=[];
+        for(const id of q.m){const o=N[id],w=o.w/2,u=o.r+5,d=o.r+36;for(let i=0;i<16;i++){const a=i*TAU/16;pts.push([o.p[0]+Math.cos(a)*(w+10),o.p[1]+(d-u)/2+Math.sin(a)*((u+d)/2+8)]);}}
+        for(const s of[-1,1])for(const y of[-14,10])pts.push([q.lp[0]+s*(q.lw/2+10),q.lp[1]+y]);
+        const mid=i=>{const v=pts.map(p=>p[i]);return(Math.min(...v)+Math.max(...v))/2;},c=[mid(0),mid(1)];
+        q.r=blob(pts,c);q.far=Math.max(...q.r);q.o=[0,0];for(const id of q.m)N[id].p=[N[id].p[0]-c[0],N[id].p[1]-c[1]];q.lp=[q.lp[0]-c[0],q.lp[1]-c[1]];
+        if(!k)return;
+        let best;const old=gal.slice(0,k),Q=D/4;
+        for(let s=0;s<36;s++){
+          const a=k*2.4+s*TAU/36;
+          for(let d=80;d<2e4;d+=16){
+            const x=Math.cos(a)*d*fx,y=Math.sin(a)*d*fy;if(!old.every(z=>apart(z,q,x,y)))continue;
+            let l=x-q.r[2*Q],r=x+q.r[0],t=y-q.r[3*Q],b=y+q.r[Q];
+            for(const z of old){l=Math.min(l,z.o[0]-z.r[2*Q]);r=Math.max(r,z.o[0]+z.r[0]);t=Math.min(t,z.o[1]-z.r[3*Q]);b=Math.max(b,z.o[1]+z.r[Q]);}
+            const cost=Math.max((r-l)/safe.w,(b-t)/safe.h)+d*2e-4;if(!best||cost<best[0])best=[cost,x,y];break;
+          }
+        }
+        q.o=[best[1],best[2]];
+        // PC와 이어진 사람을 PC 쪽 자리에 앉혀 선이 남의 이름을 덜 지나게 한다.
+        const far=i=>Math.hypot(N[i].p[0]+q.o[0],N[i].p[1]+q.o[1]),seats=q.m.slice(1).sort((a,b)=>far(a)-far(b)),tied=adj[centerIndex];
+        for(const i of seats.filter(i=>tied.has(i))){const j=seats.find(j=>!tied.has(j)&&Math.abs(N[j].w-N[i].w)<15);if(j===undefined||far(j)>far(i))continue;[N[i].p,N[j].p]=[N[j].p,N[i].p];}
+      });
+      ext=[1e9,-1e9,1e9,-1e9];
+      for(const q of gal){
+        const move=v=>[v[0]+q.o[0],v[1]+q.o[1]];q.lp=move(q.lp);for(const id of q.m)N[id].p=move(N[id].p);
+        const P=outline(q),mid=(a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2];q.path=new Path2D();q.path.moveTo(...mid(P[D-1],P[0]));
+        P.forEach((p,i)=>{q.path.quadraticCurveTo(...p,...mid(p,P[(i+1)%D]));ext=[Math.min(ext[0],p[0]),Math.max(ext[1],p[0]),Math.min(ext[2],p[1]),Math.max(ext[3],p[1])];});q.path.closePath();
+      }
+      const button=(cls,label,data)=>{const b=document.createElement('button');b.type='button';b.className=cls;b.setAttribute('aria-label',label);Object.assign(b.dataset,data);buttons.append(b);return b;};
+      for(const o of N){o.el=button('rpcm-clan-node',`${o.name} 관계 보기, ${o.g.c.name}`,{mapNode:o.name});o.el.onfocus=()=>{if(o.el.matches(':focus-visible'))reveal(o);};}
+      for(const e of pairs)if(e.p.secrets.length){e.el=button('rpcm-clan-lock',`${e.p.a}·${e.p.b} 비밀 보기`,{mapPair:e.p.id});e.el.onfocus=()=>{if(e.el.matches(':focus-visible'))reveal({p:e.at});};}
+      fit(true);curves();born=performance.now();
+    }
+    // 선의 휨과 자물쇠 자리는 한 번만 정한다. 남의 이름·다른 자물쇠·세력 이름을 피한다.
+    function curves(){
+      const used=[],z=cam.tk,point=(A,q,B,t)=>[0,1].map(i=>(1-t)*(1-t)*A[i]+2*(1-t)*t*q[i]+t*t*B[i]);
+      for(const e of pairs){
+        const A=e.a.p,B=e.b.p,L=Math.hypot(A[0]-B[0],A[1]-B[1])||1;let least=1e9;
+        for(const b of[0.1,-0.1,0.03,-0.03,0.2,-0.2]){
+          const q=[(A[0]+B[0])/2-(B[1]-A[1])*b,(A[1]+B[1])/2+(B[0]-A[0])*b],xs=[A[0],B[0],q[0]],ys=[A[1],B[1],q[1]],x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+          const over=(cx,w,t,d)=>{if(cx+w<x0||cx-w>x1||d<y0||t>y1)return 0;for(let i=1;i<16;i++){const [x,y]=point(A,q,B,i/16);if(Math.abs(x-cx)<w&&y>t&&y<d)return 1;}return 0;};
+          let c=Math.abs(b);for(const o of N)if(o!==e.a&&o!==e.b)c+=over(o.p[0],o.w/2-6,o.p[1]-o.r-3,o.p[1]+o.r+(e.a.pc||e.b.pc?36:22));
+          for(const v of gal)c+=3*over(v.lp[0],v.lw/2+4,v.lp[1]-11,v.lp[1]+11);if(c<least){least=c;e.q=q;}
+        }
+        if(!e.el)continue;
+        const nx=-(B[1]-A[1])/L,ny=(B[0]-A[0])/L;let best=1e9;
+        for(const off of[0,14,-14,24,-24])for(const t of[0.5,0.42,0.58,0.34,0.66,0.26,0.74]){
+          let [x,y]=point(A,e.q,B,t);x+=nx*off/z;y+=ny*off/z;let c=Math.abs(t-0.5)*6+Math.abs(off)*1.2;
+          for(const o of N){const dx=Math.abs(x-o.p[0])*z,dy=(y-o.p[1])*z;if(dx<o.w/2+4&&dy>-o.r-12&&dy<o.r+46)c+=100;}
+          for(const v of gal)if(Math.abs(x-v.lp[0])*z<v.lw/2+10&&Math.abs(y-v.lp[1])*z<20)c+=100;
+          for(const u of used)if(Math.hypot(u[0]-x,u[1]-y)*z<24)c+=60;
+          if(c<best){best=c;e.at=[x,y];}
+        }
+        used.push(e.at);
+      }
+    }
+
+    // ── 고른 인물·필터·검색을 그림에 반영 ──
+    function mark(){
+      const query=String(view.query||'').trim().toLocaleLowerCase('ko-KR'),roles=new Map();lit=new Set();
+      for(const e of pairs){
+        e.ok=shown(e.p)||view.pair===e.p.id;if(e.el)e.el.hidden=!e.ok;
+        if(view.pair?e.p.id!==view.pair:!e.ok||(e.p.a!==view.sel&&e.p.b!==view.sel))continue;
+        lit.add(e);for(const o of[e.a,e.b])if(e.p.roles[o.name]&&(view.pair||o.name!==view.sel))roles.set(o,[cut(e.p.roles[o.name],10),e.kind]);
+      }
+      dim=!!view.pair||!!view.sel&&view.sel!==clans.center;
+      for(const o of N){o.role=roles.get(o);o.sel=!view.pair&&o.name===view.sel;o.lit=o.sel||[...lit].some(e=>e.a===o||e.b===o);o.hit=!!query&&o.name.toLocaleLowerCase('ko-KR').includes(query);}
+      for(const q of gal)q.on=!dim||q.m.some(i=>N[i].lit);
+      dirty=true;wake();
+    }
+
+    // ── 보는 자리 ──
+    const limit=()=>{for(const[c,s,a,b]of[['tx','w',0,1],['ty','h',2,3]]){const m=safe[s]/2-60;cam[c]=Math.max(-m-ext[b]*cam.tk,Math.min(m-ext[a]*cam.tk,cam[c]));}};
+    // 휴대폰에서는 읽히는 크기로 PC 쪽을 먼저 보여 준다. 전체 보기를 누르면(whole) 모두 보일 때까지 줄인다.
+    function fit(now){
+      base=Math.min(1.3,safe.w/(ext[1]-ext[0]),safe.h/(ext[3]-ext[2]));touched=false;cam.tk=base;cam.tx=-(ext[0]+ext[1])/2*base;cam.ty=-(ext[2]+ext[3])/2*base;
+      if(!whole&&W<600&&base<0.85){cam.tk=0.85;cam.tx=-gal[0].o[0]*0.85;cam.ty=-gal[0].o[1]*0.85;}
+      if(now)Object.assign(cam,reduced?{k:cam.tk,x:cam.tx,y:cam.ty}:{k:cam.tk*0.9,x:cam.tx*0.9,y:cam.ty*0.9});
+      wake();
+    }
+    function zoomAt(f,mx,my){const n=Math.max(Math.min(base,0.85)*0.6,Math.min(3,cam.tk*f)),r=n/cam.tk;cam.tx=mx-(mx-cam.tx)*r;cam.ty=my-(my-cam.ty)*r;cam.tk=n;touched=true;limit();wake();}
+    // 이미 잘 보이면 움직이지 않고, 가려질 때만 필요한 만큼 옮긴다.
+    function reveal(o){const mx=Math.max(20,safe.w/2-70),my=Math.max(20,safe.h/2-64),x=cam.tx+o.p[0]*cam.tk,y=cam.ty+o.p[1]*cam.tk;cam.tx+=Math.max(-mx,Math.min(mx,x))-x;cam.ty+=Math.max(-my,Math.min(my,y))-y;touched=true;wake();}
+    function show(name){const o=byName.get(name);if(!o)return;if(cam.tk<0.8)zoomAt(0.8/cam.tk,o.p[0]*cam.tk+cam.tx,o.p[1]*cam.tk+cam.ty);reveal(o);}
+
+    function size(){
+      const box=host.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);if(!box.width||!box.height)return false;
+      W=box.width;H=box.height;ratio=d;canvas.width=Math.round(W*d);canvas.height=Math.round(H*d);sheet.width=1024*d;sheet.height=640*d;cells.clear();px=py=0;
+      // 그림은 창 끝까지 이어지고, 처음 맞출 때만 떠 있는 조작부를 피한다.
+      const rect=s=>backdrop.querySelector(s).getBoundingClientRect(),panel=rect('[data-map-detail]'),top=rect('.rpcm-map-filters').bottom-box.top+12,below=panel.top>box.top+H*0.3;
+      const right=below?8:box.right-panel.left+14,bottom=below?box.bottom-panel.top+14:46,left=below?8:16;
+      safe={w:Math.max(80,W-left-right),h:Math.max(80,H-top-bottom)};safe.x=left+safe.w/2;safe.y=top+safe.h/2;return true;
+    }
+    // 색은 모두 CSS 변수에서 읽는다. 바탕 밝기로 밝은 화면인지 정해 사용자 지정 배경도 따른다.
+    function theme(){
+      const read=name=>{probe.style.color=`var(${name})`;const text=getComputedStyle(probe).color,v=(text.match(/[\d.]+(?:e-?\d+)?/g)||[0,0,0]).slice(0,3).map(Number);return text.startsWith('color(')?v.map(x=>x*255):v;};
+      const bg=read('--wish-bg'),light=(bg[0]*0.299+bg[1]*0.587+bg[2]*0.114)>140,css=v=>`rgb(${v.map(Math.round).join(',')})`,mix=(b,t)=>css(bg.map((v,i)=>v+(b[i]-v)*t));
+      backdrop.classList.toggle('is-light',light);
+      const next={light,bg:css(bg),lock:css(read('--wish-card-2'))};for(const k of['fg','fg-2','muted'])next[k]=css(read('--wish-'+k));for(const k of['family','hierarchy','peer','romance','other'])next[k]=css(read('--map-'+k));next['']=next.other;
+      for(const q of gal){const t=read('--clan-'+q.c.color);q.tint=css(t);q.mix=a=>mix(t,(light?0.09:0.115)*a);q.ink=q.mix(1);}
+      if(JSON.stringify(next)===JSON.stringify(col)&&!dirty)return;col=next;cells.clear();px=py=0;sg.setTransform(1,0,0,1,0,0);sg.clearRect(0,0,sheet.width,sheet.height);wake();
+    }
+
+    // ── 손 조작: 끌기와 두 손가락 확대는 손을 부드럽게 따라가고, 떼면 천천히 멎는다 ──
+    const points=new Map();let moved=false,grab=null;
+    const pos=e=>{const b=host.getBoundingClientRect();return[e.clientX-b.left,e.clientY-b.top];};
+    const at=e=>{const[x,y]=pos(e),slop=e.pointerType==='touch'?24:16;let best=null,d=1e9;for(const o of N){if(!o.s)continue;const dx=Math.abs(x-o.s[0]),dy=y-o.s[1],q=Math.hypot(dx,dy);if((q<Math.max(slop,o.r+6)||(!o.hid&&dx<o.w/2&&dy>0&&dy<o.r+(o.role?42:27)))&&q<d){d=q;best=o;}}return best;};
+    const hold=()=>{const a=[...points.values()];return a.length<2?{x:a[0][0],y:a[0][1],d:0}:{x:(a[0][0]+a[1][0])/2,y:(a[0][1]+a[1][1])/2,d:Math.hypot(a[0][0]-a[1][0],a[0][1]-a[1][1])};};
+    host.onclick=e=>{if(moved||!e.detail)return;const[x,y]=pos(e),lock=pairs.find(p=>p.m&&p.ok&&!p.hid&&Math.hypot(x-p.m[0],y-p.m[1])<(e.pointerType==='touch'?18:12));const o=lock?null:at(e);if(lock)choose({pair:lock.p.id});else if(o)choose({node:o.name});};
+    host.ondblclick=e=>{if(!at(e))fitAll();};
+    host.onscroll=()=>{host.scrollLeft=host.scrollTop=0;}; // 화면 밖 버튼에 초점이 가면 브라우저가 상자를 밀어 그림과 누르는 자리가 어긋난다
+    host.onwheel=e=>{e.preventDefault();const[x,y]=pos(e);zoomAt(Math.exp(-e.deltaY*(e.deltaMode===1?16:1)*0.0014),x-safe.x,y-safe.y);};
+    host.onpointerleave=()=>{if(hover>=0){hover=-1;wake();}};
+    host.onpointerdown=e=>{if(!points.size)moved=false;points.set(e.pointerId,pos(e));grab={...hold(),t:e.timeStamp,vx:0,vy:0};cam.tk=cam.k;cam.tx=cam.x;cam.ty=cam.y;};
+    host.onpointermove=e=>{
+      if(e.pointerType==='mouse'&&!points.size){const i=at(e)?.i??-1;if(i!==hover){hover=i;host.style.cursor=i>=0?'pointer':'';wake();}return;}
+      if(!points.has(e.pointerId))return;
+      if(e.pointerType!=='touch'&&!e.buttons){up(e);return;} // 지도 밖에서 버튼을 떼면 pointerup이 오지 않는다
+      points.set(e.pointerId,pos(e));const h=hold(),dx=h.x-grab.x,dy=h.y-grab.y;
+      if(!moved){if(points.size<2&&Math.hypot(dx,dy)<4)return;moved=true;host.setPointerCapture(e.pointerId);host.classList.add('is-dragging');}
+      const dt=Math.max(1,e.timeStamp-grab.t),s=Math.min(1,dt/40);cam.tx+=dx;cam.ty+=dy;if(h.d&&grab.d)zoomAt(h.d/grab.d,h.x-safe.x,h.y-safe.y);
+      grab={...h,t:e.timeStamp,vx:grab.vx+(dx/dt-grab.vx)*s,vy:grab.vy+(dy/dt-grab.vy)*s};touched=true;limit();wake();
+    };
+    const up=e=>{
+      if(!points.delete(e.pointerId))return;if(points.size){grab={...hold(),t:e.timeStamp,vx:0,vy:0};return;}
+      host.classList.remove('is-dragging');if(moved&&!reduced&&e.timeStamp-grab.t<60){cam.tx+=grab.vx*170;cam.ty+=grab.vy*170;limit();}wake();setTimeout(()=>{moved=false;});
+    };
+    host.onpointerup=host.onpointercancel=up;
+
+    // ── 그리기 ──
+    // 글자 모음판: 같은 글자는 한 번만 그리고 그 뒤로는 그림째 옮긴다. 꽉 차면 비우고 다시 쓴다.
+    const sheet=document.createElement('canvas'),sg=sheet.getContext('2d'),cells=new Map();let px=0,py=0;
+    function stamp(font,text,x,y,color,alpha,halo){
+      const id=font+color+halo+text,d=ratio;let s=cells.get(id);
+      if(!s){
+        sg.font=font+FF;const w=Math.min(sheet.width,Math.ceil((sg.measureText(text).width+10)*d)),h=Math.ceil(26*d);if(px+w>sheet.width){px=0;py+=h;}
+        if(py+h>sheet.height){sg.clearRect(0,0,sheet.width,sheet.height);cells.clear();px=py=0;}
+        sg.setTransform(d,0,0,d,px,py);sg.textAlign='center';sg.textBaseline='middle';sg.lineJoin='round';sg.strokeStyle=halo;sg.lineWidth=4;sg.strokeText(text,w/2/d,h/2/d);sg.fillStyle=color;sg.fillText(text,w/2/d,h/2/d);sg.setTransform(1,0,0,1,0,0);
+        cells.set(id,s=[px,py,w,h]);px+=w;
+      }
+      const[sx,sy,w,h]=s;g.globalAlpha=alpha;g.drawImage(sheet,sx,sy,w,h,Math.round(x*d-w/2)/d,Math.round(y*d-h/2)/d,w/d,h/d);
+    }
+    function wake(){awake=performance.now();if(!raf&&W&&born&&view.mode==='clan')raf=requestAnimationFrame(frame);}
+    function frame(now){
+      raf=0;if(!host.isConnected||view.mode!=='clan'){last=0;return;}
+      if(now-awake>200&&now-born>750){ // 움직임이 끝났다. 버튼 자리만 한 번 맞추고 쉰다.
+        last=0;const place=(el,[x,y])=>{el.style.transform=`translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;};
+        for(const o of N)place(o.el,o.s);for(const e of pairs)if(e.el)place(e.el,e.m);buttons.style.opacity='';return;
+      }
+      if(!last)buttons.style.opacity='0';raf=requestAnimationFrame(frame);
+      const dt=last?Math.min(0.05,(now-last)/1000):0.016,e=reduced?1:1-Math.exp(-dt*(points.size?11:6.5));last=now;
+      cam.k+=(cam.tk-cam.k)*e;cam.x+=(cam.tx-cam.x)*e;cam.y+=(cam.ty-cam.y)*e;
+      if(Math.abs(cam.tk/cam.k-1)>0.001||Math.abs(cam.tx-cam.x)>0.3||Math.abs(cam.ty-cam.y)>0.3)awake=now;else{cam.k=cam.tk;cam.x=cam.tx;cam.y=cam.ty;}
+      const ox=safe.x+cam.x,oy=safe.y+cam.y,k=cam.k,d=ratio,t0=Math.min(1,Math.max(0,(now-born)/700)),intro=reduced?1:1-Math.pow(1-t0,3),rs=Math.min(1.25,Math.max(0.8,k)),pr=p=>[ox+p[0]*k,oy+p[1]*k];
+      const to=(o,key,t)=>{const c=o[key]??t;o[key]=Math.abs(t-c)<0.015?t:c+(t-c)*e;if(o[key]!==t)awake=now;return o[key];};
+      g.setTransform(d,0,0,d,0,0);g.globalAlpha=1;g.clearRect(0,0,W,H);
+      // 세력 구역: 면 하나와 가는 테두리. 저장된 소속이 아니면 점선.
+      g.setTransform(d*k,0,0,d*k,d*ox,d*oy);
+      for(const q of gal){const a=to(q,'a',q.on?1:0.35)*intro;q.tone=q.mix(a);g.fillStyle=q.tone;g.globalAlpha=1;g.fill(q.path);g.strokeStyle=q.tint;g.globalAlpha=(q.c.saved?0.26:0.5)*a;g.lineWidth=1/k;g.setLineDash(q.c.saved?[]:[4/k,5/k]);g.stroke(q.path);}
+      // 평소의 선은 옅은 무채색 한 번에, 고른 사람의 선만 관계 색과 모양으로 그린다.
+      const line=v=>{g.moveTo(...v.a.p);g.quadraticCurveTo(...v.q,...v.b.p);};
+      g.setLineDash([]);g.lineCap='round';g.beginPath();for(const v of pairs)if(v.ok&&!lit.has(v))line(v);g.strokeStyle=col.fg;g.globalAlpha=(dim?0.1:0.2)*intro;g.lineWidth=1.1/k;g.stroke();
+      if(hover>=0){g.beginPath();for(const v of pairs)if(v.ok&&(v.a.i===hover||v.b.i===hover)&&!lit.has(v))line(v);g.globalAlpha=0.55;g.lineWidth=1.5/k;g.stroke();}
+      for(const v of lit){const[,dash,w]=PERSON_CLAN_LINES[v.kind];g.beginPath();line(v);g.strokeStyle=col[v.kind];g.globalAlpha=intro;g.lineWidth=w/k;g.setLineDash(dash.map(x=>x/k));g.stroke();}
+      g.setLineDash([]);g.setTransform(d,0,0,d,0,0);
+      const circle=(x,y,r)=>{g.beginPath();g.arc(x,y,r,0,TAU);};
+      for(const o of N){
+        const[x,y]=o.s=pr(o.p),al=to(o,'f',dim&&!o.lit&&!o.hit?0.4:1)*intro,r=o.r*rs*(1+to(o,'hv',o.i===hover?1:0)*0.18);
+        g.globalAlpha=1;g.fillStyle=o.g.tone;circle(x,y,r+2.5);g.fill();g.globalAlpha=al;g.fillStyle=o.g.tint;circle(x,y,r);g.fill();
+        const ring=to(o,'rg',o.sel?1:0);if(ring){g.globalAlpha=ring*intro;g.strokeStyle=col.fg;g.lineWidth=2;circle(x,y,r+4.5);g.stroke();}
+        if(o.hit){g.globalAlpha=intro;g.strokeStyle=col.fg;g.lineWidth=1.6;g.setLineDash([3,3]);circle(x,y,r+8);g.stroke();g.setLineDash([]);}
+      }
+      // 겹침은 확대 정도나 고른 사람이 바뀔 때만 다시 살핀다. 옮기기만 할 때는 그대로다.
+      if(dirty||Math.abs(k/checked-1)>0.05||(k===cam.tk&&k!==checked)){
+        dirty=false;checked=k;const B=gal.map(q=>[...pr(q.lp),q.lw/2,9]),hit=(x,y,w,h)=>B.some(b=>Math.abs(b[0]-x)<b[2]+w&&Math.abs(b[1]-y)<b[3]+h);
+        for(const o of N)B.push([o.s[0],o.s[1],o.r*rs-1,o.r*rs-1]);
+        for(const o of[...N].sort((a,b)=>b.lit-a.lit||b.hit-a.hit||b.pc-a.pc||b.hub-a.hub||b.deg-a.deg)){const[x,y]=o.s,w=o.w/2-10,s=o.role?7:0,ty=y+o.r*rs+13+s;o.hid=!o.lit&&!o.hit&&hit(x,ty,w,6);if(!o.hid)B.push([x,ty,w,7+s]);}
+        for(const v of[...lit,...pairs.filter(v=>!lit.has(v))])if(v.el&&v.ok){const m=pr(v.at);v.hid=!lit.has(v)&&view.filter!=='secret'&&hit(m[0],m[1],8,8);if(!v.hid)B.push([m[0],m[1],9,9]);}
+      }
+      for(const v of pairs)if(v.el){
+        const[x,y]=v.m=pr(v.at);if(!v.ok)continue;const a=to(v,'v',v.hid?0:dim&&!lit.has(v)?0.25:1)*intro;if(a<0.03)continue;
+        g.globalAlpha=a;g.fillStyle=col.lock;circle(x,y,9);g.fill();g.strokeStyle=g.fillStyle=col['fg-2'];g.lineWidth=1.4;g.beginPath();g.arc(x,y-1.4,2.3,Math.PI,0);g.stroke();g.beginPath();g.rect(x-3.6,y-1,7.2,5);g.fill();
+      }
+      for(const q of gal){const[x,y]=pr(q.lp),a=(0.45+0.55*(q.a-0.35)/0.65)*intro;stamp('600 15px ',q.name,x-(q.cw+7)/2,y,q.tint,a,q.ink);stamp('400 13px ',String(q.m.length),x+(q.nw+7)/2,y+0.5,col.muted,a,q.ink);}
+      for(const o of N){const over=o.i===hover,a=to(o,'v',o.hid&&!over?0:dim&&!o.lit&&!o.hit&&!over?0.42:1)*intro;if(a>0.03)stamp(o.pc?'700 15px ':'500 13px ',o.text,o.s[0],o.s[1]+o.r*rs+13+(o.pc?2:0),col.fg,a,o.g.ink);}
+      for(const o of N)if(o.role)stamp('500 11.5px ',o.role[0],o.s[0],o.s[1]+o.r*rs+28+(o.pc?2:0),col[o.role[1]],intro,o.g.ink);
+      g.globalAlpha=1;
+    }
+
+    const fitAll=()=>{whole=true;fit();};
+    const start=()=>{
+      resize.observe(host);for(const el of[document.documentElement,document.body])themes.observe(el,{attributes:true,attributeFilter:['class','style','data-theme','data-rpcm-theme']});
+      if(!size())return;theme();if(!born){build();mark();}else{if(!touched)fit();else{base=Math.min(1.3,safe.w/(ext[1]-ext[0]),safe.h/(ext[3]-ext[2]));limit();}dirty=true;wake();}
+    },stop=()=>{resize.disconnect();themes.disconnect();};
+    const resize=new ResizeObserver(()=>{if(!host.isConnected){stop();return;}if(view.mode==='clan'&&(host.clientWidth!==Math.round(W)||host.clientHeight!==Math.round(H)))start();});
+    const themes=new MutationObserver(()=>{if(!host.isConnected)stop();else if(view.mode==='clan'&&W)theme();});
+    start();
+    return {mark,show,fit:fitAll,zoom:f=>zoomAt(f,0,0),start,stop};
+  }
+
   function personRelationDetails(graph,view){
     const shown=p=>view.filter==='rel'?p.relations.length>0:view.filter==='secret'?p.secrets.length>0:true;
     const kindName={family:'가족',hierarchy:'지휘·고용',peer:'친구·동료',romance:'연인',other:'기타'};
@@ -11221,38 +11515,61 @@ ${dialogueText}`;
     const tag=(p,who)=>p.roles[who]||p.kind?`<span class="rpcm-map-tag${p.kind?' k-'+p.kind:''}"><i></i>${esc(p.roles[who]||kindName[p.kind])}</span>`:p.relations.length?'':'<span class="rpcm-map-tag is-plain">호칭만</span>';
     if(view.pair){const p=graph.pairs.find(x=>x.id===view.pair);return p?`<header class="rpcm-map-who">${avatar(p.a,' is-lg')}${avatar(p.b,' is-lg is-second')}<div><h3>${esc(p.a)}, ${esc(p.b)}</h3><p class="rpcm-map-sub">두 사람 사이의 기록</p></div></header><div class="rpcm-map-pair">${body(p)}</div>`:'';}
     const pairs=graph.pairs.filter(p=>shown(p)&&(p.a===view.sel||p.b===view.sel)),other=p=>p.a===view.sel?p.b:p.a;
+    if(view.clans){
+      const mine=view.clans.of.get(view.sel),place=who=>view.clans.of.get(who)?.group.name||'';
+      const extra=[mine?.others.length?`다른 소속: ${mine.others.join(', ')}`:'',mine?.loose.length?`소속 ${mine.loose.join(', ')}(구성원 미기재)`:''].filter(Boolean).map(text=>`<p class="rpcm-map-sub">${esc(text)}</p>`).join('');
+      const item=p=>`<li><details class="rpcm-map-partner"><summary><b>${esc(other(p))}<small>${esc(place(other(p)))}</small></b>${tag(p,other(p))}${p.secrets.length?'<span class="rpcm-map-locktag" title="비밀 있음">비밀</span>':''}</summary>${body(p)}<button type="button" class="rpcm-clan-go" data-map-node="${esc(other(p))}">${esc(other(p))} 관계 보기</button></details></li>`;
+      const lists=['romance','family','hierarchy','peer',''].map(kind=>[kind,pairs.filter(p=>personClanKind(p)===kind)]).filter(([,rows])=>rows.length);
+      return `<header class="rpcm-map-who"><div><h3>${esc(view.sel)}</h3><p class="rpcm-map-sub"><i class="rpcm-clan-dot" style="background:var(--clan-${mine?.group.color||'none'})"></i>${esc(place(view.sel))}, 연결 ${pairs.length}개</p>${extra}</div></header>`+(lists.map(([kind,rows])=>`<h4 class="rpcm-clan-head">${personClanKey(kind)}${PERSON_CLAN_LINES[kind][0]}<small>${rows.length}명</small></h4><ul class="rpcm-map-list">${rows.map(item).join('')}</ul>`).join('')||`<p class="rpcm-map-empty">${esc(view.sel)}의 저장된 연결이 없습니다.</p>`);
+    }
     return `<header class="rpcm-map-who">${avatar(view.sel,' is-lg')}<div><h3>${esc(view.sel)}</h3><p class="rpcm-map-sub">연결 ${pairs.length}개</p></div></header>`+(pairs.length?`<ul class="rpcm-map-list">${pairs.map((p,i)=>`<li><details class="rpcm-map-partner"${i<2?' open':''}><summary>${avatar(other(p))}<b>${esc(other(p))}</b>${tag(p,other(p))}${p.secrets.length?'<span class="rpcm-map-locktag" title="비밀 있음">비밀</span>':''}</summary>${body(p)}</details></li>`).join('')}</ul>`:`<p class="rpcm-map-empty">${esc(view.sel)}의 저장된 연결이 없습니다.</p>`);
   }
 
   function openPersonRelationMap(room,overlay){
     document.querySelector('#rpcm-person-map-dialog')?.remove();
-    const graph=personRelationGraph(personCoreViewModel(room)),layout=personRelationLayout(graph);
-    const view={sel:graph.nodes.find(n=>n.pc)?.name||graph.nodes[0]?.name||'',filter:'all',query:'',pair:'',x:0,y:0,k:1};
+    const vm=personCoreViewModel(room),graph=personRelationGraph(vm);let layout=null,clans=null,board=null;
+    const view={sel:graph.nodes.find(n=>n.pc)?.name||graph.nodes[0]?.name||'',filter:'all',query:'',pair:'',x:0,y:0,k:1,mode:graph.nodes.length?loadUiPrefs().personMapView:'flat'};
     const kinds=[['family','가족'],['hierarchy','지휘·고용'],['peer','친구·동료'],['romance','연인']];
     const backdrop=document.createElement('div');backdrop.id='rpcm-person-map-dialog';
-    backdrop.innerHTML=`<div class="rpcm-map-card" tabindex="-1" role="dialog" aria-modal="true" aria-label="인물 관계도"><header><div><b>관계도</b><small>인물 ${graph.nodes.length}명, 연결 ${graph.pairs.length}개</small></div><button type="button" class="rpcm-map-close" data-map-close aria-label="닫기" data-rpcm-close="icon">✕</button></header><div class="rpcm-map-body"><section class="rpcm-map-stage"><div class="rpcm-map-canvas" data-map-svg></div><div class="rpcm-map-top"><div class="rpcm-map-filters" role="group" aria-label="연결 종류">${[['all','전체'],['rel','관계'],['secret','비밀']].map(([value,label])=>`<button type="button" data-map-filter="${value}" aria-pressed="${value==='all'}">${label}</button>`).join('')}</div><label class="rpcm-map-search"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg><input type="search" data-map-query placeholder="인물 찾기" aria-label="인물 찾기"></label></div><div class="rpcm-map-legend">${kinds.map(([kind,label])=>`<span class="k-${kind}"><i></i>${label}</span>`).join('')}<span class="is-dash"><i></i>호칭만</span><span class="is-lock"><i></i>비밀</span></div><div class="rpcm-map-zoom" role="group" aria-label="확대·축소"><button type="button" data-map-zoom="in" aria-label="확대">+</button><button type="button" data-map-zoom="out" aria-label="축소">−</button><button type="button" data-map-zoom="fit" aria-label="전체 보기"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg></button></div><p class="rpcm-map-hint">휠로 확대·축소, 끌어서 이동</p></section><section class="rpcm-map-detail" data-map-detail></section></div></div>`;
+    backdrop.innerHTML=`<div class="rpcm-map-card" tabindex="-1" role="dialog" aria-modal="true" aria-label="인물 관계도"><header><div><b>관계도</b><small>인물 ${graph.nodes.length}명, 연결 ${graph.pairs.length}개<span class="rpcm-clan-only" data-map-clan-count></span></small></div>${graph.nodes.length?`<div class="rpcm-map-mode" role="group" aria-label="관계도 모양"><button type="button" data-map-mode="clan">세력</button><button type="button" data-map-mode="flat">평면</button></div>`:''}<button type="button" class="rpcm-map-close" data-map-close aria-label="닫기" data-rpcm-close="icon">✕</button></header><div class="rpcm-map-body"><section class="rpcm-map-stage"><div class="rpcm-map-canvas" data-map-svg></div><div class="rpcm-clan-host" data-map-clan></div><div class="rpcm-map-top"><div class="rpcm-map-filters" role="group" aria-label="연결 종류">${[['all','전체'],['rel','관계'],['secret','비밀']].map(([value,label])=>`<button type="button" data-map-filter="${value}" aria-pressed="${value==='all'}">${label}</button>`).join('')}</div><label class="rpcm-map-search"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg><input type="search" data-map-query placeholder="인물 찾기" aria-label="인물 찾기"></label></div><div class="rpcm-map-legend rpcm-clan-only">${['family','hierarchy','peer','romance',''].map(kind=>`<span>${personClanKey(kind)}${PERSON_CLAN_LINES[kind][0]}</span>`).join('')}<span>점선 구역은 소속 기록 없음</span></div><div class="rpcm-map-legend rpcm-flat-only">${kinds.map(([kind,label])=>`<span class="k-${kind}"><i></i>${label}</span>`).join('')}<span class="is-dash"><i></i>호칭만</span><span class="is-lock"><i></i>비밀</span></div><div class="rpcm-map-zoom" role="group" aria-label="확대·축소"><button type="button" data-map-zoom="in" aria-label="확대">+</button><button type="button" data-map-zoom="out" aria-label="축소">−</button><button type="button" data-map-zoom="fit" aria-label="전체 보기"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg></button></div><p class="rpcm-map-hint rpcm-flat-only">휠로 확대·축소, 끌어서 이동</p></section><section class="rpcm-map-detail" data-map-detail></section></div></div>`;
     const svgHost=backdrop.querySelector('[data-map-svg]'),detail=backdrop.querySelector('[data-map-detail]'),query=backdrop.querySelector('[data-map-query]');
+    const clanHost=backdrop.querySelector('[data-map-clan]'),activeHost=()=>view.mode==='clan'?clanHost:svgHost;
+    const shown=p=>view.filter==='rel'?p.relations.length>0:view.filter==='secret'?p.secrets.length>0:true;
     const world=()=>svgHost.querySelector('.rpcm-map-world');
     const place=()=>world()?.setAttribute('transform',`translate(${Math.round(view.x*10)/10} ${Math.round(view.y*10)/10}) scale(${Math.round(view.k*1000)/1000})`);
     const zoomAt=(k,mx,my)=>{k=Math.min(3,Math.max(0.25,k));view.x=mx-(mx-view.x)*k/view.k;view.y=my-(my-view.y)*k/view.k;view.k=k;place();};
     const fit=(least=0)=>{const w=svgHost.clientWidth,h=svgHost.clientHeight;view.k=Math.max(least,Math.min(1.4,Math.min(w/layout.width,h/layout.height)*0.94));view.x=(w-layout.width*view.k)/2;view.y=(h-layout.height*view.k)/2;place();};
     let shownDetails=null;
     const paint=()=>{
+      if(view.mode==='clan'){board?.mark();}else layout||=personRelationLayout(graph);
       const was=document.activeElement?.closest?.('[data-map-node],[data-map-pair]'),focusNode=was?.dataset.mapNode,focusPair=was?.dataset.mapPair;
-      svgHost.innerHTML=graph.nodes.length?personRelationSvg(graph,layout,view):'<p class="rpcm-map-empty">저장된 인물이 없습니다. 인물정보를 먼저 정리해 주세요.</p>';
+      svgHost.innerHTML=view.mode==='clan'?'':graph.nodes.length?personRelationSvg(graph,layout,view):'<p class="rpcm-map-empty">저장된 인물이 없습니다. 인물정보를 먼저 정리해 주세요.</p>';
       // 상세 내용이 그대로면 다시 그리지 않아 펼침·접힘과 스크롤을 지킨다(이름 찾기 등).
       const details=graph.nodes.length?personRelationDetails(graph,view):'';
       if(details!==shownDetails)detail.innerHTML=shownDetails=details;
       backdrop.querySelectorAll('[data-map-filter]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.mapFilter===view.filter)));
       if(document.activeElement===document.body)backdrop.querySelector('.rpcm-map-card').focus({preventScroll:true});
-      if(was)([...svgHost.querySelectorAll('[data-map-node],[data-map-pair]')].find(el=>focusNode!==undefined?el.dataset.mapNode===focusNode:el.dataset.mapPair===focusPair)||backdrop.querySelector('[data-map-close]')).focus();
+      if(was)([...activeHost().querySelectorAll('[data-map-node],[data-map-pair]')].find(el=>!el.hidden&&(focusNode!==undefined?el.dataset.mapNode===focusNode:el.dataset.mapPair===focusPair))||backdrop.querySelector('[data-map-close]')).focus();
+    };
+    // 고른 인물·필터·검색어는 두 그림이 같은 view를 써서 이어진다.
+    const setMode=mode=>{
+      view.mode=mode;const clan=mode==='clan';backdrop.classList.toggle('is-clan',clan);svgHost.hidden=clan;clanHost.hidden=!clan;
+      if(clan)clans||=personRelationClans(graph,room,vm);view.clans=clan?clans:null;
+      backdrop.querySelectorAll('[data-map-mode]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.mapMode===mode)));
+      if(clan){
+        backdrop.querySelector('[data-map-clan-count]').textContent=clans.saved?`, 세력 ${clans.saved}곳`:'';
+        if(board)board.start();else board=personClanBoard(backdrop,clanHost,graph,clans,view,shown,pick=>{if(pick.pair)view.pair=pick.pair;else{view.sel=pick.node;view.pair='';board.show(view.sel);}paint();});
+      }
+      else board?.stop();
+      paint();if(clan&&view.sel!==clans.center)board.show(view.sel);if(!clan)fit(Math.min(0.9,svgHost.clientWidth/640));
     };
     const close=()=>backdrop.remove();
     const act=target=>{
       if(target.closest('[data-map-close]')){close();return;}
       const clamp=target.closest('.rpcm-map-clamp');if(clamp){clamp.classList.toggle('is-open');return;}
-      const zoom=target.closest('[data-map-zoom]');if(zoom){if(zoom.dataset.mapZoom==='fit')fit();else zoomAt(view.k*(zoom.dataset.mapZoom==='in'?1.25:0.8),svgHost.clientWidth/2,svgHost.clientHeight/2);return;}
-      const node=target.closest('[data-map-node]');if(node){view.sel=node.dataset.mapNode;view.pair='';paint();return;}
+      const mode=target.closest('[data-map-mode]');if(mode){if(mode.dataset.mapMode!==view.mode){const prefs=loadUiPrefs();prefs.personMapView=mode.dataset.mapMode;saveUiPrefs(prefs);setMode(mode.dataset.mapMode);}return;}
+      const zoom=target.closest('[data-map-zoom]');if(zoom&&view.mode==='clan'){if(zoom.dataset.mapZoom==='fit')board.fit();else board.zoom(zoom.dataset.mapZoom==='in'?1.3:1/1.3);return;}if(zoom){if(zoom.dataset.mapZoom==='fit')fit();else zoomAt(view.k*(zoom.dataset.mapZoom==='in'?1.25:0.8),svgHost.clientWidth/2,svgHost.clientHeight/2);return;}
+      const node=target.closest('[data-map-node]');if(node){view.sel=node.dataset.mapNode;view.pair='';if(view.mode==='clan')board.show(view.sel);paint();return;}
       const lock=target.closest('[data-map-pair]');if(lock){view.pair=lock.dataset.mapPair;paint();return;}
       const filter=target.closest('[data-map-filter]');if(filter){view.filter=filter.dataset.mapFilter;view.pair='';paint();return;}
       const edit=target.closest('[data-map-edit]');if(edit){close();openPersonCoreCardEditor(room,overlay,edit.dataset.mapEdit,edit.dataset.mapId);}
@@ -11276,12 +11593,12 @@ ${dialogueText}`;
     backdrop.onclick=event=>{if(event.target===backdrop){close();return;}if(moved&&svgHost.contains(event.target)){moved=false;return;}act(event.target);};
     backdrop.onkeydown=event=>{
       if(event.key==='Escape'&&!event.isComposing){event.preventDefault();event.stopPropagation();close();return;}
-      if(event.key==='Enter'&&!event.isComposing&&event.target===query){const hit=graph.nodes.find(n=>view.query&&n.name.toLocaleLowerCase('ko-KR').includes(view.query.trim().toLocaleLowerCase('ko-KR')));if(hit){view.sel=hit.name;view.pair='';paint();const [hx,hy]=layout.pos[hit.name];view.x=svgHost.clientWidth/2-hx*view.k;view.y=svgHost.clientHeight/2-hy*view.k;place();}return;}
+      if(event.key==='Enter'&&!event.isComposing&&event.target===query){const hit=graph.nodes.find(n=>view.query&&n.name.toLocaleLowerCase('ko-KR').includes(view.query.trim().toLocaleLowerCase('ko-KR')));if(hit){view.sel=hit.name;view.pair='';paint();if(view.mode==='clan'){board.show(hit.name);return;}const [hx,hy]=layout.pos[hit.name];view.x=svgHost.clientWidth/2-hx*view.k;view.y=svgHost.clientHeight/2-hy*view.k;place();}return;}
       if((event.key==='Enter'||event.key===' ')&&event.target.closest('[data-map-node],[data-map-pair]')){event.preventDefault();act(event.target);}
     };
     query.oninput=()=>{view.query=query.value;paint();};
     document.body.appendChild(backdrop);
-    paint();fit(Math.min(0.9,svgHost.clientWidth/640));
+    setMode(view.mode);
     backdrop.querySelector('[data-map-close]').focus();
   }
   // 큰 창은 기존 카드 편집 영역을 같은 자리에서 CSS로 키운 것이다. 입력·저장 코드는 그대로 쓴다.
@@ -11352,7 +11669,12 @@ ${dialogueText}`;
       // 주입을 옮기는 중에 지우면 저장본만 지워지고 화면과 서버에는 남는다. 진행 중인 주입 작업이 끝난 뒤 지운다.
       const carrierKey=pendingCarrierSyncKey(room);
       if(state.pendingCarrierSyncQueues.has(carrierKey))notify('진행 중인 주입 작업이 끝나면 삭제합니다.','info',3000);
-      while(state.pendingCarrierSyncQueues.has(carrierKey))await state.pendingCarrierSyncQueues.get(carrierKey).catch(()=>{}).then(()=>new Promise(resolve=>setTimeout(resolve,0)));
+      try{
+        do{
+          while(state.pendingCarrierSyncQueues.has(carrierKey))await state.pendingCarrierSyncQueues.get(carrierKey).catch(()=>{}).then(()=>new Promise(resolve=>setTimeout(resolve,0)));
+          await manualSettleAutoSave(room);
+        }while(state.pendingCarrierSyncQueues.has(carrierKey));
+      }catch(error){queueRoomAutoSave(room);notify(`인물 삭제 실패: ${error.message}`,'error');button.disabled=false;return;}
       const before=JSON.stringify(room),candidate=structuredClone(room);
       const removedIds=new Set((candidate.slots||[]).filter(slot=>slot.group==='character'&&same(slot.title)).map(slot=>String(slot.id)));
       candidate.slots=(candidate.slots||[]).filter(slot=>!(slot.group==='character'&&same(slot.title)));
@@ -11623,7 +11945,8 @@ ${dialogueText}`;
         await togglePersonInjectionSafely(room,type,overlay,event.target.checked);
         renderModalIfOpen();
       };
-      parent.querySelector('.rpcm-person-add').onclick = async () => {
+      parent.querySelector('.rpcm-person-add').onclick = async event => {
+        event.currentTarget.focus({preventScroll:true}); // 커서가 글 칸에 남으면 새 카드가 바로 그려지지 않는다.
         const record = {id:'ps_' + Date.now().toString(36) + Math.random().toString(36).slice(2,8),key:'',type,person:newCardPerson,target:'',address:'',tone:'',context:'',official:'',stance:'',conflict:'',trajectory:'',evidence:'',active:true,inject:false};
         room.personStateRecords.push(record);
         await saveRoom(room);
@@ -11646,9 +11969,8 @@ ${dialogueText}`;
         } else if ((action.dataset.personAction === 'delete-speech' && record.type==='speech'||action.dataset.personAction === 'delete-relationship' && record.type==='relationship')) {
           if(action.disabled||!confirm(`${record.person || '인물'} → ${record.target || '상대'} ${record.type==='speech'?'호칭':'관계·감정선'} 카드를 삭제할까요?\n이 카드 하나만 삭제하며 인물·인지와 다른 카드는 유지합니다.`))return;
           action.disabled=true;
-          // 방금 고친 내용이 자동 저장을 기다리는 중이면 먼저 저장한다. 그러지 않으면 저장본과 달라 삭제가 거절된다.
-          const waiting=state.autoSaveTimers.get(String(room.chatId));clearTimeout(waiting);state.autoSaveTimers.delete(String(room.chatId));
-          void (waiting?saveRoom(room).catch(error=>{queueRoomAutoSave(room);throw error;}):Promise.resolve()).then(()=>deletePersonStateRecord(room,record.id,record.type)).then(async()=>{
+          // 자동 저장이 기다리거나 진행 중이면 먼저 끝낸다. 그러지 않으면 저장본과 달라 삭제가 거절된다.
+          void manualSettleAutoSave(room).catch(error=>{queueRoomAutoSave(room);throw error;}).then(()=>deletePersonStateRecord(room,record.id,record.type)).then(async()=>{
             renderModalIfOpen();
             try{await rebuildPendingKnowledgeItem(room);notify('인물정보 카드를 삭제했습니다.','success');}
             catch(error){notify(`인물정보 카드는 로컬에서 삭제됐지만 현재 주입 갱신에 실패했습니다: ${error.message}`,'error',6500);}
@@ -17659,8 +17981,9 @@ ${dialogueText}`;
       }
       return {has:true,value:out};
     }
+    if(path==='carrierCleanup'&&!baseHas){baseHas=true;base=[];}
     if(baseHas&&localHas&&remoteHas&&Array.isArray(base)&&Array.isArray(local)&&Array.isArray(remote)){
-      const key=[base,local,remote].map(rpcmRoomArrayKey).find(candidate=>candidate&&[base,local,remote].every(rows=>!rows.length||rpcmRoomArrayKey(rows)===candidate))||'';
+      const key=path==='carrierCleanup'?'messageId':[base,local,remote].map(rpcmRoomArrayKey).find(candidate=>candidate&&[base,local,remote].every(rows=>!rows.length||rpcmRoomArrayKey(rows)===candidate))||'';
       if(key){
         const bm=new Map(base.map(row=>[String(row[key]),row])),lm=new Map(local.map(row=>[String(row[key]),row])),rm=new Map(remote.map(row=>[String(row[key]),row]));
         const order=[...remote.map(row=>String(row[key])),...local.map(row=>String(row[key])).filter(id=>!rm.has(id))],out=[];
@@ -20108,6 +20431,12 @@ ${dialogueText}`;
       if (key && !byKey.has(key)) byKey.set(key, { item, active:false });
     }
     return [...byKey.entries()].map(([key, value]) => ({ key, ...value }));
+  }
+
+  // 지웠거나 비운 캐릭터·물품·기타·현재상태는 꺼 둔 사본으로 되살리지 않는다. 슬롯 없이 만들어지는 항목(인물정보·로그·자료집·타임라인·RP 메모)은 해당하지 않는다.
+  function quickSourceGone(room, item) {
+    const slotKind = ['character','item','extra'].includes(item?.group) && item.autoType !== 'continuity-memo' || item?.slotId === 'currentState';
+    return slotKind && !(room?.slots || []).some(slot => slot.id === item.slotId && String(slot.content || '').trim());
   }
 
   function quickUninjectedSlotRows(room, pending) {
@@ -22871,6 +23200,11 @@ ${dialogueText}`;
     await rpcmSaveCarrierState(room);
     return {remaining:(room.carrierCleanup||[]).length,error:failure};
   }
+  // 다른 탭이 방금 쓴 주입 글을 옛 글로 알고 지우지 않게 저장본을 먼저 받는다. 못 받으면 지우지 않고 15초 뒤 다시 한다.
+  async function rpcmDrainStoredCleanup(room, shouldYield = null) {
+    try{await rpcmAdoptStoredRoom(room,true);}catch(error){room.carrierCleanupRetryAt=Date.now()+15000;throw error;}
+    return rpcmDrainCarrierCleanup(room,shouldYield);
+  }
   // headId: 지금 최신이어야 하는 AI 답변(블록 답변과 다를 수 있다).
   async function rpcmAssertLatestCarrier(room,messageId,revision=rpcmCarrierRevision(room),epoch=state.routeEpoch,headId=messageId) {
     const assertCurrent=()=>{if(rpcmCarrierStopped(room)||revision!==rpcmCarrierRevision(room)||!rpcmCarrierScopeCurrent(room,epoch))throw rpcmHistoryStale('주입 작업이 해제되거나 새 작업으로 바뀌었습니다.');};
@@ -23070,8 +23404,8 @@ ${dialogueText}`;
     finally{clearTimeout(timer);}
   }
   // 다른 탭이 저장한 내용을 먼저 받는다. 옛 기억을 든 탭이 서버의 새 주입문을 되돌리는 것을 막는다.
-  async function rpcmAdoptStoredRoom(room){
-    const stored=await rpcmRetryReopened(()=>readManualStoredRoom(room)).catch(()=>null);
+  async function rpcmAdoptStoredRoom(room,mustRead=false){
+    const stored=await rpcmRetryReopened(()=>readManualStoredRoom(room)).catch(error=>{if(mustRead)throw error;return null;});
     if(!stored||Number(stored._rpcmRevision||0)===Number(room._rpcmRevision||0))return;
     const rebased=rpcmRebaseRoomOntoStored(room,stored);
     if(!rebased.ok){if(room===state.currentRoom)updateSaveStatusUi('error');throw rpcmHistoryStale(`다른 탭의 변경과 겹쳐 주입을 바꾸지 않았습니다. ${rebased.reason} 최신 화면을 다시 열어 주세요.`);}
@@ -23426,14 +23760,15 @@ ${dialogueText}`;
     try {
       for (const [key, enabled] of desired) {
         const source = known.get(key);
-        if (!source) continue;
+        if (!source || enabled && quickSourceGone(room, source)) continue;
         const isActive = activePendingItems(pending).some(item => pendingItemIdentity(item) === key);
         if (enabled && !isActive) {
           pending.quickRemovedItems = quickRemovedPendingItems(pending).filter(item => pendingItemIdentity(item) !== key);
           // 유지턴이 끝난 동일 항목이 pending에 남아 있어도 새 선택은 0회부터 다시 시작합니다.
           pending.items = (Array.isArray(pending.items) ? pending.items : []).filter(item => pendingItemIdentity(item) !== key);
           const total = Number(source.totalTurns || 0), used = Number(source.usedTurns || 0);
-          pending.items.push({ ...source,
+          const slot = (room.slots || []).find(row => row.id === source.slotId && row.id !== 'logSummary');
+          pending.items.push({ ...source, ...(slot && { title:slotToPendingItem(slot).title, content:slotToPendingItem(slot).content }),
             usedTurns:total > 0 && used >= total ? 0 : used,
             quickManualInjection:['character','extra'].includes(String(source.group || '')) ? true : source.quickManualInjection,
           });
@@ -23447,7 +23782,7 @@ ${dialogueText}`;
         }
       }
       if (!changed) return;
-      if ([...desired.keys()].some(key => isKnowledgePendingItem(known.get(key)))) await refreshSharedKnowledge(room);
+      if ([...desired.keys()].some(key => isKnowledgePendingItem(known.get(key)))) await refreshSharedKnowledge(room, [...desired].some(([key, enabled]) => enabled && isKnowledgePendingItem(known.get(key))));
       attemptedPending=rpcmRoomClone(room.pending);
       const result = await syncPendingCarrier(room, 'quick-panel');
       if (result.cleared || !room.pending) {
@@ -23800,7 +24135,7 @@ ${dialogueText}`;
     const savedPaletteScrollTop = backdrop.querySelector('[data-rpcm-theme-stack]')?.scrollTop || 0;
     const room = state.currentRoom;
     const pending = room?.pending;
-    const managedRows = pending ? quickManageItems(pending) : [];
+    const managedRows = pending ? quickManageItems(pending).filter(row => row.active || !quickSourceGone(room, row.item)) : [];
     const availableRows = pending ? quickUninjectedSlotRows(room, pending) : [];
     const liveByKey = new Map();
     // 제거된 캐릭터/OOC는 quickManageItems와 quickUninjectedSlotRows 양쪽에 잡힐 수 있습니다.
@@ -25389,7 +25724,8 @@ ${dialogueText}`;
     let p = room.pending;
     const recallBefore=clonePendingItems(p?.lastVerifiedItems||p?.items||[]);
     if (!p) return;
-    const countTurn = options.countTurn !== false;
+    // 기다리는 사이 다른 탭이 이미 센 답변이면 다시 세지 않는다.
+    const countTurn = options.countTurn !== false && !(options.expectedUserId && String(p.lastObservedUserId) === String(options.expectedUserId));
     const rerollMove = options.reason === 'reroll';
     const headId = messageIdOf(latestAssistant), newId = String(options.carrier || headId || '');
     if (!headId || !newId || (newId === String(p.messageId) && String(headId) === String(p.baselineAssistantId))) return;
@@ -25413,6 +25749,8 @@ ${dialogueText}`;
     // 컨텍스트 위치만 옮기고 유지 횟수는 그대로 둡니다.
     const items = Array.isArray(p.items) ? p.items : [];
     if (countTurn) {
+      // 이동이 끝나기 전에 새로고침해도 같은 답변을 또 세지 않게 바로 표시한다.
+      if (options.expectedUserId) p.lastObservedUserId = String(options.expectedUserId);
       for (const item of items) {
         const total = Number(item.totalTurns || 0);
         if (total !== 0 && Number(item.usedTurns || 0) < total) item.usedTurns = Number(item.usedTurns || 0) + 1;
@@ -25555,7 +25893,7 @@ ${dialogueText}`;
   }
 
   async function checkPendingRoom(room, options = {}) {
-    if(rpcmCarrierStopped(room)){if(room.carrierCleanup?.length)await queuePendingCarrierOperation(room,()=>rpcmDrainCarrierCleanup(room),{release:true,label:'이전 주입 정리'});return;}
+    if(rpcmCarrierStopped(room)){if(room.carrierCleanup?.length)await queuePendingCarrierOperation(room,()=>rpcmDrainStoredCleanup(room),{release:true,label:'이전 주입 정리'});return;}
     const p = room.pending;
     if (!p) return;
 
@@ -25764,6 +26102,7 @@ ${dialogueText}`;
               const prior=beforeReanchor.items.find(x=>x.slotId===item.slotId);
               if(prior&&Number(item.usedTurns)===Number(prior.usedTurns||0)+1)item.usedTurns=Number(prior.usedTurns||0);
             }
+            room.pending.lastObservedUserId=beforeReanchor.lastObservedUserId;
           }
           if(manual)throw e;return;
         }
@@ -25779,6 +26118,7 @@ ${dialogueText}`;
           const preserved = cleanupConfirmed
             ? { ...beforeReanchor, items:failedItems }
             : { ...(failedCurrent || beforeReanchor), items:failedItems };
+          if(!manual&&!sameUser)preserved.lastObservedUserId=beforeReanchor.lastObservedUserId;
           preserved.verified = false;
           preserved.verifiedAt = null;
           preserved.reanchorRetry = {
@@ -25828,7 +26168,7 @@ ${dialogueText}`;
       try {
         normalizeRoomSlots(room);
         // 자동 캐릭터·중요 물품 감지는 주입 전에도 현재 방에서 동작해 다음 주입 준비를 해둡니다.
-        if(!room.pending&&room.carrierCleanup?.length&&Date.now()>=Number(room.carrierCleanupRetryAt||0))await queuePendingCarrierOperation(room,()=>rpcmDrainCarrierCleanup(room),{release:true,label:'이전 주입 정리'});
+        if(!room.pending&&room.carrierCleanup?.length&&Date.now()>=Number(room.carrierCleanupRetryAt||0))await queuePendingCarrierOperation(room,()=>rpcmDrainStoredCleanup(room),{release:true,label:'이전 주입 정리'});
         const hasAutoItems = room.autoItemDetection && (room.slots || []).some(slot => slot.group === 'item' && !slot.autoExcluded && String(slot.content || '').trim());
         if (!room.pending && (room.autoCharacterDetection || room.autoLogRecallEnabled || hasAutoItems)) {
           const lastScanAt = Number(state.idleAutoScanAt.get(room.chatId) || 0);
@@ -25854,7 +26194,7 @@ ${dialogueText}`;
           room.pending.items = selectedSlots(room).map(slot => ({ slotId: slot.id, title: slot.title, group: slot.group, content: String(slot.content || ''), totalTurns: normalizeRetentionTurns(slot.retentionTurns ?? legacyTotal), usedTurns: legacyUsed }));
         }
         await checkPendingRoom(room);
-        if(room.pending&&room.carrierCleanup?.length&&Date.now()>=Number(room.carrierCleanupRetryAt||0))await queuePendingCarrierOperation(room,task=>rpcmDrainCarrierCleanup(room,()=>state.pendingCarrierSyncQueues.get(pendingCarrierSyncKey(room))!==task),{release:true,label:'이전 주입 정리'});
+        if(room.pending&&room.carrierCleanup?.length&&Date.now()>=Number(room.carrierCleanupRetryAt||0))await queuePendingCarrierOperation(room,task=>rpcmDrainStoredCleanup(room,()=>state.pendingCarrierSyncQueues.get(pendingCarrierSyncKey(room))!==task),{release:true,label:'이전 주입 정리'});
       } catch (e) {
         rpcmHoldRecovery(e);
         console.warn('[RP매니저] pending check failed:', room.chatId, e);
@@ -30310,6 +30650,96 @@ html.rpcm-mobile-layout #rpcm-person-map-dialog .rpcm-map-canvas{bottom:32px}
 html.rpcm-mobile-layout #rpcm-person-map-dialog .rpcm-map-zoom{bottom:44px}
 html.rpcm-mobile-layout #rpcm-person-map-dialog .rpcm-map-detail{padding:10px 16px 16px}
 html.rpcm-mobile-layout #rpcm-person-map-dialog .rpcm-map-record,html.rpcm-mobile-layout #rpcm-person-map-dialog .rpcm-map-secret{margin-left:0}
+/* 세력 지도: 세력은 면과 점의 색, 관계는 선과 역할 글자의 색. 흐림 효과는 그림이 움직일 때마다 다시 계산되어 쓰지 않는다. */
+#rpcm-person-map-dialog [hidden]{display:none!important}
+#rpcm-person-map-dialog .rpcm-map-mode{display:flex;gap:2px;margin-left:auto;margin-right:10px;padding:3px;border-radius:10px;background:var(--wish-card)}
+#rpcm-person-map-dialog .rpcm-map-mode button{min-width:44px;padding:5px 10px;border:0;border-radius:7px;background:transparent;color:var(--wish-muted);font-size:12.5px;font-weight:550;cursor:pointer}
+#rpcm-person-map-dialog .rpcm-map-mode button[aria-pressed="true"]{background:var(--wish-line);color:var(--wish-fg)}
+#rpcm-person-map-dialog:not(.is-clan) .rpcm-clan-only,#rpcm-person-map-dialog.is-clan .rpcm-flat-only{display:none}
+#rpcm-person-map-dialog.is-clan{-webkit-backdrop-filter:none;backdrop-filter:none;--map-family:#BBA6F2;--map-hierarchy:#7FB2F5;--map-peer:#7FCB9C;--map-romance:#FF7D7D;--clan-main:var(--wish-accent);--clan-none:var(--wish-muted);--clan-0:#DDB567;--clan-1:#56BDB3;--clan-2:#DE9A74;--clan-3:#93A5EE;--clan-4:#AFC26E;--clan-5:#C9A78E;--clan-6:#74BCDD;--clan-7:#B9A9C9}
+#rpcm-person-map-dialog.is-clan.is-light{--map-family:#6B4BB8;--map-hierarchy:#2563AE;--map-peer:#237349;--map-romance:#C0343C;--clan-0:#83580F;--clan-1:#13716A;--clan-2:#9A4A24;--clan-3:#4455B0;--clan-4:#54691A;--clan-5:#74553C;--clan-6:#1C6A8E;--clan-7:#67507E}
+#rpcm-person-map-dialog.is-clan *{box-sizing:border-box}
+#rpcm-person-map-dialog.is-clan .rpcm-map-card{position:relative;background:var(--wish-bg)}
+#rpcm-person-map-dialog.is-clan .rpcm-map-card>header{position:absolute;z-index:4;top:0;left:0;right:0;justify-content:flex-end;padding:27px 28px 0 0;pointer-events:none}
+#rpcm-person-map-dialog.is-clan .rpcm-map-card>header>div:first-child{position:absolute;left:22px;top:15px}
+#rpcm-person-map-dialog.is-clan .rpcm-map-card>header b{font-size:20px;line-height:26px;font-weight:700}
+#rpcm-person-map-dialog.is-clan .rpcm-map-card>header small{margin:0}
+#rpcm-person-map-dialog.is-clan .rpcm-map-card>header :is(.rpcm-map-mode,.rpcm-map-close){pointer-events:auto}
+#rpcm-person-map-dialog.is-clan :is(.rpcm-map-mode,.rpcm-map-filters,.rpcm-map-zoom){background:var(--wish-sheet);-webkit-backdrop-filter:none;backdrop-filter:none;border-radius:14px;box-shadow:inset 0 0 0 1px var(--wish-line),0 8px 28px -10px rgba(0,0,0,.45)}
+#rpcm-person-map-dialog.is-clan .rpcm-map-mode{position:absolute;right:326px;top:14px;margin:0;padding:4px}
+#rpcm-person-map-dialog.is-clan .rpcm-map-body{display:block;position:absolute;inset:0}
+#rpcm-person-map-dialog.is-clan .rpcm-map-stage{position:absolute;inset:0;margin:0;border-radius:0;background:var(--wish-bg)}
+/* 제목 뒤로 그림이 지나가면 서서히 사라진다. */
+#rpcm-person-map-dialog.is-clan .rpcm-map-stage::before{content:'';position:absolute;z-index:1;inset:0 0 auto;height:78px;background:linear-gradient(var(--wish-bg) 45%,transparent);pointer-events:none}
+#rpcm-person-map-dialog .rpcm-clan-host{position:absolute;inset:0;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
+#rpcm-person-map-dialog .rpcm-clan-host.is-dragging{cursor:grabbing!important}
+#rpcm-person-map-dialog .rpcm-clan-host canvas{position:absolute;inset:0;width:100%;height:100%}
+#rpcm-person-map-dialog .rpcm-clan-buttons{position:absolute;inset:0;pointer-events:none}
+#rpcm-person-map-dialog .rpcm-clan-buttons button{position:absolute;left:0;top:0;width:44px;height:44px;margin:-22px 0 0 -22px;padding:0;border:0;border-radius:50%;background:none;pointer-events:none}
+#rpcm-person-map-dialog .rpcm-clan-buttons .rpcm-clan-lock{width:24px;height:24px;margin:-12px 0 0 -12px}
+#rpcm-person-map-dialog.is-clan :focus-visible:not(.rpcm-map-card,input){outline:3px solid var(--wish-accent);outline-offset:1px}
+#rpcm-person-map-dialog.is-clan .rpcm-map-top{position:static}
+#rpcm-person-map-dialog.is-clan .rpcm-map-filters{position:absolute;z-index:2;top:14px;left:calc((100% - 312px)/2);transform:translateX(-50%);padding:4px}
+#rpcm-person-map-dialog.is-clan .rpcm-map-filters button{width:68px;height:32px;padding:0;border-radius:10px;color:var(--wish-fg-2)}
+#rpcm-person-map-dialog.is-clan .rpcm-map-mode button{height:32px;border-radius:10px;color:var(--wish-fg-2)}
+#rpcm-person-map-dialog.is-clan :is(.rpcm-map-filters,.rpcm-map-mode) button[aria-pressed="true"]{background:var(--wish-line);color:var(--wish-fg);font-weight:600}
+#rpcm-person-map-dialog.is-clan .rpcm-map-search{position:absolute;z-index:3;top:26px;right:68px;width:232px;height:34px;background:var(--wish-card-2);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}
+#rpcm-person-map-dialog.is-clan .rpcm-map-search:focus-within{box-shadow:0 0 0 2px var(--wish-accent)}
+#rpcm-person-map-dialog.is-clan .rpcm-map-zoom{z-index:2;right:326px;bottom:14px}
+#rpcm-person-map-dialog.is-clan .rpcm-map-legend{z-index:2;left:22px;bottom:18px;gap:6px 18px;max-width:calc(100% - 400px);padding:0;background:none;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none;pointer-events:none}
+#rpcm-person-map-dialog .rpcm-clan-key{width:24px;height:8px;flex:none;fill:none;stroke:var(--map-other);stroke-linecap:round}
+#rpcm-person-map-dialog .rpcm-clan-key.k-family{stroke:var(--map-family)}
+#rpcm-person-map-dialog .rpcm-clan-key.k-hierarchy{stroke:var(--map-hierarchy)}
+#rpcm-person-map-dialog .rpcm-clan-key.k-peer{stroke:var(--map-peer)}
+#rpcm-person-map-dialog .rpcm-clan-key.k-romance{stroke:var(--map-romance)}
+#rpcm-person-map-dialog.is-clan .rpcm-map-detail{position:absolute;z-index:2;top:14px;right:14px;bottom:14px;width:300px;padding:0 12px 14px;border-top:58px solid transparent;border-radius:18px;background:var(--wish-sheet);box-shadow:0 0 0 1px var(--wish-line),0 8px 28px -10px rgba(0,0,0,.45);overscroll-behavior:contain;scrollbar-width:thin}
+#rpcm-person-map-dialog.is-clan .rpcm-map-who{gap:8px;padding:8px 8px 0;border:0}
+#rpcm-person-map-dialog.is-clan .rpcm-map-who .rpcm-map-avatar{display:none}
+#rpcm-person-map-dialog.is-clan .rpcm-map-who h3{font-size:22px;line-height:28px;font-weight:700}
+#rpcm-person-map-dialog .rpcm-clan-dot{display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:50%}
+#rpcm-person-map-dialog .rpcm-clan-head{display:flex;align-items:center;gap:8px;margin:18px 8px 6px;color:var(--wish-fg-2);font-size:12px;font-weight:600}
+#rpcm-person-map-dialog .rpcm-clan-head small{margin-left:auto;color:var(--wish-muted);font-size:12px;font-weight:400}
+#rpcm-person-map-dialog.is-clan .rpcm-map-list{overflow:hidden;border-radius:12px;background:var(--wish-card)}
+#rpcm-person-map-dialog.is-clan .rpcm-map-list>li{border:0}
+#rpcm-person-map-dialog.is-clan .rpcm-map-list>li+li{border-top:1px solid var(--wish-line-2)}
+#rpcm-person-map-dialog.is-clan .rpcm-map-partner>summary{min-height:46px;padding:5px 12px;gap:8px}
+#rpcm-person-map-dialog.is-clan .rpcm-map-partner>summary:hover{background:var(--wish-card-2)}
+#rpcm-person-map-dialog.is-clan .rpcm-map-partner>summary:focus-visible{outline-offset:-3px;border-radius:12px}
+#rpcm-person-map-dialog.is-clan .rpcm-map-partner>summary::after{flex:none;margin-left:0}
+#rpcm-person-map-dialog.is-clan .rpcm-map-partner>summary b{line-height:19px;overflow-wrap:anywhere}
+#rpcm-person-map-dialog.is-clan .rpcm-map-partner>summary b small{display:block;color:var(--wish-muted);font-size:11.5px;line-height:15px;font-weight:400}
+#rpcm-person-map-dialog.is-clan .rpcm-map-tag{margin-left:auto;text-align:right}
+#rpcm-person-map-dialog.is-clan .rpcm-map-tag i{display:none}
+#rpcm-person-map-dialog.is-clan .rpcm-map-locktag{flex:none;background:var(--wish-line);color:var(--wish-fg-2)}
+#rpcm-person-map-dialog.is-clan .rpcm-map-secret small{color:var(--wish-fg-2)}
+#rpcm-person-map-dialog.is-clan .rpcm-map-list :is(.rpcm-map-record,.rpcm-map-secret){margin:6px 12px 12px}
+#rpcm-person-map-dialog.is-clan .rpcm-map-pair{padding:0 8px}
+#rpcm-person-map-dialog .rpcm-clan-go{margin:0 12px 12px;padding:6px 10px;border:0;border-radius:8px;background:var(--wish-card-2);color:var(--wish-fg-2);font-size:12px;cursor:pointer}
+html.rpcm-mobile-layout #rpcm-person-map-dialog.is-clan .rpcm-map-card{position:fixed}
+html.rpcm-mobile-layout #rpcm-person-map-dialog.is-clan .rpcm-map-stage{margin:0}
+html.rpcm-mobile-layout #rpcm-person-map-dialog.is-clan .rpcm-map-card>header{padding:14px 14px 0 0}
+html.rpcm-mobile-layout #rpcm-person-map-dialog.is-clan .rpcm-map-legend{display:none}
+html.rpcm-mobile-layout #rpcm-person-map-dialog.is-clan .rpcm-map-card>header>div:first-child{left:16px;top:10px}
+html.rpcm-mobile-layout #rpcm-person-map-dialog.is-clan .rpcm-map-card>header b{font-size:17px;line-height:22px}
+html.rpcm-mobile-layout #rpcm-person-map-dialog.is-clan .rpcm-map-card>header small{font-size:11px}
+html.rpcm-mobile-layout #rpcm-person-map-dialog.is-clan .rpcm-map-mode{right:62px;top:8px;padding:2px}
+html.rpcm-mobile-layout #rpcm-person-map-dialog.is-clan .rpcm-map-mode button{height:40px}
+html.rpcm-mobile-layout #rpcm-person-map-dialog.is-clan .rpcm-map-filters{top:60px;left:10px;right:10px;transform:none}
+html.rpcm-mobile-layout #rpcm-person-map-dialog.is-clan .rpcm-map-filters button{flex:1;width:auto;height:40px;font-size:15px}
+html.rpcm-mobile-layout #rpcm-person-map-dialog.is-clan .rpcm-map-detail{top:auto;left:8px;right:8px;bottom:8px;width:auto;height:36%;padding:0 8px 10px;border-top-width:58px;border-radius:16px}
+html.rpcm-mobile-layout #rpcm-person-map-dialog.is-clan .rpcm-map-search{top:auto;left:16px;right:16px;bottom:calc(36% - 44px);width:auto;height:44px}
+html.rpcm-mobile-layout #rpcm-person-map-dialog.is-clan .rpcm-map-search input{height:44px;font-size:16px}
+html.rpcm-mobile-layout #rpcm-person-map-dialog.is-clan .rpcm-map-zoom{right:12px;bottom:calc(36% + 18px)}
+html.rpcm-mobile-layout #rpcm-person-map-dialog.is-clan .rpcm-map-zoom button{width:44px;height:40px}
+/* 좁은 창에서는 필터를 제목 아래로 내린다. 가로로 든 휴대폰은 상세를 옆에 둔다. */
+@media (max-width:1040px){html:not(.rpcm-mobile-layout) #rpcm-person-map-dialog.is-clan .rpcm-map-filters{top:66px;left:22px;transform:none}}
+@media (orientation:landscape) and (max-height:500px){
+html.rpcm-mobile-layout #rpcm-person-map-dialog.is-clan .rpcm-map-detail{top:58px;left:auto;width:min(300px,42%);height:auto}
+html.rpcm-mobile-layout #rpcm-person-map-dialog.is-clan .rpcm-map-search{top:66px;bottom:auto;left:auto;right:16px;width:calc(min(300px,42%) - 16px)}
+html.rpcm-mobile-layout #rpcm-person-map-dialog.is-clan .rpcm-map-filters{top:8px;left:205px;right:auto}
+html.rpcm-mobile-layout #rpcm-person-map-dialog.is-clan .rpcm-map-filters button{width:56px}
+html.rpcm-mobile-layout #rpcm-person-map-dialog.is-clan .rpcm-map-zoom{right:calc(min(300px,42%) + 18px);bottom:12px}
+}
 @media (prefers-reduced-motion:reduce){#rpcm-person-map-dialog *{transition:none!important}}
 :is(#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog){position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;padding:16px;background:var(--wish-scrim)}
 :is(#rpcm-person-core-dialog,#rpcm-person-delete-dialog,#rpcm-person-hidden-dialog,#rpcm-person-select-dialog) .rpcm-person-dialog-card{width:min(540px,96vw);max-height:90vh;overflow:auto;--m3-card:var(--wish-card);--m3-card2:var(--wish-card-2);--m3-line:var(--wish-line);--m3-fg:var(--wish-fg);--m3-fg2:var(--wish-fg-2);--m3-muted:var(--wish-muted);--m3-accent:var(--wish-accent);--m3-accent-ink:var(--wish-accent-ink);--m3-r-ctl:8px}
@@ -31269,6 +31699,8 @@ html.rpcm-mobile-layout #rpcm-modal #rpcm-section-overview .rpcm-maintenance-act
 
   async function commitUserCanonMemos(room,change) {
     if (state.currentRoom !== room) throw new Error('현재 방이 바뀌었습니다.');
+    await manualSettleAutoSave(room).catch(error=>{queueRoomAutoSave(room);throw error;});
+    if (state.currentRoom !== room) throw new Error('현재 방이 바뀌었습니다.');
     syncOpenModalIntoRoom(room);
     const candidate=structuredClone(room);
     change(normalizeUserCanonMemos(candidate));
@@ -31317,9 +31749,9 @@ html.rpcm-mobile-layout #rpcm-modal #rpcm-section-overview .rpcm-maintenance-act
         if(!value.trim()){notify('빈 메모는 저장할 수 없습니다.','warn');return;}
         if(value.length>USER_CANON_MEMO_MAX_CHARS){notify(`메모는 ${USER_CANON_MEMO_MAX_CHARS}자 이하로 작성해 주세요.`,'warn');return;}
         if(mayOverwrite&&!mayOverwrite())return;
-        busy=true;
+        const field=editor.querySelector('[data-memo-text]');busy=true;field.readOnly=true; // 저장하는 동안 쓴 글은 남지 않으므로 잠근다.
         try{await commitUserCanonMemos(room,memos=>{if(editing==='new')memos.push({id:`memo_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,8)}`,text:value,enabled:true,createdAt:nowIso(),updatedAt:nowIso()});else{const memo=memos.find(item=>item?.id===editing);if(!memo)throw new Error('편집할 메모를 찾지 못했습니다.');memo.text=value;memo.updatedAt=nowIso();}});editing=null;render();notify('사용자 메모를 저장했습니다.','success');}
-        catch(error){notify(`메모 저장 실패: ${error.message}`,'error');}finally{busy=false;}return;
+        catch(error){field.readOnly=false;notify(`메모 저장 실패: ${error.message}`,'error');}finally{busy=false;}return;
       }
       if(action==='delete'){
         busy=true;try{await commitUserCanonMemos(room,memos=>{const index=memos.findIndex(item=>item?.id===id);if(index<0)throw new Error('삭제할 메모를 찾지 못했습니다.');memos.splice(index,1);});if(editing===id)editing=null;render();notify('사용자 메모를 삭제했습니다.','success');}catch(error){notify(`메모 삭제 실패: ${error.message}`,'error');}finally{busy=false;}
