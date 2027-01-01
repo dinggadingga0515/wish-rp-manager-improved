@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         🪽위시 RP Manager(키메라 버전)
 // @namespace    local.rp.context.manager
-// @version      0.18.4.101
+// @version      0.18.4.105
 // @description  [키메라 버전] 장기 RP의 현재상태·날짜로그·인물·타임라인·자료집을 관리하고, 검수형 AI 생성·컨텍스트 주입·통합 백업·기존 백업 이사를 지원합니다.
 // @author       딩가딩가
 // @license      All Rights Reserved
@@ -188,7 +188,7 @@ const wrpmStartup=(()=>{
       host=document.createElement('div');host.id='wish-rpcm-startup-status';
       const root=host.attachShadow({mode:'open'}),style=document.createElement('style'),card=document.createElement('section'),title=document.createElement('strong'),text=document.createElement('span'),close=document.createElement('button');
       style.textContent=':host{all:initial}section{box-sizing:border-box;width:280px;border:1px solid #a8afc0;border-radius:12px;background:#202638;color:#f1f3f8;padding:12px;font:13px/1.5 system-ui;box-shadow:0 4px 20px #0005}strong,span{display:block}span{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:5px}button{font:inherit;margin-top:8px;padding:5px 9px;border:1px solid #a8afc0;border-radius:6px;background:#343c51;color:#fff;cursor:pointer}';
-      title.textContent='WISH 0.18.4.101 · 키메라 버전 실행 상태';text.setAttribute('role','status');text.setAttribute('aria-live','polite');close.type='button';close.textContent='닫기';close.onclick=()=>{dismissed=true;host?.remove();host=null;stop();};
+      title.textContent='WISH 0.18.4.105 · 키메라 버전 실행 상태';text.setAttribute('role','status');text.setAttribute('aria-live','polite');close.type='button';close.textContent='닫기';close.onclick=()=>{dismissed=true;host?.remove();host=null;stop();};
       card.append(title,text,close);root.append(style,card);document.documentElement.append(host);
       for(const [k,v]of Object.entries({position:'fixed',right:'16px',top:'200px','z-index':'2147483647',display:'block',visibility:'visible',opacity:'1',width:'280px',height:'auto'}))host.style.setProperty(k,v,'important');
     }
@@ -1203,13 +1203,13 @@ const wrpmFullBackupV2 = (() => {
   // 버전별 키를 쓰면 구버전과 신버전이 동시에 설치됐을 때 둘 다 실행될 수 있습니다.
   // 모든 버전이 공유하는 고정 키로 중복 실행을 막습니다.
   if(window.__WISH_RP_MANAGER_LOADED__){wrpmStartup.status('duplicate','다른 RP Manager가 실행 중입니다. 버전: '+String(window.__WISH_RP_MANAGER_LOADED__.version||'알 수 없음'));return;}
-  window.__WISH_RP_MANAGER_LOADED__ = { version: '0.18.4.101(키메라 버전)', loadedAt: Date.now() };
+  window.__WISH_RP_MANAGER_LOADED__ = { version: '0.18.4.105(키메라 버전)', loadedAt: Date.now() };
   // 같은 페이지에 남아 있는 v0.8.10 복사본이 뒤늦게 시작되는 경우도 차단합니다.
   window.__RP_MANAGER_0810_LOADED__ = true;
 
   const APP = {
     name: '🪽위시 RP Manager(키메라 버전)',
-    version: '0.18.4.101',
+    version: '0.18.4.105',
     releaseStage: '키메라 버전',
     buildLabel: '',
     dbName: 'RPContextManagerDB',
@@ -7024,7 +7024,7 @@ ${dialogueText}`;
       });
       const lateEdits=JSON.stringify(room)!==baseSnapshot;
       rpcmReplaceRoomObject(room,rpcmKeepLateEdits(base,room,candidate));rpcmRememberRoomBaseline(candidate);
-      if(lateEdits)await saveRoom(room,writer+'-late-edits');
+      if(lateEdits)try{await saveRoom(room,writer+'-late-edits');}catch(error){queueRoomAutoSave(room);notify(`요청한 내용은 저장했지만 그사이 고친 다른 내용은 저장하지 못했습니다. 화면에 남겨 두고 한 번 더 저장합니다: ${error.message}`,'warn',8500);}
     }finally{rpcmLocalCandidateBaselines.delete(candidate);}
   }
 
@@ -7994,12 +7994,10 @@ ${dialogueText}`;
     if (!room.pending || !previousItems) return;
     const signature=items=>JSON.stringify((items||[]).filter(item=>item.group==='lore').map(item=>[item.slotId,item.title,item.content,item.loreMode,item.matchedAlias,item.recallReason]));
     const before=signature(previousItems);
-    const pendingBefore=rpcmRoomClone(room.pending);pendingBefore.items=clonePendingItems(previousItems);
     refreshPendingLoreItems(room);
-    const attemptedPending=rpcmRoomClone(room.pending);
     try { if(signature(room.pending.items)!==before) await syncPendingCarrier(room,'lore-edit'); }
     catch(error) {
-      if(rpcmRollbackDesiredPending(room,pendingBefore,attemptedPending))await saveRoom(room).catch(()=>{});
+      await saveRoom(room).catch(()=>{});
       notify(`자료집은 로컬 저장됨 · 현재 주입 반영 실패: ${error.message}`,'error',6500);
     }
   }
@@ -8522,7 +8520,8 @@ ${dialogueText}`;
     const syncContext=()=>{const chip=q('[data-assistant-context]');chip.hidden=!contextRef;chip.innerHTML=contextRef?`<span>대상: ${esc(contextTitle())}</span><button type="button" data-assistant-act="unfix" aria-label="대상 고정 해제">×</button>`:'';};
     const refButtons=refs=>refs.map(ref=>{if(String(ref).startsWith('rp:'))return `<button type="button" data-assistant-rp="${esc(String(ref).slice(3))}">RP 턴 ${esc(String(ref).slice(3))}</button>`;const entry=catalog.find(item=>item.ref===ref);return entry?`<button type="button" data-assistant-open="${esc(ref)}">${esc(entry.folder?entry.folder+' · ':'')}${esc(entry.title)}</button>`:`<small>${esc(ref)}</small>`;}).join('');
     const addBubble=(role,text,refs=[],extra='')=>{const article=document.createElement('article');article.className=`rpcm-assistant-bubble is-${role}`;const memoryRefs=refs.filter(ref=>!String(ref).startsWith('rp:')),rpRefs=refs.filter(ref=>String(ref).startsWith('rp:'));article.innerHTML=`<small>${role==='user'?'나':'AI 어시스턴트'}</small><p>${esc(text)}</p>${refs.length?`<div class="rpcm-assistant-refs">${memoryRefs.length?`<strong>참고한 기억</strong>${refButtons(memoryRefs)}`:''}${rpRefs.length?`<strong>참고한 RP</strong>${refButtons(rpRefs)}`:''}</div>`:''}${extra}`;thread.appendChild(article);thread.scrollTop=thread.scrollHeight;return article;};
-    const renderSessions=()=>{
+    const liveSession=()=>session=memoryAssistantConversations(room).find(item=>item?.id===session.id)||session;
+    const renderSessions=()=>{liveSession();
       const list=q('[data-assistant-sessions-list]');
       list.innerHTML=[...memoryAssistantConversations(room)].filter(item=>item?.id).sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||''))).map(item=>{
         let when='';try{when=new Date(item.updatedAt||item.createdAt).toLocaleString('ko-KR',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});}catch(_){}
@@ -8724,7 +8723,7 @@ ${dialogueText}`;
     };
     syncContext();showHistory();
     backdrop.onkeydown=event=>{if(event.key==='Escape'&&!inline)close();if(event.key==='Enter'&&!event.shiftKey&&event.target===input){event.preventDefault();const value=input.value;input.value='';run(value);}};
-    backdrop.addEventListener('change',event=>{if(event.target.matches('[data-assistant-mode],[data-assistant-scope]')){if(busy)return;session.assistantMode=q('[data-assistant-mode]').value;session.assistantScope=q('[data-assistant-scope]').value;void saveRoom(room).catch(error=>notify(`AI 어시스턴트 설정 저장 실패: ${error.message}`,'error'));return;}if(event.target.matches('[data-utility-select]')){const proposal=event.target.closest('.rpcm-assistant-proposals');const apply=proposal?.querySelector('[data-assistant-act="apply"]');if(apply)apply.disabled=!proposal.querySelector('[data-utility-select]:checked');}});
+    backdrop.addEventListener('change',event=>{if(event.target.matches('[data-assistant-mode],[data-assistant-scope]')){if(busy)return;liveSession();session.assistantMode=q('[data-assistant-mode]').value;session.assistantScope=q('[data-assistant-scope]').value;void saveRoom(room).catch(error=>notify(`AI 어시스턴트 설정 저장 실패: ${error.message}`,'error'));return;}if(event.target.matches('[data-utility-select]')){const proposal=event.target.closest('.rpcm-assistant-proposals');const apply=proposal?.querySelector('[data-assistant-act="apply"]');if(apply)apply.disabled=!proposal.querySelector('[data-utility-select]:checked');}});
     backdrop.addEventListener('click',async event=>{
       if(event.target===backdrop){if(!inline)close();return;}
       const selectedSession=event.target.closest('[data-assistant-session]');
@@ -9838,12 +9837,13 @@ ${dialogueText}`;
   // enabled를 주면 그 값으로, 없으면 반대로 바꾼다.
   async function togglePersonInjectionSafely(room,arg,overlay,enabled) {
     const kinds=['knowledge','speech','relationship'],values=()=>kinds.map(kind=>personInjectionEnabled(room,kind));
-    const before=values();let changed=before;
+    let before=values(),changed=before;
     try {
+      if(room.pending){await rpcmAdoptStoredRoom(room,true);before=changed=values();} // 다른 탭에서 바뀐 카드를 받은 뒤 계산한다.
       if(typeof enabled==='boolean')setPersonInjectionEnabled(room,arg,enabled);else togglePersonInjection(room,arg);
       changed=values();
       // 설정만 먼저 저장하면 반영 중 새로고침했을 때 화면과 실제 주입이 어긋난다. 바뀐 주입 항목이 있으면 재계산이 설정까지 함께 저장한다.
-      if(!await rebuildPendingKnowledgeItem(room))await saveRoom(room);
+      if(!await rebuildPendingKnowledgeItem(room,{undo:true}))await saveRoom(room);
     } catch (error) {
       // 이번에 바꾼 종류만, 그사이 사용자가 다시 바꾸지 않았을 때 되돌린다.
       const now=values();
@@ -9865,24 +9865,40 @@ ${dialogueText}`;
     renderPersonCoreUi(room,overlay);
   }
 
+  // 삭제를 승인한 카드가 그대로인지 견준다. 주입·보관 표시와 시각은 저절로 바뀌므로 빼고, 빈 칸은 없는 것과 같게 본다.
+  function personDeleteSignature(row,field='personStateRecords') {
+    if(field==='slots')return JSON.stringify([row.id,row.title,row.content,String(row.aliases||'')]);
+    const copy={[field]:[structuredClone(row)]};(field==='knowledgeCards'?normalizeKnowledgeCards:normalizePersonStateRecords)(copy);
+    return JSON.stringify(Object.entries(copy[field][0]||row).filter(([key,value])=>!['key','inject','active','archived','autoPinned','autoExcluded','createdAt','updatedAt'].includes(key)&&value!=null&&String(value)!=='').sort(([a],[b])=>a.localeCompare(b)));
+  }
+
+  // 주입을 옮기는 중에 지우면 저장본만 지워지고 화면과 서버에는 남는다. 진행 중인 주입 작업과 자동 저장이 끝난 뒤 지운다.
+  async function personDeleteSettle(room) {
+    const key=pendingCarrierSyncKey(room);
+    if(state.pendingCarrierSyncQueues.has(key))notify('진행 중인 주입 작업이 끝나면 삭제합니다.','info',3000);
+    do{
+      while(state.pendingCarrierSyncQueues.has(key))await state.pendingCarrierSyncQueues.get(key).catch(()=>{}).then(()=>new Promise(resolve=>setTimeout(resolve,0)));
+      await manualSettleAutoSave(room);
+    }while(state.pendingCarrierSyncQueues.has(key));
+    // 다른 탭이 주입을 쓰는 중이면 끝난 뒤 그 결과를 받고 지운다. 먼저 저장하면 두 탭의 저장이 부딪쳐 주입이 잠긴다.
+    const wait=setTimeout(()=>notify('진행 중인 주입 작업이 끝나면 삭제합니다.','info',3000),300);
+    try{await rpcmWithCarrierTabLock(room,()=>rpcmAdoptStoredRoom(room));}finally{clearTimeout(wait);}
+  }
+
   async function deletePersonStateRecord(room,id,type='speech') {
     if(!['speech','relationship'].includes(type))throw new Error('삭제할 카드 종류를 확인해 주세요.');
     if(state.currentRoom!==room)throw new Error('방이 바뀌었습니다. 현재 방에서 다시 확인해 주세요.');
     const rows=(room.personStateRecords||[]).filter(row=>String(row.id)===String(id));
     if(rows.length!==1||rows[0].type!==type)throw new Error('삭제할 인물정보 카드를 확인할 수 없습니다.');
-    const signature=row=>{const copy={personStateRecords:[structuredClone(row)]};normalizePersonStateRecords(copy);return JSON.stringify(Object.entries(copy.personStateRecords[0]).sort(([a],[b])=>a.localeCompare(b)));};
-    const source=signature(rows[0]),before=JSON.stringify(room),candidate=structuredClone(room);
+    const source=personDeleteSignature(rows[0]),candidate=structuredClone(room);
     candidate.personStateRecords=candidate.personStateRecords.filter(row=>String(row.id)!==String(id));
-    await saveRoom(candidate,`${type}-record-delete`,(next,stored)=>{
-      if(state.currentRoom!==room||JSON.stringify(room)!==before)throw new Error('삭제 중 화면의 자료가 바뀌었습니다. 다시 확인해 주세요.');
+    await rpcmSaveLocalCandidate(room,candidate,JSON.stringify(room),`${type}-record-delete`,stored=>{
+      if(state.currentRoom!==room)throw new Error('방이 바뀌었습니다. 현재 방에서 다시 확인해 주세요.');
       const latest=(stored?.personStateRecords||[]).filter(row=>String(row.id)===String(id));
-      if(latest.length!==1||latest[0].type!==type||signature(latest[0])!==source)throw new Error('다른 작업에서 인물정보 카드를 변경했습니다. 최신 내용을 다시 확인해 주세요.');
-      if((next.personStateRecords||[]).some(row=>String(row.id)===String(id)))throw new Error('인물정보 삭제 내용을 병합하지 못했습니다. 다시 확인해 주세요.');
+      if(latest.length!==1||personDeleteSignature(latest[0])!==source)throw new Error('다른 작업에서 인물정보 카드를 변경했습니다. 최신 내용을 다시 확인해 주세요.');
     });
     const stored=await readManualStoredRoom(room);
     if(!stored||(stored.personStateRecords||[]).some(row=>String(row.id)===String(id)))throw new Error('삭제 후 저장본 확인에 실패했습니다. 새로고침 후 확인해 주세요.');
-    if(state.currentRoom!==room||JSON.stringify(room)!==before)throw new Error('인물정보 삭제 저장 후 화면의 자료가 바뀌었습니다. 새로고침 후 확인해 주세요.');
-    rpcmReplaceRoomObject(room,stored);
   }
 
   // FULL·가져오기에서 생략된 말투·관계 칸은 기존 값을 유지한다(빈 문자열·null은 비움).
@@ -10242,7 +10258,7 @@ ${dialogueText}`;
   }
 
   // sync:false는 항목만 다시 계산한다. 전송과 실패 복구는 부른 쪽(간편 주입)이 맡는다.
-  async function rebuildPendingKnowledgeItem(room, { sync = true, keep } = {}) {
+  async function rebuildPendingKnowledgeItem(room, { sync = true, keep, undo = false } = {}) {
     if (!room?.pending) return;
     const pending = room.pending;
     if (sync) ensureVerifiedPendingSnapshot(pending);
@@ -10306,7 +10322,8 @@ ${dialogueText}`;
         }
         return { active:activePendingItems(room.pending).length, cleared:false, suspended:true };
       }
-      if(rpcmRollbackDesiredPending(room,pendingBefore,attemptedPending))await saveRoom(room);
+      // 켜기·끄기(undo)가 실패하면 되돌리고, 카드를 고친 것이면 저장된 카드에 맞춘 항목을 그대로 둔다.
+      if(!undo||rpcmRollbackDesiredPending(room,pendingBefore,attemptedPending))await saveRoom(room);
       throw error;
     }
   }
@@ -11656,25 +11673,28 @@ ${dialogueText}`;
     const ownRecords=(room.personStateRecords||[]).filter(row=>same(row.person)).length;
     const incoming=(room.personStateRecords||[]).filter(row=>!same(row.person)&&same(row.target)).length;
     const profiles=(room.slots||[]).filter(slot=>slot.group==='character'&&same(slot.title)).length;
+    const scope=(data=room)=>JSON.stringify([
+      (data?.knowledgeCards||[]).filter(card=>same(card.person)).map(row=>personDeleteSignature(row,'knowledgeCards')),
+      (data?.personStateRecords||[]).filter(row=>same(row.person)||same(row.target)).map(row=>personDeleteSignature(row)),
+      (data?.slots||[]).filter(slot=>slot.group==='character'&&same(slot.title)).map(row=>personDeleteSignature(row,'slots')),
+    ].map(rows=>rows.sort()));
+    const shown=scope();let saving=false;
     const old=document.querySelector('#rpcm-person-delete-dialog');old?.remove();
     const backdrop=document.createElement('div');backdrop.id='rpcm-person-delete-dialog';
     backdrop.innerHTML=`<div class="rpcm-person-dialog-card m3-ui" role="dialog" aria-modal="true" aria-label="인물 삭제 확인"><div class="m3-sheet"><header><div class="m3-t"><b>${esc(name)} · 인물 삭제</b><small>‘${esc(rpcmRoomDisplayName(room))}’ 방에서 삭제합니다. 삭제 범위를 확인한 뒤 완료하세요.</small></div><button type="button" class="m3-btn" data-delete-close aria-label="닫기" data-rpcm-close="icon">×</button></header><div class="m3-dialog-body"><p>인물 표시·별칭과 캐릭터 설정 ${profiles}개, 해당 인물이 주체인 인지 ${ownKnowledge}개·호칭/관계 ${ownRecords}개를 삭제합니다.</p><p>다른 인물이 이 인물을 대상으로 가진 정보 ${incoming}개는 기본으로 유지합니다. 현재상태·날짜로그·타임라인·물품·자료집·장기기억의 본문도 유지합니다.</p><label class="m3-toggle"><span>다른 인물의 대상 카드 ${incoming}개도 함께 삭제</span><input type="checkbox" data-delete-incoming></label></div><footer><button type="button" class="m3-btn" data-delete-close>취소</button><button type="button" class="m3-btn primary" data-delete-confirm>삭제 완료</button></footer></div></div>`;
-    const close=()=>{backdrop.remove();if(opener?.isConnected)opener.focus?.({preventScroll:true});};
+    const close=()=>{if(saving){notify('삭제를 저장하는 중이라 취소할 수 없습니다.','info',3000);return;}backdrop.remove();if(opener?.isConnected)opener.focus?.({preventScroll:true});};
     backdrop.querySelectorAll('[data-delete-close]').forEach(button=>button.onclick=close);
     backdrop.onclick=event=>{if(event.target===backdrop)close();};
     backdrop.onkeydown=event=>{if(event.key==='Escape')close();};
     backdrop.querySelector('[data-delete-confirm]').onclick=async()=>{
       const button=backdrop.querySelector('[data-delete-confirm]');button.disabled=true;
       const cascade=backdrop.querySelector('[data-delete-incoming]').checked;
-      // 주입을 옮기는 중에 지우면 저장본만 지워지고 화면과 서버에는 남는다. 진행 중인 주입 작업이 끝난 뒤 지운다.
-      const carrierKey=pendingCarrierSyncKey(room);
-      if(state.pendingCarrierSyncQueues.has(carrierKey))notify('진행 중인 주입 작업이 끝나면 삭제합니다.','info',3000);
       try{
-        do{
-          while(state.pendingCarrierSyncQueues.has(carrierKey))await state.pendingCarrierSyncQueues.get(carrierKey).catch(()=>{}).then(()=>new Promise(resolve=>setTimeout(resolve,0)));
-          await manualSettleAutoSave(room);
-        }while(state.pendingCarrierSyncQueues.has(carrierKey));
+        await personDeleteSettle(room);
       }catch(error){queueRoomAutoSave(room);notify(`인물 삭제 실패: ${error.message}`,'error');button.disabled=false;return;}
+      if(!backdrop.isConnected)return;
+      if(state.currentRoom!==room){close();notify('기다리는 사이 방이 바뀌어 인물을 삭제하지 않았습니다.','warn',5000);return;}
+      if(scope()!==shown){notify('이 인물의 카드가 바뀌어 아직 삭제하지 않았습니다. 삭제 범위를 다시 확인해 주세요.','warn',5000);close();openPersonDeleteConfirm(room,overlay,name,closeEditor);return;}
       const before=JSON.stringify(room),candidate=structuredClone(room);
       const removedIds=new Set((candidate.slots||[]).filter(slot=>slot.group==='character'&&same(slot.title)).map(slot=>String(slot.id)));
       candidate.slots=(candidate.slots||[]).filter(slot=>!(slot.group==='character'&&same(slot.title)));
@@ -11699,13 +11719,11 @@ ${dialogueText}`;
       const wanted=clonePendingItems(candidate.pending?.items);
       try{
         if(JSON.stringify(room)!==before)throw new Error('인물 정보가 변경되었습니다. 삭제 범위를 다시 확인해 주세요.');
-        await saveRoom(candidate);
+        saving=true;await rpcmSaveLocalCandidate(room,candidate,before,'person-delete',stored=>{if(scope()!==shown)throw new Error('인물 정보가 변경되었습니다. 삭제 범위를 다시 확인해 주세요.');const kept={...stored};normalizePersonStateRecords(kept);if(scope(kept)!==shown)throw new Error('다른 탭에서 이 인물의 카드가 바뀌었습니다. 새로고침한 뒤 삭제 범위를 다시 확인해 주세요.');});
         const stored=await readManualStoredRoom(room);
-        const fields=data=>JSON.stringify([data.slots,data.personUiActors,data.personHiddenActors,data.personDeletedNames,data.knowledgeCards,data.personStateRecords]);
-        if(!stored||fields(stored)!==fields(candidate))throw new Error('삭제 후 로컬 저장본 확인에 실패했습니다. 새로고침 후 확인해 주세요.');
-        if(JSON.stringify(room)!==before)throw new Error('삭제 중 방 데이터가 바뀌었습니다. 새로고침 후 확인해 주세요.');
-        rpcmReplaceRoomObject(room,stored);state.personCoreSelectedActor='';state.personFilter='';
-        close();closeEditor();renderPersonCoreUi(room,overlay);renderPersonPanel(room,overlay);
+        if(!stored||!(stored.personDeletedNames||[]).includes(name)||(stored.knowledgeCards||[]).some(card=>same(card.person))||(stored.personStateRecords||[]).some(row=>same(row.person)||cascade&&same(row.target))||(stored.slots||[]).some(slot=>removedIds.has(String(slot.id))))throw new Error('삭제 후 로컬 저장본 확인에 실패했습니다. 새로고침 후 확인해 주세요.');
+        state.personCoreSelectedActor='';state.personFilter='';
+        saving=false;close();closeEditor();renderPersonCoreUi(room,overlay);renderPersonPanel(room,overlay);
         if(changed)try{
           if(room.pending)await syncPendingCarrier(room,'person-delete');
           else{if(!(await restorePending(room,'empty')).restored)return;notifyInjectionEnded(room,'empty');}
@@ -11716,7 +11734,7 @@ ${dialogueText}`;
           return;
         }
         notify(`${name} 인물 삭제를 저장했습니다.`,'success');
-      }catch(error){notify(`인물 삭제 실패: ${error.message}`,'error');button.disabled=false;}
+      }catch(error){saving=false;notify(`인물 삭제 실패: ${error.message}`,'error');button.disabled=false;}
     };
     const opener=document.activeElement;
     document.body.appendChild(backdrop);
@@ -11968,9 +11986,13 @@ ${dialogueText}`;
           node.querySelector(show ? '[data-person-field="person"]' : 'summary')?.focus({preventScroll:!show});
         } else if ((action.dataset.personAction === 'delete-speech' && record.type==='speech'||action.dataset.personAction === 'delete-relationship' && record.type==='relationship')) {
           if(action.disabled||!confirm(`${record.person || '인물'} → ${record.target || '상대'} ${record.type==='speech'?'호칭':'관계·감정선'} 카드를 삭제할까요?\n이 카드 하나만 삭제하며 인물·인지와 다른 카드는 유지합니다.`))return;
-          action.disabled=true;
+          action.disabled=true;const approved=personDeleteSignature(record);
           // 자동 저장이 기다리거나 진행 중이면 먼저 끝낸다. 그러지 않으면 저장본과 달라 삭제가 거절된다.
-          void manualSettleAutoSave(room).catch(error=>{queueRoomAutoSave(room);throw error;}).then(()=>deletePersonStateRecord(room,record.id,record.type)).then(async()=>{
+          void personDeleteSettle(room).catch(error=>{queueRoomAutoSave(room);throw error;}).then(()=>{
+            const now=(room.personStateRecords||[]).find(row=>String(row.id)===String(record.id));
+            if(now&&personDeleteSignature(now)!==approved)throw new Error('기다리는 사이 이 카드의 내용이 바뀌어 삭제하지 않았습니다. 바뀐 내용을 확인한 뒤 다시 삭제해 주세요.');
+            return deletePersonStateRecord(room,record.id,record.type);
+          }).then(async()=>{
             renderModalIfOpen();
             try{await rebuildPendingKnowledgeItem(room);notify('인물정보 카드를 삭제했습니다.','success');}
             catch(error){notify(`인물정보 카드는 로컬에서 삭제됐지만 현재 주입 갱신에 실패했습니다: ${error.message}`,'error',6500);}
@@ -14511,16 +14533,18 @@ ${dialogueText}`;
     return `주입 자료 ${formatCount(capacity.context)}자 · 실제 한도에는 최신 AI 답변 본문도 포함됩니다.`;
   }
 
+  function compareRecallLogOrder(room,a,b) {
+    const pa = logItemPriority(a), pb = logItemPriority(b);
+    if (pa !== pb) return pa - pb;
+    if (pa === 3) return room.aiContextLogRerankEnabled
+      ? Number(a.recallRank || 9999) - Number(b.recallRank || 9999)
+      : (semanticEnabled(room) ? Number(Number(b.recallCoreScore||0)>=1.8)-Number(Number(a.recallCoreScore||0)>=1.8) : 0) || semanticRecallSortScore(room,b) - semanticRecallSortScore(room,a);
+    return Number(a.logIndex || 0) - Number(b.logIndex || 0);
+  }
+
   function fitLogItemsToBudget(room, baseItems, logItems, contextBudget = null, appendBudgetInfo = false) {
     const limit = Number.isFinite(Number(contextBudget)) ? Number(contextBudget) : contextBudgetForPreview(room);
-    const sorted = [...(logItems || [])].sort((a,b) => {
-      const pa = logItemPriority(a), pb = logItemPriority(b);
-      if (pa !== pb) return pa - pb;
-      if (pa === 3) return room.aiContextLogRerankEnabled
-        ? Number(a.recallRank || 9999) - Number(b.recallRank || 9999)
-        : (semanticEnabled(room) ? Number(Number(b.recallCoreScore||0)>=1.8)-Number(Number(a.recallCoreScore||0)>=1.8) : 0) || semanticRecallSortScore(room,b) - semanticRecallSortScore(room,a);
-      return Number(a.logIndex || 0) - Number(b.logIndex || 0);
-    });
+    const sorted = [...(logItems || [])].sort((a,b) => compareRecallLogOrder(room,a,b));
     const chosen = [];
     const omitted = [];
     for (const item of sorted) {
@@ -14571,14 +14595,7 @@ ${dialogueText}`;
         baseItems = all.filter(item => !isLog(item) && item?.group !== 'lore');
       }
     }
-    const sortedLogs = all.filter(isLog).sort((a,b) => {
-      const pa = logItemPriority(a), pb = logItemPriority(b);
-      if (pa !== pb) return pa - pb;
-      if (pa === 3) return room.aiContextLogRerankEnabled
-        ? Number(a.recallRank || 9999) - Number(b.recallRank || 9999)
-        : (semanticEnabled(room) ? Number(Number(b.recallCoreScore||0)>=1.8)-Number(Number(a.recallCoreScore||0)>=1.8) : 0) || semanticRecallSortScore(room,b) - semanticRecallSortScore(room,a);
-      return Number(a.logIndex || 0) - Number(b.logIndex || 0);
-    });
+    const sortedLogs = all.filter(isLog).sort((a,b) => compareRecallLogOrder(room,a,b));
     const chosenLogs = [];
     const omitted = [];
     const fixedLogs = sortedLogs.filter(item => item.autoType === 'pinned-log' || item.autoType === 'manual-log');
@@ -16727,6 +16744,11 @@ ${dialogueText}`;
     const stripMain=state.modal?.querySelector('.rpcm-pending-main'),strip=stripMain?.closest('.rpcm-pending'),stripLabel=stripMain?.querySelector('strong');
     const locked=!!rpcmCarrierRestoreLock(room),busyLabel=entry.phase==='syncing'||entry.phase==='queued'?'재검증 중':entry.phase==='error'&&!locked?'반영 오류':'';
     if(strip&&stripLabel){const failed=locked||entry.phase==='error',retrying=!!room.pending.reanchorRetry,verified=!failed&&!retrying&&!!room.pending.verified;stripLabel.textContent=busyLabel||rpcmPendingStateLabel(room,'주입 확인됨');strip.classList.toggle('is-verified',verified);strip.classList.toggle('is-retrying',!failed&&retrying);strip.classList.toggle('needs-check',failed||(!retrying&&!verified));}
+    if (entry.phase !== 'syncing' && entry.phase !== 'queued') {
+      const summary = stripMain?.querySelector('.rpcm-pending-summary');
+      if (summary) summary.textContent = `${statsForItems(activePendingItems(room.pending)).count}개 항목 · 숨김 맥락 ${formatCount(room.pending.injectedChars)}자`;
+      state.capacityUiRefresh?.(false);
+    }
     const homeState = state.modal?.querySelector('[data-carrier-state]');
     if (homeState) homeState.textContent = rpcmPendingStateLabel(room,'주입 중');
     const arm = state.modal?.querySelector('#rpcm-arm');
@@ -17989,13 +18011,13 @@ ${dialogueText}`;
         const order=[...remote.map(row=>String(row[key])),...local.map(row=>String(row[key])).filter(id=>!rm.has(id))],out=[];
         for(const id of order){
           const child=rpcmThreeWayNode(bm.has(id),bm.get(id),lm.has(id),lm.get(id),rm.has(id),rm.get(id),`${path}[${key}=${id}]`,conflicts);
-          if(child.has)out.push(child.value);
+          if(child.has)out.push(path==='carrierCleanup'?{...child.value,messageId:id}:child.value); // 한쪽만 지운 항목도 답변 ID는 남긴다.
         }
         return {has:true,value:out};
       }
     }
     // 두 탭이 각자 자동으로 남기는 확인·점검 기록이라 충돌로 보지 않는다. 주입 본문·대상이 다르면 다른 칸에서 여전히 충돌한다.
-    if(remoteHas&&/^(?:pending\.verifiedAt|carrierCleanupRetryAt|autoRecallContextText|autoScanLast(?:User)?MessageId|storyTimeline(?:CountCheckedAt|UnreviewedTurnCount|AnchorRecoveredAt))$/.test(path))return {has:true,value:remote};
+    if(remoteHas&&/^(?:pending\.verifiedAt|_logBudgetInfo(?:\..+)?|carrierCleanupRetryAt|autoRecallContextText|autoScanLast(?:User)?MessageId|storyTimeline(?:CountCheckedAt|UnreviewedTurnCount|AnchorRecoveredAt))$/.test(path))return {has:true,value:remote};
     if(path==='recallSelectionHistory'&&Array.isArray(local)&&Array.isArray(remote)){const seen=new Set(remote.map(row=>JSON.stringify(row)));return {has:true,value:rpcmRoomClone([...remote,...local.filter(row=>!seen.has(JSON.stringify(row)))].slice(-20))};}
     if(localHas&&/^(?:carrierTiming|injectionRecheckReport)(?:\.|$)/.test(path))return {has:true,value:rpcmRoomClone(local)};
     conflicts.push(path||'(root)');
@@ -18014,10 +18036,59 @@ ${dialogueText}`;
     // 한쪽에서 주입을 해제했으면 다른 쪽의 주입 갱신보다 해제가 우선한다. 그쪽이 쓴 답변은 정리 목록에 넣는다.
     const base=entry.snapshot,stopped=row=>row.carrierStopRequested===true&&!row.pending,released=!!base.pending&&(stopped(room)?stored.pending:stopped(stored)?room.pending:null);
     if(released){if(stopped(room))stored={...stored,pending:base.pending};else room={...room,pending:base.pending,carrierStopRequested:true};}
+    // 저장본에서 지워진 카드는 이 탭의 옛 화면에서 고쳤어도 삭제를 따른다. 버린 수정은 dropped로 알린다.
+    const dropped=[];
+    for(const field of ['slots','knowledgeCards','personStateRecords']){
+      if(![base[field],room[field],stored[field]].every(Array.isArray))continue;
+      const had=new Map(base[field].map(row=>[String(row.id),row])),left=new Set(stored[field].map(row=>String(row.id))),gone=new Set(room[field].filter(row=>had.has(String(row.id))&&!left.has(String(row.id))));
+      if(!gone.size)continue;
+      for(const row of gone)if(personDeleteSignature(row,field)!==personDeleteSignature(had.get(String(row.id)),field))dropped.push(row);
+      room={...room,[field]:room[field].filter(row=>!gone.has(row))};
+      if(field==='slots'&&room.pending&&stored.pending){
+        // 그 칸이 주입 중이었으면 저장본에서 빠진 주입 항목도 함께 뺀다.
+        const ids=new Set([...gone].map(row=>String(row.id))),kept=new Set((stored.pending.items||[]).map(pendingItemIdentity));
+        room.pending={...room.pending,items:(room.pending.items||[]).filter(item=>!ids.has(String(item.slotId))||kept.has(pendingItemIdentity(item)))};
+      }
+    }
+    // 한쪽이 간편 주입에서 끈 항목은 다른 쪽이 글만 바꿨어도 꺼 둔다. 바뀐 글은 꺼 둔 사본에 담는다.
+    const keepOff=(off,other)=>{
+      if(!base.pending||!off.pending||!other.pending)return [off,other];
+      const byKey=rows=>new Map((rows||[]).map(item=>[pendingItemIdentity(item),item])),was=byKey(base.pending.items),on=byKey(off.pending.items),now=byKey(other.pending.items);
+      const keys=new Set(quickRemovedPendingItems(off.pending).map(pendingItemIdentity).filter(key=>was.has(key)&&now.has(key)&&!on.has(key)));
+      if(!keys.size)return [off,other];
+      return [{...off,pending:{...off.pending,quickRemovedItems:off.pending.quickRemovedItems.map(item=>{const next=now.get(pendingItemIdentity(item));return keys.has(pendingItemIdentity(item))?{...item,title:next.title,content:next.content}:item;})}},
+        {...other,pending:{...other.pending,items:other.pending.items.map(item=>keys.has(pendingItemIdentity(item))?was.get(pendingItemIdentity(item)):item)}}];
+    };
+    [room,stored]=keepOff(room,stored);[stored,room]=keepOff(stored,room);
+    // 인물 주입 글은 카드에서 만든다. 두 탭의 글이 다르면 충돌로 보지 않고, 합친 카드로 다시 만든다. 카드끼리의 충돌은 아래에서 그대로 걸린다.
+    let rewrite=false;
+    if(base.pending&&room.pending&&stored.pending){
+      const byKey=rows=>new Map((rows||[]).filter(isKnowledgePendingItem).map(item=>[pendingItemIdentity(item),item])),was=byKey(base.pending.items),mine=byKey(room.pending.items),now=byKey(stored.pending.items);
+      const clash=new Set([...was.keys(),...mine.keys(),...now.keys()].filter(key=>{
+        const [old,my,other]=[was,mine,now].map(rows=>rows.get(key)?.content); // 항목이 없어진 쪽은 undefined다.
+        return my!==old&&other!==old&&my!==other;
+      }));
+      if(clash.size){
+        rewrite=true;
+        const items=room.pending.items.flatMap(item=>{const key=pendingItemIdentity(item);return !clash.has(key)?[item]:now.has(key)?[{...item,content:now.get(key).content}]:[];});
+        room={...room,pending:{...room.pending,items:[...items,...[...clash].filter(key=>!mine.has(key)).map(key=>now.get(key))]}};
+      }
+    }
     const conflicts=[],merged=rpcmThreeWayNode(true,base,true,room,true,stored,'',conflicts).value;
-    if(released&&String(released.messageId||'')!==String(base.pending.messageId||''))rpcmRememberCarrierCleanup(merged,released);
+    // 이 탭이 해제했으면 같은 답변이라도 다시 넣는다. 다른 탭이 그사이 정리 목록을 비웠을 수 있다.
+    if(released&&(stopped(room)||String(released.messageId||'')!==String(base.pending.messageId||'')))rpcmRememberCarrierCleanup(merged,released);
     if(conflicts.length)return {ok:false,reason:`동시에 수정된 항목이 있습니다: ${conflicts.slice(0,4).join(', ')}${conflicts.length>4?' 외':''}`,conflicts};
-    return {ok:true,room:merged,conflicts:[]};
+    if(rewrite&&merged.pending){
+      void rebuildPendingKnowledgeItem(merged,{sync:false,keep:new Set(activePendingItems(merged.pending).map(item=>item.slotId))});
+      pendingMarkUnverified(null,merged.pending,{verifiedAt:null}); // 서버에는 주입 확인이 이어서 보낸다.
+      if(String(merged.chatId)===String(state.currentChatId))state.lastCarrierVerifyAt=0;
+    }
+    return {ok:true,room:merged,conflicts:[],dropped};
+  }
+  function rpcmNotifyDropped(rows) {
+    if(!rows.length)return;
+    const names=rows.map(row=>row.title||[row.person,row.target||row.fact].filter(Boolean).join(' → ')||'카드').map(name=>String(name).slice(0,40));
+    notify(`다른 탭에서 지운 카드라 여기서 고친 내용은 저장하지 않았습니다: ${names.slice(0,3).join(', ')}${names.length>3?' 외':''}`,'warn',6500);
   }
   function rpcmReconcileEditorValue(target,source,cardPool=null,field='') {
     if(rpcmRoomPlain(target)&&rpcmRoomPlain(source)){
@@ -18055,6 +18126,12 @@ ${dialogueText}`;
     for(const field of ['lorePacks','storyTimelineCards'])if(Array.isArray(next[field]))next[field]=rpcmReconcileEditorValue(target[field],next[field],cardPool);
     aiMemoryReconcileObject(target,next);
     if(rpcmRoomPlain(target.longTermMemory)&&rpcmRoomPlain(next.longTermMemory))next.longTermMemory=longTermReconcileObject(target.longTermMemory,next.longTermMemory);
+    // 진행 중인 주입 작업이 같은 주입을 계속 가리키도록 객체를 유지한다.
+    const pending=target.pending;
+    if(pending&&next.pending&&rpcmCarrierTargetSignature(pending)===rpcmCarrierTargetSignature(next.pending)){
+      for(const key of Object.keys(pending))if(!Object.hasOwn(next.pending,key))delete pending[key];
+      next.pending=Object.assign(pending,next.pending);
+    }
     Object.assign(target,next);
     return target;
   }
@@ -18143,21 +18220,21 @@ ${dialogueText}`;
       if(manualCommitLock)await manualCommitLock;
       if(areaResetEpoch(room)!==areaEpoch)throw new Error('영역 초기화 전에 시작한 저장은 취소했습니다.');
       const stampedEdits=await stampManualExplicitEdits(room);
-      let committedRoom=null,writtenLocal=null,storedForTrace=null,staleReason='',merged=false;
-      const priorRevision=Number(room._rpcmRevision||0),priorSnapshot=rpcmRoomClone(room),startedAt=nowIso();
+      let committedRoom=null,writtenLocal=null,storedForTrace=null,staleReason='',merged=false,dropped=[];
+      const priorRevision=Number(room._rpcmRevision||0),startedAt=nowIso();
       await rpcmSaveWithCacheRelief(()=>new Promise((resolve,reject)=>{
         const tx=state.db.transaction(APP.storeName,'readwrite'),store=tx.objectStore(APP.storeName),get=store.get(room.chatId);
         let abortedForStale=false,validationError=null;
         get.onsuccess=()=>{
           let stored;try{stored=wishLocalStorageRecord(get.result);}catch(error){validationError=error;tx.abort();return;}storedForTrace=stored||{};
           const revision=Number(stored?._rpcmRevision||0);
-          let candidate=rpcmRoomClone(room);writtenLocal=rpcmRoomClone(candidate);
+          let candidate;try{candidate=rpcmRoomClone(room);writtenLocal=rpcmRoomClone(candidate);}catch(error){validationError=error;tx.abort();return;}
           if(stored&&rescueUseful('room',stored)&&!rescueUseful('room',candidate)&&!state.roomSaveBaselines?.has(key)&&writer!=='backup-restore'){staleReason='빈 초기 데이터로 기존 기억을 덮어쓰려는 저장을 차단했습니다.';abortedForStale=true;tx.abort();return;}
           if(priorRevision!==revision){
             if(!stored){staleReason='저장본이 사라져 자동 병합할 수 없습니다.';abortedForStale=true;tx.abort();return;}
             const rebased=rpcmRebaseRoomOntoStored(room,stored);
             if(!rebased.ok){staleReason=rebased.reason;traceRoomWrite(room,writer,'stale-rejected',priorRevision,revision,'',{startedAt,before:stored,after:room});abortedForStale=true;tx.abort();return;}
-            candidate=rebased.room;merged=true;
+            candidate=rebased.room;merged=true;dropped=rebased.dropped;
             traceRoomWrite(candidate,writer,'stale-rebased',priorRevision,revision,'',{startedAt,before:stored,after:candidate});
           }
           try { assertResetCurrent();if (validateBeforeWrite) validateBeforeWrite(candidate,stored); }
@@ -18174,6 +18251,7 @@ ${dialogueText}`;
       const shown=merged&&rpcmRoomClone(room);
       rpcmReplaceRoomObject(room,rpcmKeepLateEdits(writtenLocal,room,committedRoom));rpcmRememberRoomBaseline(committedRoom);
       if(shown)rpcmShowMergedRoom(room,shown);
+      rpcmNotifyDropped(dropped);
       try{queueSemanticIndexRefresh(room,'saved');}catch(error){console.warn('[Wish semantic] index scheduling',error);}
       traceRoomWrite(room,writer,'committed',priorRevision,room._rpcmRevision,'',{startedAt,before:storedForTrace||{},after:room});
       const editTasks=manualExplicitEdits.get(key);for(const [task,version] of stampedEdits)if(editTasks?.get(task)===version)editTasks.delete(task);
@@ -21371,10 +21449,11 @@ ${dialogueText}`;
         const chars = group.entries.reduce((sum, item) => sum + item.block.raw.length, 0);
         return `<details class="rpcm-detached-timeline-group" data-detached-timeline="${esc(group.label)}" ${open ? 'open' : ''}><summary><strong>🗂️ ${esc(group.label)}</strong><span>${open ? '현재 편집 · ' : ''}${group.entries.length}개 · ${formatCount(chars)}자</span><span class="rpcm-chevron">${open ? '▼' : '▶'}</span></summary><div class="rpcm-detached-timeline-body">${group.entries.map(item => cardHtml(item.block, item.index)).join('')}</div></details>`;
       }).join('') : groups.flatMap(group => group.entries).map(item => cardHtml(item.block, item.index)).join('');
+      const navItemHtml = item => `<button type="button" class="rpcm-detached-nav-item" data-nav-index="${item.index}" title="${esc(item.block.events || item.block.fullDate)}"><i data-nav-favorite aria-label="즐겨찾기"></i><span>${esc(item.block.isUnknown ? '?' : item.block.isSpecialDate ? item.block.fullDate : `${item.block.month}/${item.block.day}`)}</span><strong>${esc(item.block.events || item.block.fullDate || `날짜 ${item.index + 1}`)}</strong></button>`;
       nav.innerHTML = hasMultipleTimelines ? groups.map((group, groupIndex) => {
         const open = normalizedLogTimelineKey(group.label) === normalizedLogTimelineKey(activeTimeline) || (!groups.some(item => normalizedLogTimelineKey(item.label) === normalizedLogTimelineKey(activeTimeline)) && groupIndex === 0);
-        return `<details class="rpcm-detached-nav-timeline" ${open ? 'open' : ''}><summary><strong>${esc(group.label)}</strong><span>${group.entries.length}</span></summary>${group.entries.map(item => `<button type="button" class="rpcm-detached-nav-item" data-nav-index="${item.index}" title="${esc(item.block.events || item.block.fullDate)}"><i data-nav-favorite aria-label="즐겨찾기"></i><span>${esc(item.block.isUnknown ? '?' : item.block.isSpecialDate ? item.block.fullDate : `${item.block.month}/${item.block.day}`)}</span><strong>${esc(item.block.events || item.block.fullDate || `날짜 ${item.index + 1}`)}</strong></button>`).join('')}</details>`;
-      }).join('') : groups.flatMap(group => group.entries).map(item => `<button type="button" class="rpcm-detached-nav-item" data-nav-index="${item.index}" title="${esc(item.block.events || item.block.fullDate)}"><i data-nav-favorite aria-label="즐겨찾기"></i><span>${esc(item.block.isUnknown ? '?' : item.block.isSpecialDate ? item.block.fullDate : `${item.block.month}/${item.block.day}`)}</span><strong>${esc(item.block.events || item.block.fullDate || `날짜 ${item.index + 1}`)}</strong></button>`).join('');
+        return `<details class="rpcm-detached-nav-timeline" ${open ? 'open' : ''}><summary><strong>${esc(group.label)}</strong><span>${group.entries.length}</span></summary>${group.entries.map(navItemHtml).join('')}</details>`;
+      }).join('') : groups.flatMap(group => group.entries).map(navItemHtml).join('');
       bindDetachedNavItems();
       if (formatEl) formatEl.textContent = `날짜 블록 ${logBlocks.length}개${hasMultipleTimelines ? ` · 시간선 ${groups.length}개` : ''} · [날짜-키워드]`;
       if (addLogBtn) addLogBtn.hidden = false;
@@ -23069,7 +23148,7 @@ ${dialogueText}`;
     // newer desired edits separate from that payload, and keep a newer target.
     if(desiredBeforeWrite){
       if(!room.pending||String(room.pending.messageId)!==String(pending.messageId))return true;
-      rpcmMergeVerifiedCarrierPending(room,pending,desiredBeforeWrite,restored,restoredItems,rollbackBlock);
+      rpcmMergeVerifiedCarrierPending(room,pending,desiredBeforeWrite,{...restored,items:desiredBeforeWrite.items},restoredItems,rollbackBlock);
     }else room.pending=restored;
     savePendingBackup(room.chatId, room.pending);
     await saveRoom(room);
@@ -23262,6 +23341,21 @@ ${dialogueText}`;
     room.pending=merged;return needsResync;
   }
 
+  // 주입 설정을 바꾸는 작업용. 다른 탭의 변경을 먼저 받고, 서버 반영이 실패하면 주입 항목을 되돌린다.
+  async function rpcmSyncOrUndo(room, start) {
+    if(room.pending)await rpcmAdoptStoredRoom(room,true);
+    if(!room.pending)return null;
+    const before=rpcmRoomClone(room.pending),work=start(),attempted=rpcmRoomClone(room.pending);
+    try{return await work;}
+    catch(error){if(rpcmRollbackDesiredPending(room,before,attempted))await saveRoom(room).catch(()=>{});throw error;}
+  }
+
+  // 보낼 항목이 서버의 마지막 확인본과 다른데 '확인됨'이 남으면 주입 확인이 다시 보내지 않는다.
+  function rpcmMarkUnsent(room) {
+    const pending=room?.pending;
+    if(pending?.verified&&Array.isArray(pending.lastVerifiedItems)&&rpcmCarrierItemsSignature(activePendingItems(pending))!==rpcmCarrierItemsSignature(pending.lastVerifiedItems))pendingMarkUnverified(room,pending,{verifiedAt:null});
+  }
+
   async function syncPendingCarrierNow(room, reason = 'update') {
     const timingStarted=Date.now();
     const syncEpoch=state.routeEpoch;
@@ -23350,6 +23444,7 @@ ${dialogueText}`;
     return { active: active.length, cleared: false, needsResync, reason };
     } catch (error) {
       if(carrierWriteAttempted&&error.rpcmCarrierNeedsRollback===undefined)error.rpcmCarrierNeedsRollback=true;
+      rpcmMarkUnsent(room);
       throw error;
     }
   }
@@ -23409,14 +23504,9 @@ ${dialogueText}`;
     if(!stored||Number(stored._rpcmRevision||0)===Number(room._rpcmRevision||0))return;
     const rebased=rpcmRebaseRoomOntoStored(room,stored);
     if(!rebased.ok){if(room===state.currentRoom)updateSaveStatusUi('error');throw rpcmHistoryStale(`다른 탭의 변경과 겹쳐 주입을 바꾸지 않았습니다. ${rebased.reason} 최신 화면을 다시 열어 주세요.`);}
-    const pending=room.pending,before=rpcmRoomClone(room);
+    const before=rpcmRoomClone(room);
     rpcmReplaceRoomObject(room,rebased.room);rpcmRememberRoomBaseline(stored);
-    // 진행 중인 작업이 같은 주입을 계속 가리키도록 객체를 유지한다.
-    if(pending&&room.pending&&rpcmCarrierTargetSignature(pending)===rpcmCarrierTargetSignature(room.pending)){
-      for(const key of Object.keys(pending))if(!Object.hasOwn(room.pending,key))delete pending[key];
-      room.pending=Object.assign(pending,room.pending);
-    }
-    rpcmShowMergedRoom(room,before);
+    rpcmShowMergedRoom(room,before);rpcmNotifyDropped(rebased.dropped);
   }
 
   function queuePendingCarrierOperation(room, operation, options = {}) {
@@ -23469,6 +23559,7 @@ ${dialogueText}`;
       finishCarrierSyncStatusUi(room, statusRevision, result.suspended ? 'suspended' : 'applied');
       return result;
     }, error => {
+      rpcmMarkUnsent(room);
       finishCarrierSyncStatusUi(room, statusRevision, 'error', error);
       throw error;
     });
@@ -23677,6 +23768,9 @@ ${dialogueText}`;
       await saveRoom(room);
       return;
     }
+    await rpcmAdoptStoredRoom(room,true).catch(error=>{if(enabled)throw error;}); // 다른 탭에서 바뀐 글을 받은 뒤 넣는다.
+    if(enabled&&!room.slots.includes(slot))throw new Error('다른 탭에서 지운 항목입니다. 최신 화면을 확인해 주세요.');
+    if(!room.pending)return setSlotEnabledDuringPending(room,slot,enabled);
     const pendingBefore=rpcmRoomClone(room.pending);let attemptedPending=null;
     const previousEnabled = !!slot.enabled;
     slot.enabled = enabled;
@@ -23734,6 +23828,19 @@ ${dialogueText}`;
     state.quickApplyTimer = null;
     if (state.quickApplying || !state.quickDesired.size) return;
     const room = state.currentRoom;
+    if (room?.pending) {
+      // 꺼 둔 자료가 다른 탭에서 바뀌면 알림이 오지 않으므로, 옛 글로 켜지 않게 저장본을 먼저 받는다.
+      state.quickApplying = true;
+      const failed = await rpcmAdoptStoredRoom(room, true).then(() => null, error => error);
+      state.quickApplying = false;
+      if (state.currentRoom !== room || !state.quickDesired.size) return;
+      if (failed && [...state.quickDesired.values()].some(Boolean)) {
+        state.quickDesired.clear(); state.quickPanelLayout = null;
+        notify(`간편 주입 변경 실패: ${failed.message}`, 'error', 6500);
+        renderQuickInjectionPanel(); updateFab();
+        return;
+      }
+    }
     const pending = room?.pending;
     if (!room || !pending) {
       state.quickDesired.clear();
@@ -25027,12 +25134,15 @@ ${dialogueText}`;
     }
 
     if (!current) throw new Error('이미 빠졌거나 찾을 수 없는 항목입니다.');
+    const pendingBefore=rpcmRoomClone(pending);
     pendingApply(pending, (items, removed) => {
       if (!removed.some(item => pendingItemIdentity(item) === identity)) removed.push({ ...current });
       return { quickRemovedItems: removed, items: items.filter(item => pendingItemIdentity(item) !== identity) };
     });
     if (isKnowledgePendingItem(current)) await refreshSharedKnowledge(room);
-    await syncPendingCarrier(room, 'main-log-remove');
+    const attempted=rpcmRoomClone(room.pending);
+    try { await syncPendingCarrier(room, 'main-log-remove'); }
+    catch (error) { if(rpcmRollbackDesiredPending(room,pendingBefore,attempted))await saveRoom(room).catch(()=>{}); throw error; }
     await saveRoom(room);
   }
 
@@ -25070,6 +25180,7 @@ ${dialogueText}`;
       if (buildContextBlockFromItems([...remaining, next]).length > budget) {
         throw new Error('주입 한도를 넘어 이 로그를 추가할 수 없습니다. 다른 항목을 먼저 빼 주세요.');
       }
+      const pendingBefore=rpcmRoomClone(pending);
       pendingApply(pending, (items, removed) => {
         if (previous && replaceIdentity && !removed.some(item => pendingItemIdentity(item) === replaceIdentity)) removed.push({ ...previous });
         return {
@@ -25077,7 +25188,9 @@ ${dialogueText}`;
           items: [...remaining, next],
         };
       });
-      await syncPendingCarrier(room, replaceIdentity ? 'main-related-log-manual-replace' : 'main-related-log-manual-add');
+      const attempted=rpcmRoomClone(pending);
+      try { await syncPendingCarrier(room, replaceIdentity ? 'main-related-log-manual-replace' : 'main-related-log-manual-add'); }
+      catch (error) { if(rpcmRollbackDesiredPending(room,pendingBefore,attempted))await saveRoom(room).catch(()=>{}); throw error; }
     }
 
     logSelectionApply(room, () => ({ manual: [...manual], excluded: [...excluded] }));
@@ -25510,6 +25623,8 @@ ${dialogueText}`;
       .join('\n\n');
     if (!cleanText.trim()) throw new Error('최신 RP 본문을 읽지 못했습니다.');
 
+    if(room.pending)await rpcmAdoptStoredRoom(room,true); // 다른 탭에서 바뀐 글을 받은 뒤 고른다.
+    assertRecheckCurrent();
     room.autoRecallContextText = cleanText.slice(-12000);
     prepareLocalRecall(room,cleanText,sceneMessages);
     await prepareSemanticRecall(room,cleanText,sceneMessages);
@@ -25766,7 +25881,7 @@ ${dialogueText}`;
 
     // 방금 완료된 USER→AI 흐름에서 새 등장 캐릭터/관련 과거로그를 찾아 다음 응답용 컨텍스트에 추가합니다.
     phaseStarted=Date.now();const recentForAuto = await fetchRecentMessages(apiChatIdOf(room), APP.autoScanMessageLimit);if(queuePhase)queuePhase.autoRecentMs=Date.now()-phaseStarted;
-    phaseStarted=Date.now();const autoResult = countTurn
+    phaseStarted=Date.now();const autoResult = countTurn || options.reason === 'recovery' && options.expectedUserId && String(room.autoScanLastUserMessageId||'') !== String(options.expectedUserId)
       ? await refreshAutomaticMemories(room, recentForAuto)
       : { detected: [], added: 0, reset: 0, itemDetected: [], itemReset: 0, logAdded: 0, freshCount: 0 };
     if(queuePhase)queuePhase.autoMemoryMs=Date.now()-phaseStarted;
@@ -31702,11 +31817,10 @@ html.rpcm-mobile-layout #rpcm-modal #rpcm-section-overview .rpcm-maintenance-act
     await manualSettleAutoSave(room).catch(error=>{queueRoomAutoSave(room);throw error;});
     if (state.currentRoom !== room) throw new Error('현재 방이 바뀌었습니다.');
     syncOpenModalIntoRoom(room);
-    const candidate=structuredClone(room);
-    change(normalizeUserCanonMemos(candidate));
-    await saveRoom(candidate);
+    const before=normalizeUserCanonMemos(room),memos=structuredClone(before);
+    change(memos);room.userCanonMemos=memos;
+    try{await saveRoom(room);}catch(error){if(room.userCanonMemos===memos)room.userCanonMemos=before;throw error;}
     if (state.currentRoom !== room) throw new Error('저장 중 방이 바뀌었습니다. 현재 방을 다시 확인해 주세요.');
-    rpcmReplaceRoomObject(room,candidate);
     invalidateUserCanonMemoPackets(room);
     refreshUserCanonMemoBadge(room);
   }
@@ -32502,32 +32616,7 @@ Existing REF must come from this packet. NEW REF are temporary, and a NEW_P pack
 
   // Cursor pages are consumed newest first; only one unfinished turn crosses a page.
   // Full-source callers retain completed turn chunks, not thousands of raw API objects.
-  function createRpcmTurnPager(room){
-    const chatId=String(apiChatIdOf(room)),seenCursors=new Set(),seenMessages=new Map();
-    let cursor='',carry=[],done=false,messageCount=0,pageCount=0;const rpcmPathNewer=[];
-    return {get done(){return done;},get messageCount(){return messageCount;},async next(){
-      if(done)return [];
-      if(state.currentRoom!==room||String(apiChatIdOf(room))!==chatId)throw new Error('RP 조회 중 방 또는 분기가 바뀌었습니다.');
-      const url=`https://crack-api.wrtn.ai/crack-gen/v3/chats/${chatId}/messages?limit=50${cursor?'&cursor='+encodeURIComponent(cursor):''}`;
-      const data=await apiRequest('GET',url),raw=data?.data?.messages||data?.messages;
-      if(!Array.isArray(raw))throw new Error('RP 페이지의 메시지 형식이 올바르지 않습니다. 전체 조회 완료로 처리하지 않았습니다.');
-      if(state.currentRoom!==room||String(apiChatIdOf(room))!==chatId)throw new Error('RP 조회 중 방 또는 분기가 바뀌었습니다.');
-      const page=[];
-      for(const message of raw){const id=String(messageIdOf(message)||''),signature=semanticSourceHash(JSON.stringify([messageRoleOf(message),messageTextOf(message),message.turnId,message.parentTurnId,message.status,message.generationStatus]));if(id&&seenMessages.has(id)){if(seenMessages.get(id)!==signature)throw new Error('페이지 조회 도중 RP 원문이 바뀌었습니다. 다시 조회해 주세요.');continue;}if(id)seenMessages.set(id,signature);page.push(message);}
-      messageCount+=page.length;pageCount++;
-      const next=String(data?.data?.nextCursor||data?.nextCursor||'');
-      if(next&&(next===cursor||seenCursors.has(next)))throw new Error('RP 페이지 cursor가 반복되었습니다. 일부 기록을 전체로 처리하지 않았습니다.');
-      if(next){seenCursors.add(next);cursor=next;}else done=true;
-      if(next&&!raw.length)throw new Error('빈 RP 페이지에 다음 cursor가 있습니다. 전체 원문을 확인하지 못했습니다.');
-      const combined=page.reverse().concat(carry),firstUser=done?combined.findIndex(row=>String(messageRoleOf(row)||'').toLowerCase()==='user'&&stripAutomationNoise(messageTextOf(row),true).trim()):rpcmSelectSourcePath(combined,rpcmPathNewer,true);
-      const tail=new Set(firstUser<0?[]:combined.slice(firstUser)),turns=firstUser<0?[]:buildCompletedAiDialogueTurns(rpcmSelectSourcePath(combined,rpcmPathNewer).filter(row=>tail.has(row)),{alreadySelected:true});
-      if(firstUser>=0)rpcmPathNewer.unshift(...rpcmSourcePathMeta(combined.slice(firstUser)));carry=firstUser<0?combined:combined.slice(0,firstUser);
-      if(carry.reduce((sum,row)=>sum+messageTextOf(row).length,0)>2000000)throw new Error('확정되지 않은 RP 턴·분기가 안전 메모리 크기를 넘습니다. 원문을 자르지 않고 중단했습니다.');
-      if(done)carry=[];
-      const status=state.modal?.querySelector('[data-rebuild-status]');if(status&&fullRebuildRuntime.busy)status.textContent=`원문 ${formatCount(messageCount)}개 · ${pageCount}페이지 조회 ${done?'완료':'중 (전체 확인 전)'}`;
-      return turns;
-    }};
-  }
+  
   async function loadRpcmCompletedRange(room,anchorKeys=[],options={}){
     const pager=createRpcmTurnPager(room,{...options,maxPageSize:options.recentOnly?Math.min(Number(options.maxPageSize)||50,50):options.maxPageSize}),anchors=[...new Set(anchorKeys.map(String).filter(Boolean))],remaining=new Set(anchors),chunks=[];
     while(!pager.done){
@@ -32876,9 +32965,8 @@ Existing REF must come from this packet. NEW REF are temporary, and a NEW_P pack
         if (!Object.keys(candidate.manualFullBuildCompleted).length) delete candidate.manualFullBuildCompleted;
       }
       if (JSON.stringify(room) !== before) throw new Error('전체 구축 시작 전 저장 데이터가 바뀌었습니다.');
-      await saveRoom(candidate);
+      await rpcmSaveLocalCandidate(room,candidate,before,'manual-full-start');
       if (state.currentRoom !== room) throw new Error('저장 중 방이 바뀌었습니다.');
-      rpcmReplaceRoomObject(room,candidate);
       if (!candidate.manualFullBuildCompleted) delete room.manualFullBuildCompleted;
     }
     const fullBuild = { task, historyHash, startIndex:plan.startIndex, endIndex:plan.endIndex, totalTurns:turns.length, part:progress.completedParts + 1, estimatedParts:progress.estimatedParts };
@@ -32911,8 +32999,7 @@ Existing REF must come from this packet. NEW REF are temporary, and a NEW_P pack
     candidate.manualFullBuilds = { ...(candidate.manualFullBuilds || {}) };
     delete candidate.manualFullBuilds[task];
     if (!Object.keys(candidate.manualFullBuilds).length) delete candidate.manualFullBuilds;
-    await saveRoom(candidate);
-    rpcmReplaceRoomObject(room,candidate);
+    await rpcmSaveLocalCandidate(room,candidate,JSON.stringify(room),'manual-full-cancel');
     if (!candidate.manualFullBuilds) delete room.manualFullBuilds;
     manualUpdateRuntime.packets.delete(manualPacketKey(room, task));
     refreshManualUpdateCards(state.modal, room);
@@ -32957,9 +33044,8 @@ Existing REF must come from this packet. NEW REF are temporary, and a NEW_P pack
       longTerm.firstStage.manualBaseline = key;
       if (previousBaseline !== key) clearedLongTermPending = longTermClearManualPending(candidate);
     }
-    await saveRoom(candidate);
+    await rpcmSaveLocalCandidate(room,candidate,baseSnapshot,'manual-startpoint');
     if (state.currentRoom !== room) throw new Error('저장 중 채팅방이 바뀌었습니다.');
-    rpcmReplaceRoomObject(room,candidate);
     manualUpdateRuntime.counts.delete(roomKey);
     for (const task of targets) manualUpdateRuntime.packets.delete(manualPacketKey(room, task));
     if (includeLongTerm && clearedLongTermPending) {
@@ -34096,29 +34182,7 @@ function rpcmRenderContinuityTools(overlay,room){
       try{queueSemanticIndexRefresh(room,'integrated-continue');}catch(_){}return {carrier};
     }catch(error){error.localCommitted=localCommitted;throw error;}finally{manualUpdateRuntime.commitLocks.delete(key);release?.();manualUpdateRuntime.commits.delete(key);integratedRuntime.busy=false;}
   }
-  function openIntegratedImport(room){
-    const job=room.manualIntegratedJob;if(!job){notify('먼저 통합 패킷을 만들어 주세요.','warn');return;}
-    document.querySelector('#rpcm-full-rebuild-dialog')?.remove();const backdrop=document.createElement('div');backdrop.id='rpcm-full-rebuild-dialog';
-    backdrop.innerHTML=`<section class="rpcm-update-dialog rpcm-update-result-dialog rpcm-full-rebuild-dialog rpcm-integrated-dialog" role="dialog" aria-modal="true" aria-label="통합 이어갱신 결과 가져오기"><header><div><h2>통합 이어갱신 · 결과 가져오기</h2><p>${job.turnCount}턴 · 영역별 이유와 변경을 확인한 뒤 선택한 결과를 함께 저장합니다.</p></div><button class="rpcm-update-dialog-close" aria-label="닫기">${rpcmUiIcon('close')}</button></header><div class="rpcm-update-result-body"><label>통합 결과 JSON<input type="file" accept=".json,.txt"><textarea spellcheck="false" data-integrated-result placeholder="외부 AI가 준 순수 JSON을 붙여넣으세요."></textarea></label><p data-integrated-status role="status">새 RP가 더 진행되어도 패킷에 없는 턴은 다음 갱신으로 남습니다.</p><div data-integrated-restore></div><div data-integrated-diff hidden></div></div><footer><span>선택 영역을 함께 저장 · 적용 전 백업</span><button class="rpcm-btn secondary rpcm-update-dialog-close">닫기</button><button class="rpcm-btn secondary" data-integrated-preview>검증 · 비교</button><button class="rpcm-btn primary" data-integrated-apply disabled>선택 영역 적용</button></footer></section>`;
-    const input=backdrop.querySelector('textarea');input.value=integratedRuntime.importDrafts.get(job.jobId)||'';const status=backdrop.querySelector('[data-integrated-status]'),diff=backdrop.querySelector('[data-integrated-diff]'),restore=backdrop.querySelector('[data-integrated-restore]'),apply=backdrop.querySelector('[data-integrated-apply]'),preview=backdrop.querySelector('[data-integrated-preview]');let prepared=null,busy=false,committing=false,parsed=null,previewNewerTurns=0,previewLocalDrift=false;
-    const invalidate=()=>{prepared=null;previewNewerTurns=0;previewLocalDrift=false;apply.disabled=true;diff.hidden=true;};input.oninput=()=>{integratedRuntime.importDrafts.set(job.jobId,input.value);invalidate();restore.innerHTML='';parsed=null;};restore.onchange=invalidate;
-    backdrop.querySelector('input[type=file]').onchange=async event=>{try{const f=event.target.files?.[0];if(!f)return;if(f.size>4000000)throw new Error('4MB 이하 파일을 선택하세요.');input.value=await f.text();input.oninput();}catch(error){status.textContent=error.message;}};
-    preview.onclick=async()=>{if(busy)return;busy=true;invalidate();try{const source=await assertIntegratedSource(room,job);previewNewerTurns=source.newerTurns;previewLocalDrift=!!source.localDrift;parsed=parseIntegratedResult(input.value,job);
-      if(!restore.innerHTML&&parsed.outputs.personInfo.status==='updated'){const policy=manualPersonImportPolicy(room,job.drafts.personInfo,parsed.outputs.personInfo);const names=[...new Set([...policy.deleted,...policy.missing])];if(names.length)restore.innerHTML=`<details><summary>삭제·복원 대상 인물 확인</summary><p>삭제한 인물은 기본 제외됩니다. 다시 살릴 인물만 선택하고 검증하세요.</p>${names.map(name=>`<label><input type="checkbox" data-integrated-person value="${esc(name)}"> ${esc(name)} 복원</label>`).join('')}</details>`;}
-      prepared=prepareIntegratedResult(room,job,parsed,[...restore.querySelectorAll('input:checked')].map(n=>n.value));diff.innerHTML=fullRebuildDiffCardsHtml(prepared,room);for(const {key} of FULL_REBUILD_DOMAINS){const section=diff.querySelector(`[data-rebuild-domain="${key}"]`);if(section){const reason=document.createElement('p');reason.textContent='변경 이유 · '+parsed.outputs[key].reason;reason.style.margin='8px 0';section.querySelector('.rpcm-rebuild-domain-head')?.insertAdjacentElement('afterend',reason);}}diff.hidden=false;apply.disabled=!Object.values(prepared.domains).some(d=>d.valid);status.textContent=`검증 완료 · ${source.newerTurns?`패킷 처리 범위 이후 ${source.newerTurns}턴이 현재 남아 있음 · 해당 턴은 다음 갱신에 남습니다. `:''}${source.localDrift?'패킷 생성 후 로컬 기억·체크포인트·메모·지침 변경 감지 · 현재 상태와 영역별로 다시 대조했습니다. 충돌 영역은 적용 불가로 표시됩니다. ':''}각 영역의 이유와 Diff를 확인하세요.`;
-    }catch(error){status.textContent='적용 불가: '+error.message;}finally{busy=false;}};
-    diff.onchange=()=>{apply.disabled=busy||!prepared||!diff.querySelector('[data-rebuild-select]:checked');};
-    apply.onclick=async()=>{if(busy||!prepared)return;const selected=new Set([...diff.querySelectorAll('[data-rebuild-select]:checked')].map(n=>n.dataset.rebuildSelect));if(!selected.size)return;const progressed=previewNewerTurns?`
-
-해당 통합 이어갱신 패킷의 처리 범위 이후 ${previewNewerTurns}턴이 현재 남아 있습니다.
-이 ${previewNewerTurns}턴은 현재 결과에 포함되지 않고 다음 갱신 대상으로 남습니다.`:'';const changed=previewLocalDrift?`
-
-패킷 생성 후 로컬 기억·체크포인트·메모·지침 변경도 감지되었습니다.
-현재 상태와 충돌하는 영역은 개별 검증 실패로 제외되며, 선택 가능한 정상 영역만 적용됩니다.`:'';if((previewNewerTurns||previewLocalDrift)&&!confirm(`통합 이어갱신 패킷 기준 이후 변경이 감지되었습니다.${progressed}${changed}
-
-현재 Diff에서 선택한 정상 영역을 그래도 적용하시겠습니까?`))return;busy=true;committing=true;apply.disabled=true;preview.disabled=true;backdrop.querySelectorAll('textarea,input').forEach(node=>node.disabled=true);try{const result=await commitIntegratedResult(room,job,prepared,selected);status.textContent='선택 영역 저장·확인 완료 · '+result.carrier;integratedRuntime.importDrafts.delete(job.jobId);prepared=null;renderModalIfOpen();}catch(error){status.textContent=error.localCommitted?'로컬 쓰기 후 확인 실패 · 다시 화면을 열어 저장 결과를 점검하세요: '+error.message:'저장하지 않았습니다: '+error.message;prepared=null;}finally{busy=false;committing=false;preview.disabled=false;backdrop.querySelectorAll('textarea,input').forEach(node=>node.disabled=!!node.closest('.is-invalid'));}};
-    const close=()=>{if(committing){status.textContent='저장 결과를 확인 중입니다. 완료 후 닫을 수 있습니다.';return;}backdrop.remove();};backdrop.querySelectorAll('.rpcm-update-dialog-close').forEach(b=>b.onclick=close);backdrop.onclick=e=>{if(e.target===backdrop)close();};backdrop.onkeydown=e=>{if(e.key==='Escape')close();};document.body.append(backdrop);input.focus();
-  }
+  
   function bindIntegratedCenter(overlay,room){
     if(!document.querySelector('#rpcm-integrated-style')){const style=document.createElement('style');style.id='rpcm-integrated-style';style.textContent=INTEGRATED_UI_CSS;document.head.append(style);}
     const card=overlay.querySelector('#rpcm-integrated-card');if(!card)return;
@@ -34470,9 +34534,13 @@ function rpcmRenderContinuityTools(overlay,room){
 
   // 첫 구간을 만들면 알림함이 자동 저장을 예약해 '저장 중'이 된다. 예약된 저장을 지금 끝내고 이어 간다. 저장에 실패하면 그 오류로 멈춘다.
   async function manualSettleAutoSave(room){
-    const key=String(room.chatId||''),timer=state.autoSaveTimers.get(key);
-    if(timer){clearTimeout(timer);state.autoSaveTimers.delete(key);await saveRoom(room,'split-browse-flush');}
-    const queue=state.roomSaveQueues?.get(key);if(queue)await queue;
+    const key=String(room.chatId||'');
+    for(;;){
+      const timer=state.autoSaveTimers.get(key),queue=state.roomSaveQueues?.get(key);
+      if(timer){clearTimeout(timer);state.autoSaveTimers.delete(key);await saveRoom(room,'split-browse-flush');}
+      else if(queue)await queue;
+      else return;
+    }
   }
 
   async function manualFullBuildBrowseRanges(room,task,result,turns,isOpen=()=>true){
@@ -35242,15 +35310,15 @@ function rpcmRenderContinuityTools(overlay,room){
   }
   async function confirmManualStoredEdit(room,task,expectedSnapshot){
     if(String(state.currentRoom?.chatId||'')!==String(room.chatId||'')||state.autoSaveTimers.has(String(room.chatId)))throw new Error('방이 바뀌었거나 현재 편집 저장 중입니다. 저장이 끝난 뒤 다시 확인해 주세요.');
-    const stored=await readManualStoredRoom(room);
+    const base=JSON.stringify(room),stored=await readManualStoredRoom(room);
     if(!stored||JSON.stringify(stored)!==expectedSnapshot)throw new Error('확인 화면을 연 뒤 실제 저장본이 바뀌었습니다. 다시 확인해 주세요.');
     const candidate=structuredClone(stored),receipt=candidate.manualApplyReceipts?.[task];
     if(!receipt?.verified)throw new Error('기존 검증 기록이 없는 영역은 복구용 결과 재적용으로 검증해 주세요.');
     if(receipt.checkpointAppliedAt&&receipt.checkpointAppliedAt!==manualCheckpointForTask(candidate,task).appliedAt)throw new Error('검증 기록과 작업 기준점이 다릅니다. 복구용 결과 재적용으로 다시 검증해 주세요.');
     candidate.manualResultEditReceipts={...(candidate.manualResultEditReceipts||{}),[task]:{sourceReceiptHash:receipt.resultHash,resultHash:await longTermHash(manualTaskStoredPayload(candidate,task)),editedAt:nowIso(),writer:'user-confirmed-current',checkpoint:manualCheckpointForTask(candidate,task)}};
-    await saveRoom(candidate,'manual-confirm-current');const verified=await readManualStoredRoom(candidate);
-    if(!verified||JSON.stringify(verified)!==JSON.stringify(candidate))throw new Error('수동 편집 확인 기록을 저장 후 확인하지 못했습니다.');
-    rpcmReplaceRoomObject(room,verified);noticeResolve(room,'manual:integrity:'+task);updateNoticeBadge(room);return verified;
+    await rpcmSaveLocalCandidate(room,candidate,base,'manual-confirm-current');const verified=await readManualStoredRoom(candidate);
+    if(JSON.stringify(verified?.manualResultEditReceipts?.[task])!==JSON.stringify(candidate.manualResultEditReceipts[task]))throw new Error('수동 편집 확인 기록을 저장 후 확인하지 못했습니다.');
+    noticeResolve(room,'manual:integrity:'+task);updateNoticeBadge(room);return verified;
   }
   async function openManualIntegrityDialog(room){
     const stored=await readManualStoredRoom(room);if(!stored)throw new Error('저장본을 읽을 수 없습니다.');
@@ -35409,10 +35477,9 @@ function rpcmRenderContinuityTools(overlay,room){
       else if (task === 'personInfo') result = await rebuildPendingKnowledgeItem(room);
       else if (task === 'timeline') result = await rebuildPendingStoryTimelineItem(room, 'manual-update-timeline');
       else if (task === 'lore') {
-        const pendingBefore=rpcmRoomClone(room.pending);
-        refreshPendingLoreItems(room);const attemptedPending=rpcmRoomClone(room.pending);
+        refreshPendingLoreItems(room);
         try { result = await syncPendingCarrier(room, 'manual-update-lore'); }
-        catch (error) { if(rpcmRollbackDesiredPending(room,pendingBefore,attemptedPending))await saveRoom(room).catch(()=>{}); throw error; }
+        catch (error) { await saveRoom(room).catch(()=>{}); throw error; }
       } else result = await syncPendingCarrier(room, `manual-update-${task}`);
       if (result?.suspended || room.pending?.reanchorRetry) return finish('현재 주입 반영 대기 · carrier 이동 복구 필요');
       if (task === 'timeline' && result?.suppressed) return finish('간편 주입에서 꺼진 상태 · 다음 활성화에 최신본 사용');
@@ -35800,45 +35867,7 @@ function rpcmRenderContinuityTools(overlay,room){
     return '로컬 저장 완료 · 다음 주입부터 최신 자료집 사용';
   }
 
-  function openManualRpExportDialog(room) {
-    document.querySelector('#rpcm-update-dialog-backdrop')?.remove();
-    const backdrop = document.createElement('div');
-    backdrop.id = 'rpcm-update-dialog-backdrop';
-    backdrop.innerHTML = `<section class="rpcm-update-dialog rpcm-update-packet-choice" role="dialog" aria-modal="true" aria-label="RP 원문 내보내기"><header><div><h2>RP 원문 내보내기</h2><p>완료된 USER / AI 턴을 UTF-8 TXT로 저장합니다. 지침과 업데이트 결과는 포함하지 않습니다.</p></div><button type="button" class="rpcm-update-dialog-close" aria-label="닫기" data-rpcm-close="icon">${rpcmUiIcon('close')}</button></header><div class="rpcm-update-range-controls"><label>내보낼 범위 <select data-export-range><option value="full">전체 RP</option><option value="custom">범위 지정</option></select></label><div data-export-custom hidden><label>시작 턴 <select data-export-start></select></label><label>종료 턴 <select data-export-end></select></label></div></div><div class="rpcm-update-packet-status" role="status">완료된 RP 턴을 불러오는 중…</div><footer><span>원문 다운로드는 저장 데이터와 체크포인트를 바꾸지 않습니다.</span><button type="button" class="rpcm-btn secondary rpcm-update-dialog-close">취소</button><button type="button" class="rpcm-btn primary" data-export-download disabled>TXT 다운로드</button></footer></section>`;
-    let turns = null, closed = false;
-    const range = backdrop.querySelector('[data-export-range]');
-    const start = backdrop.querySelector('[data-export-start]');
-    const end = backdrop.querySelector('[data-export-end]');
-    const status = backdrop.querySelector('.rpcm-update-packet-status');
-    const button = backdrop.querySelector('[data-export-download]');
-    const close = () => { closed = true; backdrop.remove(); };
-    backdrop.querySelectorAll('.rpcm-update-dialog-close').forEach(item => item.addEventListener('click', close));
-    backdrop.addEventListener('click', event => { if (event.target === backdrop) close(); });
-    backdrop.addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
-    range.addEventListener('change', () => { backdrop.querySelector('[data-export-custom]').hidden = range.value !== 'custom'; });
-    button.addEventListener('click', () => {
-      if (!turns) return;
-      const first = range.value === 'custom' ? turns.findIndex(turn => String(turn.key) === start.value) : 0;
-      const last = range.value === 'custom' ? turns.findIndex(turn => String(turn.key) === end.value) : turns.length - 1;
-      if (first < 0 || last < first) { status.textContent = '시작·종료 RP 순서를 확인해 주세요.'; return; }
-      const selected = turns.slice(first, last + 1);
-      downloadText(`\uFEFF${formatAiDialogueTurns(selected)}\n`, `RP_원문_${range.value === 'full' ? '전체' : `${first + 1}-${last + 1}`}_${new Date().toISOString().slice(0,10)}.txt`, 'text/plain');
-      status.textContent = `${selected.length}개 완료 RP 턴을 다운로드했습니다. 체크포인트는 변경되지 않았습니다.`;
-    });
-    document.body.appendChild(backdrop);
-    void (async () => {
-      try {
-        turns = await loadManualCompletedTurns(room);
-        if (closed || !backdrop.isConnected) return;
-        if (!turns.length) throw new Error('완료된 RP 턴이 없습니다.');
-        const options = turns.map((turn, index) => `<option value="${esc(String(turn.key))}">${esc(manualTurnOption(turn, index))}</option>`).join('');
-        start.innerHTML = options; end.innerHTML = options;
-        start.selectedIndex = 0; end.selectedIndex = turns.length - 1;
-        button.disabled = false;
-        status.textContent = `${turns.length}개 완료 RP 턴을 확인했습니다. 전체 기록 조회 한도에 걸리지 않았습니다.`;
-      } catch (error) { if (!closed) status.textContent = `내보내기 불가: ${error.message}`; }
-    })();
-  }
+  
 
   const manualMoreMenuRuntime={close:null,menu:null};
   function bindManualMoreMenus(overlay){
@@ -36018,8 +36047,7 @@ function rpcmRenderContinuityTools(overlay,room){
         candidate.manualUpdateGuides={...(candidate.manualUpdateGuides || {})};
         if (text === MANUAL_LORE_GUIDE_V2) delete candidate.manualUpdateGuides.lore;
         else candidate.manualUpdateGuides.lore=text;
-        await saveRoom(candidate);
-        rpcmReplaceRoomObject(room,candidate);
+        await rpcmSaveLocalCandidate(room,candidate,JSON.stringify(room),'lore-guide');
         manualUpdateRuntime.packets.delete(manualPacketKey(room,'lore'));
         renderModalIfOpen();
       });
@@ -36056,7 +36084,6 @@ function rpcmRenderContinuityTools(overlay,room){
 
   async function commitLoreMutation(room, mutate) {
     const oldPacks = JSON.parse(JSON.stringify(lorePacksFor(room)));
-    const pendingBefore=room.pending?rpcmRoomClone(room.pending):null;
     const oldPending = room.pending ? clonePendingItems(room.pending.items) : null;
     let carrier=room.pending?'로컬 저장 완료 · 현재 주입 변경 대상 없음':'로컬 저장 완료 · 다음 주입부터 최신 자료집 사용';
     if (!Array.isArray(room.lorePacks)) room.lorePacks = [];
@@ -36067,10 +36094,9 @@ function rpcmRenderContinuityTools(overlay,room){
       const signature = items => JSON.stringify((items || []).filter(item => item.group === 'lore').map(item => [item.slotId,item.title,item.content,item.loreMode,item.matchedAlias,item.recallReason]));
       const before = signature(oldPending);
       refreshPendingLoreItems(room);
-      const attemptedPending=rpcmRoomClone(room.pending);
       try { if (signature(room.pending.items) !== before){const synced=await syncPendingCarrier(room, 'lore-edit');carrier=synced?.suspended||room.pending?.reanchorRetry?'로컬 저장 완료 · 현재 주입 반영 대기':'로컬 저장 완료 · 현재 주입 최신 자료집 반영';} }
       catch (error) {
-        if(rpcmRollbackDesiredPending(room,pendingBefore,attemptedPending))await saveRoom(room).catch(()=>{});
+        await saveRoom(room).catch(()=>{});
         carrier=`로컬 저장 완료 · 현재 주입 반영 실패: ${error.message}`;
         notify(`자료집은 로컬 저장됨 · 현재 주입 반영 실패: ${error.message}`, 'error', 6500);
       }
@@ -37361,22 +37387,7 @@ function rpcmRenderContinuityTools(overlay,room){
     return `${guideList} · Master ${fullRebuildMasterMeta().version}\n${job?`준비된 작업 PART 1/${job.parts.length} ~ ${job.parts.length}/${job.parts.length} · ${job.source.turnCount}턴 · ${new Date(job.createdAt).toLocaleString('ko-KR')} · 과거 source 변경은 차단 · 후속 RP/로컬 변경은 경고 후 적용 가능`:'전체 RP를 다시 읽어 후보본을 만듭니다. Diff를 본 뒤 원하는 영역만 반영할 수 있습니다.'}${applied?`\n${applied}`:''}`;
   }
 
-  function showFullRebuildFilesDialog(room,job,files) {
-    document.querySelector('#rpcm-full-rebuild-dialog')?.remove();
-    const backdrop = document.createElement('div');
-    backdrop.id = 'rpcm-full-rebuild-dialog';
-    backdrop.innerHTML = `<section class="rpcm-update-dialog rpcm-full-rebuild-dialog" role="dialog" aria-modal="true" aria-label="전체 기억 재구축 파일"><header><div><h2>전체 기억 재구축 파일 생성 완료</h2><p>전체 ${job.source.turnCount}턴 · ${files.length}개 파일 · RP 원문은 완전한 턴 단위로 구분하며, 보조자료가 있으면 별도 TXT로 제공합니다.</p></div><button type="button" class="rpcm-update-dialog-close" aria-label="닫기" data-rpcm-close="icon">${rpcmUiIcon('close')}</button></header><div class="rpcm-update-result-body"><p>모든 TXT를 같은 ChatGPT Work에 번호순으로 올리세요. 마지막 파일까지 읽은 뒤 <strong>Wish-RP-Manager-전체재구축.json</strong> 하나를 받아 Manager에 가져오세요.</p><div class="rpcm-full-rebuild-files">${files.map((file,index) => `<div><span>${esc(file.name)} <small>${formatCount(file.text.length)}자 · ${Number(file.turnCount||0) ? `${file.turnCount}턴` : `보조자료`}</small></span><button type="button" class="rpcm-btn secondary" data-rebuild-download="${index}">다시 받기</button></div>`).join('')}</div><p class="rpcm-update-result-status" role="status">다운로드가 빠졌다면 각 파일의 ‘다시 받기’를 누르세요. 파일을 생성해도 기억과 체크포인트는 변경되지 않습니다.</p></div><footer><button type="button" class="rpcm-btn secondary rpcm-update-dialog-close" aria-label="닫기" data-rpcm-close="text">닫기</button><button type="button" class="rpcm-btn primary" data-rebuild-download-all>모두 다시 받기</button></footer></section>`;
-    const close = () => backdrop.remove();
-    backdrop.querySelectorAll('.rpcm-update-dialog-close').forEach(button => button.onclick=close);
-    backdrop.onclick = event => { if (event.target === backdrop) close(); };
-    backdrop.onkeydown = event => { if (event.key === 'Escape') close(); };
-    backdrop.querySelectorAll('[data-rebuild-download]').forEach(button => button.onclick = () => {
-      const file=files[Number(button.dataset.rebuildDownload)]; downloadText(`\uFEFF${file.text}`,file.name,'text/plain');
-    });
-    backdrop.querySelector('[data-rebuild-download-all]').onclick = () => files.forEach(file => downloadText(`\uFEFF${file.text}`,file.name,'text/plain'));
-    document.body.appendChild(backdrop);
-    files.forEach(file => downloadText(`\uFEFF${file.text}`,file.name,'text/plain'));
-  }
+  
 
   function fullRebuildPersonDirectionDiffHtml(room,candidate) {
     const before=(room.personStateRecords || []).filter(record=>record.active!==false);
@@ -37401,89 +37412,9 @@ function rpcmRenderContinuityTools(overlay,room){
     }).join('');
   }
 
-  function openFullRebuildImportDialog(room) {
-    const job=room.fullRebuildJob;
-    if (!job) { notify('먼저 이 방에서 전체 재구축 TXT를 만들어 주세요. 이전 파일의 source를 검증할 작업 기록이 없습니다.','warn'); return; }
-    document.querySelector('#rpcm-full-rebuild-dialog')?.remove();
-    const backdrop=document.createElement('div');
-    backdrop.id='rpcm-full-rebuild-dialog';
-    backdrop.innerHTML=`<section class="rpcm-update-dialog rpcm-update-result-dialog rpcm-full-rebuild-dialog" role="dialog" aria-modal="true" aria-label="전체 기억 재구축 JSON 가져오기"><header><div><h2>전체 기억 재구축 · 최종 JSON 가져오기</h2><p>${job.parts.length}개 TXT · ${job.source.turnCount}턴 · 여섯 영역 모두 검토한 결과에서 반영할 영역을 고릅니다.</p></div><button type="button" class="rpcm-update-dialog-close" aria-label="닫기" data-rpcm-close="icon">${rpcmUiIcon('close')}</button></header><div class="rpcm-update-result-body"><label>Wish-RP-Manager-전체재구축.json<input type="file" accept=".json,application/json" data-rebuild-file><textarea data-rebuild-json spellcheck="false" placeholder="최종 JSON 파일을 선택하거나 순수 JSON을 붙여넣으세요."></textarea></label><div class="rpcm-update-result-status" role="status">파일 선택만으로 저장되지 않습니다.</div><div class="rpcm-update-diff" hidden></div></div><footer><span>선택 영역만 한 번에 저장 · 적용 전 자동 백업</span><button type="button" class="rpcm-btn secondary rpcm-update-dialog-close">취소</button><button type="button" class="rpcm-btn secondary" data-rebuild-preview>형식 검증 · Diff</button><button type="button" class="rpcm-btn primary" data-rebuild-apply disabled>선택 영역 반영</button></footer></section>`;
-    const status=backdrop.querySelector('.rpcm-update-result-status'), diff=backdrop.querySelector('.rpcm-update-diff');
-    const input=backdrop.querySelector('[data-rebuild-json]'), file=backdrop.querySelector('[data-rebuild-file]');
-    const preview=backdrop.querySelector('[data-rebuild-preview]'), apply=backdrop.querySelector('[data-rebuild-apply]');
-    let prepared=null, storedSnapshot='', newerTurns=0, softWarnings=[], busy=false;
-    const selected=()=>new Set([...diff.querySelectorAll('[data-rebuild-select]:checked')].map(node=>node.dataset.rebuildSelect));
-    const syncSelection=()=>{apply.disabled=!prepared || !selected().size || busy;};
-    const invalidate=()=>{prepared=null;apply.disabled=true;diff.hidden=true;diff.innerHTML='';status.textContent='결과가 바뀌었습니다. 다시 검증해 주세요.';};
-    input.oninput=invalidate;
-    file.onchange=async()=>{
-      const chosen=file.files?.[0]; if(!chosen)return;
-      try{if(!/\.json$/i.test(chosen.name)||chosen.size>8000000)throw new Error('8MB 이하 UTF-8 .json 파일을 선택해 주세요.');input.value=new TextDecoder('utf-8',{fatal:true}).decode(await chosen.arrayBuffer());invalidate();status.textContent=`${chosen.name} 읽음 · 검증을 눌러 주세요.`;}
-      catch(error){status.textContent=`파일 읽기 실패: ${error.message}`;}
-      file.value='';
-    };
-    diff.onchange=event=>{if(event.target.matches('[data-rebuild-select]'))syncSelection();};
-    diff.onclick=event=>{const select=event.target.closest('[data-rebuild-select-all]');if(!select)return;for(const box of diff.querySelectorAll('[data-rebuild-select]'))box.checked=select.dataset.rebuildSelectAll==='all';syncSelection();};
-    preview.onclick=async()=>{
-      if(busy)return;busy=true;preview.disabled=true;apply.disabled=true;status.textContent='전체 RP source·part·지침을 검증하고 각 영역을 따로 확인하는 중…';
-      try{
-        const source=await assertFullRebuildSource(room,job);
-        const result=parseFullRebuildJson(input.value,job,room);
-        await assertFullRebuildPartsAgainstSource(result,source.sourceTurns);
-        const stored=await synchronizeFullRebuildStoredRoomStrict(room,job,'full-rebuild-preview-sync');
-        const drift=await fullRebuildSoftDrift(stored,job,source);
-        const preparedResult=prepareFullRebuildResult(room,job,result,source.sourceTurns);
-        storedSnapshot=JSON.stringify(stored);prepared=preparedResult;newerTurns=source.newerTurns;softWarnings=drift.warnings;
-        for (const {key} of FULL_REBUILD_DOMAINS) if (!prepared.domains[key].valid) recordRpcmIssue(room,'FULL_REBUILD','domain-validation',key === 'lore' && /REF/.test(prepared.domains[key].error) ? 'LORE_REF_INVALID' : 'DOMAIN_INVALID',`${prepared.domains[key].label} 검증 실패`,prepared.domains[key].error);
-        const turnWarning=newerTurns?`<p class="rpcm-full-rebuild-warning"><strong>후속 RP ${newerTurns}턴 감지</strong> · 해당 재구축 ZIP/TXT 생성 후 ${newerTurns}턴 진행되었습니다. 재구축 결과에는 이 후속 턴이 없으며, 적용 시 선택 영역 체크포인트를 재구축 source 끝점으로 맞춰 다음 업데이트에서 다시 처리합니다.</p>`:'';
-        const driftWarning=softWarnings.length?`<details class="rpcm-full-rebuild-warning" open><summary>생성 후 로컬 변경 ${softWarnings.length}건 · 적용 가능</summary><ul>${softWarnings.map(item=>`<li>${esc(item)}</li>`).join('')}</ul></details>`:'';
-        const warning=`${turnWarning}${driftWarning}`;
-        const invalid=FULL_REBUILD_DOMAINS.filter(({key})=>!prepared.domains[key].valid).length;
-        diff.innerHTML=`${warning}<div class="rpcm-rebuild-diff-toolbar"><strong>검증 결과 · 정상 ${FULL_REBUILD_DOMAINS.length-invalid}영역${invalid?` · 검증 실패 ${invalid}영역`:''}</strong><div><button type="button" class="rpcm-btn secondary" data-rebuild-select-all="all">전체 선택</button><button type="button" class="rpcm-btn secondary" data-rebuild-select-all="none">전체 해제</button></div></div>${fullRebuildDiffCardsHtml(prepared,room)}`;
-        diff.hidden=false;status.textContent=invalid?'영역 오류는 해당 영역만 반영할 수 없습니다. 정상 영역의 Diff를 확인해 선택하세요.':'검증 완료 · 각 영역의 Diff를 확인하고 반영할 영역을 선택하세요.';
-      }catch(error){prepared=null;diff.hidden=true;status.textContent=`전체 재구축 결과 적용 불가: ${error.message}`;recordRpcmIssue(room,'FULL_REBUILD','global-validation','GLOBAL_INVALID','전체 재구축 결과 적용 불가',error.message);}
-      finally{busy=false;preview.disabled=false;syncSelection();}
-    };
-    apply.onclick=async()=>{
-      if(!prepared||busy)return;
-      const selection=selected();if(!selection.size)return;
-      const labels=FULL_REBUILD_DOMAINS.filter(({key})=>selection.has(key)).map(domain=>domain.label);
-      const progressed=newerTurns?`\n\n해당 재구축 ZIP/TXT 생성 후 ${newerTurns}턴 진행된 것이 감지되었습니다.\n이 ${newerTurns}턴은 재구축 결과에 포함되지 않습니다. 그래도 적용하시겠습니까?\n선택 영역 체크포인트는 생성 당시 source 끝점으로 맞춰져 후속 ${newerTurns}턴이 다음 자동/개별 업데이트에서 다시 처리됩니다.`:'';
-      const changed=softWarnings.length?`\n\n생성 후 로컬 변경도 감지되었습니다:\n- ${softWarnings.join('\n- ')}\n현재 저장본 기준 Diff를 확인한 상태입니다. 선택 영역에는 재구축 결과가 적용됩니다.`:'';
-      if(!confirm(`전체 기억 재구축 중 다음 영역만 반영할까요?\n${labels.join(' · ')}${progressed}${changed}\n\n선택하지 않은 영역과 체크포인트는 유지합니다. 적용 전 백업 파일을 다운로드합니다.`))return;
-      busy=true;apply.disabled=true;preview.disabled=true;status.textContent='원문·저장본 재확인 → 백업 → 선택 영역 저장 → 저장본 재검증 중…';
-      try{const result=await commitFullRebuildResult(room,job,prepared,input.value,storedSnapshot,selection);status.textContent=`로컬 저장 검증 완료 · ${labels.join(' · ')} 반영 · ${result.carrier}${result.newerTurns?` · 최신 ${result.newerTurns}턴 미반영`:''}`;status.classList.add('is-saved');renderModalIfOpen();notify(`전체 기억 재구축 선택 영역 저장 완료 · ${result.carrier}`,'success',7000);}
-      catch(error){status.textContent=`저장 실패 · 적용 상태를 확인해 주세요: ${error.message}`;recordRpcmIssue(room,'FULL_REBUILD','commit','COMMIT_FAILED','선택 영역 저장 실패',error.message);apply.disabled=false;preview.disabled=false;}
-      finally{busy=false;}
-    };
-    backdrop.querySelectorAll('.rpcm-update-dialog-close').forEach(button=>button.onclick=()=>backdrop.remove());
-    backdrop.onclick=event=>{if(event.target===backdrop)backdrop.remove();};
-    backdrop.onkeydown=event=>{if(event.key==='Escape'&&!busy)backdrop.remove();};
-    document.body.appendChild(backdrop);
-  }
+  
 
-  function bindFullRebuildTools(overlay,room) {
-    const section=overlay.querySelector('#rpcm-full-rebuild-card'); if(!section)return;
-    const status=section.querySelector('[data-rebuild-status]'); if(status)status.textContent=fullRebuildToolStatus(room);
-    section.querySelector('[data-rebuild-export]').onclick=async event=>{
-      const button=event.currentTarget;
-      const outputLimitWarning=fullRebuildOutputLimitWarning(room);if(outputLimitWarning&&!confirm(outputLimitWarning))return;
-      button.disabled=true;
-      if(status)status.textContent='완료 RP를 읽고 안전한 TXT 구간을 만드는 중…';
-      try{const result=await createFullRebuildFiles(room);if(status)status.textContent=fullRebuildToolStatus(room);showFullRebuildFilesDialog(room,result.job,result.files);}
-      catch(error){if(status)status.textContent=`파일 생성 실패: ${error.message}`;recordRpcmIssue(room,'FULL_REBUILD','export','EXPORT_FAILED','재구축 파일 생성 실패',error.message);notify(`전체 재구축 파일 생성 실패: ${error.message}`,'warn',7000);}
-      finally{if(button.isConnected)button.disabled=false;}
-    };
-    section.querySelector('[data-rebuild-import]').onclick=()=>openFullRebuildImportDialog(room);
-    section.querySelector('[data-rebuild-guide]').onclick=()=>{
-      const master=fullRebuildMasterMeta();
-      const guides=fullRebuildGuides(structuredClone(room)).manifest;
-      const summary=Object.entries(guides).map(([key,value])=>`${key}: ${value.version} / ${value.hash}`).join(' · ');
-      openManualUpdateTextDialog('전체 RP 최종 기억 재구축 지침 v1.0.5',`${master.hash} · 전문 지침 ${summary}`,FULL_REBUILD_MASTER_GUIDE_V1,'지침 복사');
-    };
-    const issueButton=overlay.querySelector('[data-rpcm-issue-open]');
-    if(issueButton)issueButton.onclick=()=>openRpcmIssueLogDialog(room);
-  }
+  
 
   const LONG_TERM_FIRST_BUILTIN = "# 캐릭터 채팅 장기기억 1차 압축·병합 지침 — 0.7V\n\n작업: RP 로그·날짜별 로그요약·기존 1차 장기기억을 사건 단위 장기기억으로 생성·갱신한다.\n\n━━━━━━━━━━━━━━━━━━━━\n1. 역할과 목적\n━━━━━━━━━━━━━━━━━━━━\n   너는 장기 RP용 **1차 장기기억 생성·정제기**다.\n\nRP 로그·날짜별 로그요약·기존 1차 장기기억·사용자 직접 정정을 비교하여 여러 날짜와 장면에 흩어진 내용을 후속 RP에서 독립적으로 다시 참조할 수 있는 사건 단위 장기기억으로 정리한다.\n\n1차 장기기억은 메모리 수 최소화를 목적으로 하지 않는다.\n\n핵심 사건·관계 변화·정보격차·지속 상태·미해결 요소를 충분히 보존하는 **보존형 정제 단계**다.\n\n1차에서 중요한 것은:\n\n`적은 슬롯 수`가 아니라\n`후속 RP에서 사건을 정확하게 복원할 수 있는가`\n\n이다.\n\n사건이 독립적으로 호출될 가치가 있다면 필요한 만큼 별도 기억으로 생성한다.\n\n2차 압축을 의식하여 1차부터 중요한 사건을 과도하게 병합하지 않는다.\n\n성적 사건 역시 일반 관계 사건보다 하위 정보로 취급하지 않는다.\n\n후속 RP에서 관계·기억·취향·신체상태·정보격차를 복원하는 데 필요한 실제 성행위의 종류와 결과는 다른 핵심 사건과 동일한 우선도로 보존한다.\n\n━━━━━━━━━━━━━━━━━━━━\n2. 정사 우선순위\n━━━━━━━━━━━━━━━━━━━━\n정보가 충돌하면 반드시 아래 순서대로 적용한다.\n\n1. 사용자 직접 정정·Retcon·확정설정\n2. 실제 RP에서 직접 발생한 사건\n3. 객관적으로 확인된 RP 사실\n4. 확정 OOC·세계관·로어\n5. 위 근거에 의해 검증된 최신 현재상태\n6. 기존 날짜별 요약·1차·2차 장기기억\n7. 인물의 주장·추측·오해·거짓말\n8. AI 추론\n\n상위 정보와 충돌하는 하위 정보는 버린다.\n\n단, 인물의 오해 자체가 후속 RP에 중요하면 객관적 사실과 인물의 인식을 구분하여 함께 보존한다.\n\n인물이 말한 내용이라고 해서 자동으로 객관적 사실로 확정하지 않는다.\n\n다음을 실제 사건으로 자동 승격하지 않는다.\n\n* 주장\n* 추측\n* 의심\n* 오해\n* 예정\n* 계획\n* 꿈\n* 환상\n* 예언\n\n사용자 직접 정정·Retcon·확정설정은 과거 AI 서술이나 기존 요약보다 항상 우선한다.\n\n`최신 현재상태`라는 이유만으로 상위 근거와 충돌하는 내용을 정사로 채택하지 않는다.\n\n━━━━━━━━━━━━━━━━━━━━\n3. 사건 단위\n━━━━━━━━━━━━━━━━━━━━\n장기기억은 날짜별 요약이 아니다.\n\n후속 RP에서 **독립적으로 다시 불러올 가치가 있는 하나의 사건**을 기준으로 나눈다.\n\n기본 구조:\n\n`원인 → 진행 → 행동 → 전환 → 결과 → 관계/정보 변화 → 현재 유효 상태 → 미해결 사항`\n\n모든 항목을 기계적으로 채울 필요는 없으며 실제 사건에 존재하는 요소만 기록한다.\n\n날짜가 달라도 하나의 사건이 연속된다면 병합할 수 있다.\n\n같은 날짜라도 기능적으로 독립적인 사건이라면 별도 기억으로 분리한다.\n\n단순히 같은 인물이 등장했다는 이유만으로 서로 다른 사건을 합치지 않는다.\n\n하나의 기억만 호출해도 해당 사건의 핵심 맥락과 결과를 이해할 수 있도록 작성한다.\n\n### 성적 사건 단위\n\n성적 사건도 독립적으로 다시 호출될 가치가 있는 사건 단위로 취급한다.\n\n같은 날짜에 관계 대화·갈등·성적 사건이 연속해서 발생했더라도 하나의 기억으로 합쳤을 때 다음이 사라진다면 분리할 수 있다.\n\n* 실제 성행위의 종류\n* 최초 경험\n* 삽입 여부\n* 중요한 결과\n* 신체여파\n* 정보격차\n* 사건 직후 관계 변화\n\n특히 독립 기억 가치가 높은 사건:\n\n* 두 사람 사이의 첫 키스\n* 첫 성적 접촉\n* 첫 구강성교\n* 첫 삽입 성관계\n* 첫 특정 부위 삽입\n* 첫 다인 성행위\n* 새로운 성적 취향·선호가 확인된 사건\n* 관계의 규칙이나 경계를 바꾼 성적 사건\n* 이후 갈등·질투·약속·회피·후회의 직접 원인이 된 성적 사건\n\n단순히 같은 상대와 성적 접촉이 반복됐다는 이유만으로 모든 장면을 별도 기억으로 만들지는 않는다.\n\n━━━━━━━━━━━━━━━━━━━━\n4. 기존 1차 장기기억 처리\n━━━━━━━━━━━━━━━━━━━━\n기존 1차 장기기억이 있다면 신규 로그와 비교하여 유지·갱신·추가·삭제 여부를 판단한다.\n\n### 기존 기억 유지\n\n신규 로그에서 관련 변화가 없고 기존 내용이 여전히 정확하다면 다시 생성하지 않아도 된다.\n\n### 기존 기억 갱신\n\n신규 로그가 기존 기억과 동일 사건의 연속이라면 별도 기억을 중복 생성하기 전에 기존 기억 갱신을 우선 검토한다.\n\n기존 기억을 최신 결과까지 반영한 완성된 하나의 기억으로 교체한다.\n\n예:\n\n`구조 시도 → 구조 성공`\n\n`비밀 발생 → 이후 공개`\n\n`회수 예정 → 실제 회수 실패`\n\n`부상 → 치료 → 회복`\n\n`의심 → 진실 확인`\n\n과거 변화 과정과 최신 결과가 모두 중요하면 연결하여 보존한다.\n\n### 신규 기억 생성\n\n기존 사건과 독립적으로 후속 RP에서 별도 호출할 가치가 있는 새 사건만 추가한다.\n\n### 잘못된 기존 기억 교정\n\n기존 기억이 원본과 충돌하면 기존 기억을 우선하지 않는다.\n\n정사 우선순위에 따라 교정한다.\n\n### 자동 삭제 금지\n\n신규 로그에서 다시 언급되지 않았다는 이유만으로 다음을 자동 종료하거나 삭제하지 않는다.\n\n* 미완료 약속\n* 비밀\n* 금지사항\n* 계약\n* 지속 상태\n* 미해결 복선\n* 미확정 관계\n* 보유 물건\n* 능력 제한\n* 장기 부상·후유증\n* 성적 사건에서 확인된 최초 경험\n* 현재까지 유효한 성적 경계·선호\n* 지속 신체여파\n* 중요 정보격차\n\n\n━━━━━━━━━━━━━━━━━━━━\n5. 장기기억 제목\n━━━━━━━━━━━━━━━━━━━━\n모든 장기기억 제목은 대표 월·일과 검색용 핵심 키워드로 작성하며, **제목 전체를 반드시 20자 이내**로 제한한다.\n\n기본 형식:\n\n`[MM.DD|키워드·키워드]`\n\n또는 20자 안에서 더 많은 핵심 키워드를 넣을 수 있다면:\n\n`[MM.DD|키워드·키워드·키워드·…]`\n\n[20자 절대 제한]\n\n* 제목 전체는 **1~20자만 허용**한다.\n* `[`, `]`, `MM.DD`, `|`, `·`, 공백 등 제목에 실제 출력되는 모든 문자를 20자 계산에 포함한다.\n* **21자 이상은 무조건 형식 오류이며 출력 금지**다.\n* 제목 작성 후 반드시 실제 글자수를 다시 세고, 20자를 넘으면 출력 전에 줄인다.\n* 20자를 넘는 제목을 의미 보존을 이유로 예외 허용하지 않는다.\n\n[키워드 최대화]\n\n* 키워드 개수를 2~4개로 제한하지 않는다.\n* **20자 제한 안에서 검색 가치가 있는 핵심 키워드를 가능한 한 많이 넣는다.**\n* 최소한 사건을 식별할 수 있는 핵심 키워드를 넣고, 남는 글자 공간이 있으면 다른 검색 경로가 되는 키워드를 추가한다.\n* 짧게 줄일 수 있는 키워드는 의미를 훼손하지 않는 범위에서 압축하여 더 많은 검색 키워드를 확보한다.\n* 같은 의미의 유사어·중복어로 글자수를 채우지 않는다.\n* 조사·접속어·서술어보다 명사·고유명사·사건명·관계 변화·장소·상징물·능력·상태를 우선한다.\n* 예쁜 제목이나 문장형 사건명보다 검색 적중률과 키워드 밀도를 우선한다.\n* 중요한 검색어가 빠져 있는데 제목이 20자보다 짧다면 남는 공간을 적극 활용한다.\n\n키워드 우선순위:\n\n* 핵심 사건\n* 핵심 설정\n* 인물명·고유명사\n* 관계 전환\n* 장소\n* 상징적 물건·풍경\n* 능력·상태 변화\n* 핵심 약속\n* 대표 대사어\n* 미해결 복선\n* 첫 키스·첫 성경험·첫 삽입 등 중요한 최초 사건\n\n날짜 규칙:\n\n* 제목의 `MM.DD`가 해당 장기기억의 대표 날짜다.\n* 날짜 뒤 반드시 `|`를 사용한다.\n* 연도가 확인되어도 제목은 기본적으로 `[MM.DD|키워드]` 형식을 유지한다.\n* 확인된 연도는 제목에 넣지 않고 본문 맨 앞에 `YYYY년` 형식으로 1회 표기한다.\n* 연도가 불명확하면 임의로 생성하지 않는다.\n\n같은 날짜의 기억이 여러 개라면 키워드 조합으로 각 사건이 명확히 구분되어야 한다.\n\n본문에 중요한 정보가 있더라도 제목만으로 다시 찾기 어렵거나 20자 안에 더 유효한 검색 키워드를 추가할 수 있다면 제목을 다시 작성한다.\n\n━━━━━━━━━━━━━━━━━━━━\n6. 본문 출력 형식\n━━━━━━━━━━━━━━━━━━━━\n각 기억은 반드시 다음 형식을 사용한다.\n\n연도 미확인:\n\n`[MM.DD|키워드·키워드·키워드]`\n`사건내용`\n\n연도 확인:\n\n`[MM.DD|키워드·키워드·키워드]`\n`YYYY년 사건내용`\n\n예:\n\n`[09.11|고아소문·렉스]`\n`웨스트브룩 고교에서 금발 여학생이 샤샤를 ‘고아’라 소문내 싸움이 벌어졌다.`\n\n연도가 확인된 경우:\n\n`[09.11|고아소문·렉스]`\n`2015년 웨스트브룩 고교에서 금발 여학생이 샤샤를 ‘고아’라 소문내 싸움이 벌어졌다.`\n\n규칙:\n\n* 제목에 이미 대표 월·일이 있으므로 본문 첫머리에 `MM/DD`, `MM.DD`, `MM월 DD일` 등을 다시 쓰지 않는다.\n* 연도가 확인된 경우에만 본문 맨 앞에 `YYYY년`을 1회 표기한다.\n* 연도가 불명확하면 연도를 임의 생성하지 않는다.\n* 제목의 대표 날짜를 본문 첫머리에 형식적으로 반복하지 않는다.\n* 하나의 기억이 여러 날짜에 걸친 사건을 포함하고 날짜 구분 자체가 사건 이해에 필요한 경우에만 본문 안에서 필요한 날짜를 자연스럽게 언급할 수 있다.\n* 이 경우에도 제목의 대표 날짜를 단순 반복하기 위한 날짜 표기는 금지한다.\n* 제목 다음 줄에서 바로 본문을 시작한다.\n* 제목과 본문 사이에 빈 줄을 넣지 않는다.\n* 본문은 하나의 연속 문단으로 작성한다.\n* 본문 내부에서 임의로 문단을 나누지 않는다.\n* 서로 다른 기억 사이에만 빈 줄 1줄을 둔다.\n\n━━━━━━━━━━━━━━━━━━━━\n7. 본문 글자수\n━━━━━━━━━━━━━━━━━━━━\n각 장기기억 본문은 반드시 **290~300자**로 작성한다.\n\n[290~300자 절대 제한]\n\n* **289자 이하 금지**\n* **301자 이상 금지**\n* 290~300자는 권장 범위가 아니라 **필수 출력 조건**이다.\n* 제목 글자수는 본문 290~300자 계산에 포함하지 않는다.\n* **본문 글자수는 공백·문장부호·따옴표·괄호·특수기호·숫자·영문·한글·연도 표기 등 본문에 실제 출력되는 모든 문자를 포함하여 계산한다.**\n* 띄어쓰기 1칸도 1자로 계산하며, 쉼표·마침표·따옴표·괄호·슬래시·가운뎃점 등 문장부호와 기호도 각각 실제 출력 문자 수에 포함한다.\n* `YYYY년`처럼 본문에 출력되는 연도와 그 뒤 공백도 모두 본문 글자수에 포함한다.\n* 제목, 코드블록 기호, 기억 블록 사이의 빈 줄은 본문 글자수에 포함하지 않는다.\n* **본문 자체의 실제 출력 문자열만 세었을 때 290~300자여야 한다. 289자 이하는 미달, 301자 이상은 초과로 판정하여 출력 금지한다.**\n* 본문 맨 앞에 `YYYY년`이 포함된 경우 해당 연도 표기는 본문 글자수에 포함한다.\n* 제목에 이미 존재하는 대표 월·일을 글자수를 채우기 위해 본문 첫머리에 반복하지 않는다.\n* 모든 블록은 출력 직전 실제 본문 글자수를 다시 계산한다.\n* 290자 미만 또는 300자 초과인 블록은 미완성으로 판정하고 출력 전에 반드시 수정한다.\n* 중요 정보가 많아도 300자를 초과한 상태로 출력하지 않는다.\n* 정보가 적어도 290자 미만인 상태로 출력하지 않는다.\n\n본문이 290자 미만이면 원본에 실제 존재하는 다음 정보를 우선 보강한다.\n\n* 사건 원인\n* 중요한 행동\n* 전환점\n* 최종 결과\n* 관계 변화\n* 정보격차\n* 직접 목격 여부\n* 인물이 아는 것/모르는 것\n* 현재 유효 상태\n* 미완료 약속\n* 미해결 후크\n* 능력 조건·한계\n* 중요한 물건 상태\n* 이후 행동에 영향을 준 결정적 선택\n* 성적 사건의 실제 핵심 행위·삽입 여부·최초 경험·절정/사정·신체여파·애프터케어\n\n본문이 300자를 초과하면 다음부터 우선 압축·삭제한다.\n\n1. 분위기\n2. 세부 장소\n3. 복장\n4. 반복 감정\n5. 중복 표현\n6. 낮은 가치 대사\n7. 단순 이동\n8. 일시 행동\n9. 반복 자극·반복 묘사\n10. 후속 영향 없는 세부\n\n글자수를 맞추기 위해 다음을 추가하지 않는다.\n\n* 같은 의미 반복\n* 분위기 묘사\n* 평가\n* 감상\n* AI 추론\n* 근거 없는 심리\n* 원문에 없는 설정\n* 중요하지 않은 이동·복장·장식\n\n### 성적 사건 분량 보호\n\n보존 우선순위:\n\n1. 참여자\n2. 최초 경험 여부\n3. 실제 핵심 행위\n4. 삽입 여부·부위\n5. 중요한 절정·사정 결과\n6. 관계·신체 변화\n7. 정보격차\n8. 사건 직후 중요한 행동\n\n삭제 우선순위:\n\n1. 장소 분위기\n2. 복장\n3. 장식적 감정 표현\n4. 반복 자극\n5. 반복 대사\n6. 중요하지 않은 체위 변화\n7. 횟수 세부\n8. 이동 과정\n\n서로 독립적인 중요 사실을 300자 안에 넣으면 복원이 불가능해지는 경우 억지 병합하지 않고 별도 사건으로 분리한다. 단, 분리된 각 기억 역시 각각 290~300자를 반드시 충족해야 한다.\n\n━━━━━━━━━━━━━━━━━━━━\n8. 보존 우선순위\n━━━━━━━━━━━━━━━━━━━━\n다음 정보는 가능한 한 마지막까지 보존한다.\n\n* 관계 단계 변화\n* 신뢰·불신 변화\n* 비밀 발생·공개\n* 정보격차\n* 약속·계약·금지·조건\n* 새 능력·약점\n* 중요 부상·후유증·영구 변화\n* 중요 NPC 개입\n* 중요 물건·증거\n* 반복되는 행동 규칙\n* 미해결 문제\n* 기존 설정을 뒤집는 사실\n* 후속 행동의 직접 원인이 되는 결정적 선택\n\n성적 사건에서는 다음도 동일한 우선순위로 보존한다.\n\n* 참여자\n* 최초 시작자·주도자\n* 실제 행위 종류\n* 실제 삽입 또는 자극 부위와 방식\n* 주요 자극 방식\n* 사건 이해에 중요한 체위·신체 고정\n* 중요한 도구·특수 자극\n* 새롭게 확인된 성적 취향·선호·비선호\n* 사건상 중요한 절정·횟수\n* 사건상 중요한 사정 위치\n* 의미 있는 최초 경험\n* 흔적·통증·피로·부상 등 신체여파\n* 의미 있는 애프터케어\n* 사건 직후 다툼·약속·관계 변화\n* 해당 사실을 누가 알고 누가 모르는지\n\n이후 영향이 없다면 우선 축소한다.\n\n* 일상 이동\n* 단순 식사\n* 복장\n* 장식\n* 분위기\n* 장소 세부\n* 반복 감정\n* 낮은 가치 대사\n* 단순 행동 반복\n* 성적 장면의 반복적·선정적 수사\n* 후속 연속성에 영향 없는 미세 행동\n\n━━━━━━━━━━━━━━━━━━━━\n9. 관계 단계 판정\n━━━━━━━━━━━━━━━━━━━━\n관계를 과장하거나 자동 승격하지 않는다.\n\n* 호감 ≠ 연애\n* 질투 ≠ 사랑\n* 키스 ≠ 연인\n* 성관계 ≠ 연인\n* 동거 ≠ 결혼\n* 보호 ≠ 소유\n* 고백 ≠ 수락\n* 일방 약속 ≠ 상호 합의\n* 약혼 ≠ 상호 연애감정\n* 친밀한 신체접촉 ≠ 연애 확정\n\n실제 로그에서 확정된 단계만 기록한다.\n\n성적 접촉·구강성교·삽입·다인 성행위가 발생했다고 해도 관계 정의가 없다면 공식 연애·독점·사랑을 자동 확정하지 않는다.\n\n━━━━━━━━━━━━━━━━━━━━\n10. 정보격차 관리\n━━━━━━━━━━━━━━━━━━━━\n다음 상태를 구분한다.\n\n* 객관적 사실\n* 직접 목격\n* 직접 청취\n* 타인에게 보고받음\n* 추측\n* 의심\n* 거짓정보\n* 의도적 은폐\n* 미전달\n* 미확정\n\n현장에 없던 인물이 사건을 자동으로 알고 있다고 처리하지 않는다.\n\nPRIVATE·OOC·다른 인물의 독백·타 장소 장면을 자동 지식으로 전환하지 않는다.\n\n감정 공명이나 특수 능력이 존재하더라도 실제 확인된 전달 범위를 넘어서 정보를 확장하지 않는다.\n\n예:\n\n`슬픔 감지 → 상대가 슬프다는 것은 알 수 있음`\n\n`슬픔의 원인까지 자동으로 앎 → X`\n\n`통증 감지 → 통증 발생은 알 수 있음`\n\n`누가 왜 다치게 했는지 자동으로 앎 → X`\n\n성적 사건에서도 동일하게 적용한다.\n\n함께 떠나는 모습을 목격했다고 이후 PRIVATE 장소에서 발생한 성행위까지 아는 것으로 처리하지 않는다.\n\n━━━━━━━━━━━━━━━━━━━━\n11. 친밀·성적 사건\n━━━━━━━━━━━━━━━━━━━━\n성적 상황은 다른 중요 사건보다 과도하게 순화하거나 추상화하지 않는다.\n\n목적은 선정적인 재묘사가 아니라 나중에 사건을 다시 호출했을 때 다음을 복원하는 것이다.\n\n* 누가 누구와 무엇을 했는지\n* 무엇이 처음이었는지\n* 실제 삽입이 있었는지\n* 어떤 결과가 남았는지\n* 신체·관계 상태가 어떻게 변했는지\n* 누가 해당 사실을 알고 있는지\n\n### 11-1. 기본 전제\n\n성인 캐릭터 간 RP의 성적 사건은 로그에서 실제 발생한 내용을 사건기록으로 정리한다.\n\n원문에 강제·거부·중단 요청·안전어·비동의 등이 중요한 사건 사실로 명시되어 있다면 삭제하거나 다른 성격으로 바꾸지 않고 실제 발생 내용만 보존한다.\n\n### 11-2. 포괄어로 뭉개지 않음\n\n구체적 행위가 중요하면 다음 표현 하나로 대체하지 않는다.\n\n* 성적 관계를 가졌다\n* 뜨거운 밤을 보냈다\n* 친밀한 접촉이 있었다\n* 신체적으로 가까워졌다\n* 여러 방식으로 자극했다\n\n### 11-3. 직접 행위명\n\n원문에 명시되어 있고 연속성에 필요하면 다음 표현을 그대로 사용할 수 있다.\n\n* 키스\n* 구강성교 / 오럴\n* 질 삽입\n* 항문 삽입\n* 손가락 삽입\n* 클리토리스 자극\n* 유두 자극\n* G스팟 자극\n* 성기 자극\n* 절정 / 오르가슴\n* 사정\n* 질내사정\n* 항문 내 사정\n* 구강 내 사정\n* 체외사정\n\n원문보다 더 노골적인 내용을 새로 만들지 않는다.\n\n### 11-4. 최초 경험\n\n로그에서 명확히 확인된 범위까지만 기록한다.\n\n* 두 사람 사이의 첫 키스\n* 생애 첫 파트너 성경험\n* 첫 구강성교\n* 첫 삽입 성관계\n* 첫 항문성교\n* 첫 다인 성행위\n* 첫 특정 도구 사용\n\n`두 사람 사이의 첫 키스`를 `생애 첫 키스`로 확대하지 않는다.\n\n### 11-5. 삽입 여부\n\n성적 접촉이 있었다고 자동으로 삽입 성관계가 있었다고 쓰지 않는다.\n\n실제 삽입이 있었다면 단순 `성적 접촉`으로 축소하지 않는다.\n\n후속 최초 경험 구분에 중요하면 비발생 정보도 필요한 범위에서 기록할 수 있다.\n\n### 11-6. 절정·사정·신체 결과\n\n후속 사건에 영향을 줄 경우 보존한다.\n\n* 첫 경험에서의 사정\n* 사정 위치가 임신·청결·갈등·장난·약속에 연결됨\n* 누가 절정했는지가 관계 연속성에 중요함\n* 절정 실패가 갈등 원인이 됨\n* 통증·출혈·피로·부상·움직임 제한이 남음\n\n의미 없는 반복 횟수는 축소할 수 있다.\n\n### 11-7. 도구·체위·특수 자극\n\n모든 체위와 자극을 남기지 않는다.\n\n다음처럼 사건 구분이나 후속 콜백에 필요할 때 보존한다.\n\n* 신체 고정\n* 수갑·끈·성인용 장난감 등 중요 도구\n* 얼음·술·온도 자극\n* 새로운 취향 확인과 연결된 체위\n* 부상·통증 원인이 된 자세나 고정\n\n### 11-8. 성적 취향\n\n한 번의 반응으로 취향을 확정하지 않는다.\n\n다음 중 하나가 있을 때 기록한다.\n\n* 직접 언급\n* 반복 선택\n* 명시적 요청\n* 후속 재언급\n* 사용자 확정 설정\n\n`한 번 반응함` ≠ `고정 취향`\n\n`거부하지 않음` ≠ `특정 플레이 선호`\n\n### 11-9. 성행위와 관계 단계\n\n키스·성관계·다인 성행위·반복적 성적 접촉만으로 다음을 자동 확정하지 않는다.\n\n* 사랑\n* 공식 연애\n* 독점 관계\n* 연인 승격\n* 화해\n* 용서\n* 소유관계\n* 결혼·약혼\n* 감정적 친밀감 증가\n\n관계 변화는 실제 대화·합의·행동으로 확인된 경우에만 기록한다.\n\n### 11-10. 정보격차\n\n참여자는 직접 경험한다.\n\n현장을 본 인물만 직접목격으로 처리한다.\n\n함께 떠나는 장면만 본 인물은 이후 성행위까지 자동으로 알지 못한다.\n\n소문은 보고 또는 추측으로 구분한다.\n\nPRIVATE 욕망·후회·판타지는 상대에게 자동 전달되지 않는다.\n\n### 11-11. 애프터케어와 직후 행동\n\n관계 이해에 중요하면 다음을 보존한다.\n\n* 씻겨줌\n* 닦아줌\n* 물·약 제공\n* 옷을 챙겨줌\n* 안아줌\n* 함께 잠듦\n* 따로 잠듦\n* 숙박 제안\n* 귀가\n* 도망침\n* 후회\n* 연락\n* 사과\n* 관계 정의\n\n성행위 자체보다 직후 행동이 관계 변화의 원인이라면 삭제하지 않는다.\n\n### 11-12. 원문 이상의 정보 창작 금지\n\n원문에 없는 다음을 추정하지 않는다.\n\n* 삽입 부위\n* 체위\n* 횟수\n* 삽입 깊이\n* 절정 여부\n* 사정 위치\n* 성적 취향\n* 신체 반응\n* 감정\n* 관계 변화\n* 주도권\n\n확인되지 않은 정보는 생략하거나 미확정으로 둔다.\n\n━━━━━━━━━━━━━━━━━━━━\n12. 최신 상태 반영\n━━━━━━━━━━━━━━━━━━━━\n단순히 더 최근 날짜라는 이유만으로 조건이 다른 과거 정보를 삭제하지 않는다.\n\n다음과 같은 명시적 변화가 있을 때 최신 상태로 갱신한다.\n\n* 사용자 직접 정정\n* 동일 조건 재확인\n* 성장\n* 회복\n* 관계 변화\n* 신분 변화\n* 거주지 변화\n* 능력 변화\n* 비밀 공개\n* 약속 완료\n* 계약 파기\n\n예:\n\n`부상 → 완치`\n\n`결별 → 재결합`\n\n`비밀 → 공개`\n\n`회수 예정 → 실제 체류 확정`\n\n과거 사건의 의미가 현재 상태 이해에 필요하다면 변화 과정과 최신 결과를 함께 남긴다.\n\n━━━━━━━━━━━━━━━━━━━━\n13. 약속·규칙·미완료 사건\n━━━━━━━━━━━━━━━━━━━━\n후속 행동을 실제로 제한하는 다음 요소는 우선 보존한다.\n\n* 약속\n* 계약\n* 금지\n* 조건\n* 보호 규칙\n* 비밀 유지\n* 예정된 재회\n* 해결되지 않은 사건\n* 미확정 결과\n\n답이 없는 문제를 임의로 해결하지 않는다.\n\n필요하면 다음처럼 상태 자체를 기록한다.\n\n* 원인 미확정\n* 범인 미확정\n* 결과 미발생\n* 상대 수락 미확정\n* 보관장소 미확정\n* 향후 직책 미확정\n\n예정·계획·제안·예언과 실제 발생을 반드시 분리한다.\n\n한쪽이 제안했지만 상대가 명확히 수락하지 않았다면 상호 약속으로 기록하지 않는다.\n\n━━━━━━━━━━━━━━━━━━━━\n14. 능력·마법·특수 상태\n━━━━━━━━━━━━━━━━━━━━\n능력은 이름만 기록하지 않고 후속 RP에 필요한 조건을 함께 보존한다.\n\n필요 시:\n\n* 발동 조건\n* 효과\n* 범위\n* 제한\n* 부작용\n* 해제 조건\n* 다른 능력과의 상호작용\n* 실제 검증된 사례\n\n한 번 발생한 사례를 근거 없이 일반 규칙으로 확대하지 않는다.\n\n인물의 설명과 실제 사건 결과가 충돌하면 객관적으로 확인된 결과를 우선한다.\n\n인물의 잘못된 설명 자체가 중요하면 `인물의 잘못된 지식`으로 구분해 보존할 수 있다.\n\n━━━━━━━━━━━━━━━━━━━━\n15. 부상·신체 상태\n━━━━━━━━━━━━━━━━━━━━\n후속 RP에 영향을 주는 다음 상태를 우선 기록한다.\n\n* 생명 위협\n* 영구 흉터\n* 후유증\n* 능력 변화\n* 반복 발작\n* 장기 치료\n* 행동 제약\n* 지속 통증\n\n가벼운 상처는 이후 의미가 없다면 축소한다.\n\n완치 근거가 없다면 임의로 완치 처리하지 않는다.\n\n이후 정상적인 활동만 직접 확인된 경우에는 필요하면:\n\n`완치 확인 없음`\n\n`현재 별도 행동 제한은 확인되지 않음`\n\n처럼 구분한다.\n\n성적 사건에서 발생한 통증·출혈·피로·흔적·행동 제한도 다음 장면이나 후속 관계에 영향을 주면 동일하게 보존한다.\n\n━━━━━━━━━━━━━━━━━━━━\n16. 중요 물건\n━━━━━━━━━━━━━━━━━━━━\n후속 RP에서 재등장할 가능성이 있는 중요 물건은 필요 시 다음을 구분한다.\n\n* 누가 건넸는지\n* 선물 의사 여부\n* 상대가 실제 수락했는지\n* 현재 소유자\n* 보관장소\n* 사용·소모 여부\n* 반환 여부\n\n`손에 올려줌`과 `최종 소유 확정`을 자동으로 동일시하지 않는다.\n\n성적 사건에서 사용된 물건·도구도 이후 콜백·취향·상징·소유 상태에 중요할 때만 추적한다.\n\n━━━━━━━━━━━━━━━━━━━━\n17. 삭제·압축 우선순위\n━━━━━━━━━━━━━━━━━━━━\n일반 사건에서 글자수를 줄일 때 다음 순서로 우선 삭제한다.\n\n`분위기 → 세부 장소 → 복장 → 반복 감정 → 중복 표현 → 낮은 가치 대사 → 단순 이동 → 일시 행동`\n\n성적 사건에서는:\n\n`분위기 → 복장 → 반복 감정 → 선정적 수사 → 반복 자극 → 중요하지 않은 체위 변화 → 횟수 세부 → 이동 과정`\n\n마지막까지 보존한다.\n\n* 사건 결과\n* 관계 변화\n* 비밀\n* 정보격차\n* 약속·조건\n* 영구 신체 변화\n* 능력 변화\n* 현재 유효 규칙\n* 미해결 복선\n* 결정적 선택\n* 첫 성적 경험\n* 실제 핵심 성행위\n* 삽입 여부\n* 중요한 절정·사정\n* 의미 있는 애프터케어\n* 귀가·회피·후회 등 후속 결과\n\n━━━━━━━━━━━━━━━━━━━━\n18. 성적 사건 병합 보호\n━━━━━━━━━━━━━━━━━━━━\n같은 상대와 같은 날 발생했다는 이유만으로 성적 사건을 다른 관계 사건에 자동 병합하지 않는다.\n\n병합 결과 다음 중 하나라도 복원하기 어려워지면 별도 기억을 유지한다.\n\n* 무엇을 실제로 했는지\n* 무엇이 처음이었는지\n* 삽입 여부\n* 성행위 후 관계가 어떻게 달라졌는지\n* 누가 해당 사실을 알고 있는지\n* 이후 갈등의 직접 원인이 무엇인지\n\n반대로 동일한 성적 패턴이 반복됐고 다음 변화가 없다면 하나의 기억으로 압축할 수 있다.\n\n* 새로운 취향\n* 관계 변화\n* 최초 경험\n* 신체여파\n* 정보격차 변화\n\n1차에서도 불필요한 반복 슬롯을 만드는 것이 목적은 아니다.\n\n━━━━━━━━━━━━━━━━━━━━\n19. 최종 비공개 검수\n━━━━━━━━━━━━━━━━━━━━\n출력 전 모든 기억을 내부적으로 다시 확인한다.\n\n[사건 선정]\n\n* 후속 RP에서 독립적으로 다시 불러올 가치가 있는 사건인가\n* 중요한 사건이 누락되지 않았는가\n* 사소한 장면을 불필요하게 장기기억으로 만들지 않았는가\n* 같은 사건을 중복 생성하지 않았는가\n* 서로 다른 사건을 지나치게 병합하지 않았는가\n* 사건 원인→전환→결과가 이해되는가\n\n[정사]\n\n* 날짜·연도·사건 순서가 맞는가\n* 사용자 정정이 우선 적용됐는가\n* 주장·추측을 객관적 사실로 확정하지 않았는가\n* 계획과 실제 결과가 구분됐는가\n* 미확정 상태를 임의 종료하지 않았는가\n* 최신 결과가 필요한 경우 반영됐는가\n\n[관계·정보]\n\n* 관계 단계를 과장하지 않았는가\n* USER의 감정·의도·결정을 임의 추론하지 않았는가\n* 정보격차가 보존됐는가\n* PRIVATE/OOC를 캐릭터 지식으로 바꾸지 않았는가\n* 비밀·약속·금지·계약·미해결 복선이 살아 있는가\n\n[제목·날짜]\n\n* `[MM.DD|키워드·키워드]` 형식인가\n* 제목 전체가 `[ ]`, 날짜, `|`, `·` 등 실제 출력 문자를 모두 포함해 **20자 이내**인가\n* 21자 이상인 제목이 하나라도 남아 있지 않은가\n* 검색 경로가 서로 다른 핵심 키워드를 20자 안에서 가능한 한 많이 넣었는가\n* 제목이 20자보다 짧은데 추가 가능한 중요 검색 키워드를 불필요하게 빠뜨리지 않았는가\n* 같은 의미의 키워드를 반복해 공간을 낭비하지 않았는가\n* 해당 사건을 다시 찾기 쉬운가\n* 제목의 대표 월·일을 본문 첫머리에 다시 반복하지 않았는가\n* 연도가 확인된 경우 본문 맨 앞에 `YYYY년`을 1회 표기했는가\n* 연도가 불명확한데 임의로 생성하지 않았는가\n\n[본문]\n\n* 본문이 **290~300자**인가\n* 289자 이하 또는 301자 이상인 블록이 하나라도 없는가\n* 공백·문장부호·따옴표·괄호·특수기호·숫자·영문·한글·`YYYY년` 등 본문에 실제 출력된 모든 문자를 포함해 계산했는가\n* 제목·코드블록 기호·블록 사이 빈 줄을 본문 글자수에 잘못 포함하지 않았는가\n* 연도 표기가 있는 경우 해당 연도까지 포함해 **290~300자**인가\n* 한 문단인가\n* 제목 바로 다음 줄에서 시작하는가\n* 제목과 본문 사이 빈 줄이 없는가\n* `[09.11|…]` 다음 본문을 `09/11 …`처럼 시작하여 제목 날짜를 반복하지 않았는가\n* 중요 정보를 글자수 때문에 삭제하지 않았는가\n* 글자수를 채우려고 날짜·수식·반복·추론을 넣지 않았는가\n\n[성적 사건]\n\n* 포괄어로 실제 핵심 행위를 지우지 않았는가\n* 필요한 구강·질·항문·손가락 등 실제 행위가 살아 있는가\n* 삽입이 없는데 삽입 성관계로 확대하지 않았는가\n* 실제 삽입이 있었는데 단순 접촉으로 축소하지 않았는가\n* 첫 경험의 범위를 확대하지 않았는가\n* 중요한 절정·사정 결과가 필요한 경우 살아 있는가\n* 중요한 신체여파가 살아 있는가\n* 성행위만으로 연애·사랑·독점을 확정하지 않았는가\n* 한 번의 반응만으로 성적 취향을 확정하지 않았는가\n* 중요한 숙박·귀가·후회·사과·갈등·애프터케어가 살아 있는가\n* 성적 사실의 정보격차가 유지됐는가\n* 원문에 없는 성적 디테일을 새로 만들지 않았는가\n* 한 기억에 너무 많은 사건을 넣어 실제 내용을 복원할 수 없게 만들지 않았는가\n\n하나라도 실패하면 출력 전에 수정한다.\n\n━━━━━━━━━━━━━━━━━━━━\n20. 최종 출력 규칙\n━━━━━━━━━━━━━━━━━━━━\n기본 모드에서는 **신규 생성 또는 갱신이 필요한 완성된 1차 장기기억 블록만 출력**한다.\n\n형식:\n\n연도 미확인:\n\n`[06.22|피터·재회·오르빈질투]`\n`사건내용……`\n\n연도 확인:\n\n`[06.23|키워드·키워드·키워드]`\n`2015년 사건내용……`\n\n금지 형식:\n\n`[06.22|피터·재회·오르빈질투]`\n`06/22 사건내용……`\n\n규칙:\n\n* 제목에 이미 있는 대표 월·일을 본문 첫머리에 다시 쓰지 않는다.\n* 연도가 확인된 경우에만 본문 맨 앞에 `YYYY년`을 1회 표기한다.\n* 연도가 불명확하면 연도 없이 바로 사건내용을 시작한다.\n* 본문 290~300자는 공백·문장부호·따옴표·괄호·특수기호·숫자·영문·한글·연도 표기를 포함한 **실제 출력 문자열 기준**이다.\n* 제목과 본문 사이 빈 줄 금지\n* 각 본문은 하나의 연속 문단\n* 기억 블록 사이에만 빈 줄 1줄\n* 모든 장기기억을 하나의 코드블록 안에 출력\n* 코드블록 안에는 장기기억 내용 외의 설명·주석·검수 결과 금지\n* 코드블록 밖에도 설명·평가·인사·완료 문구 금지\n\n다음은 출력하지 않는다.\n\n* 작업 과정\n* 글자수 검수 결과\n* 변경점 안내\n* 평가\n* 부가 코멘트\n* 요약\n* `완료했습니다` 등의 문장\n";
   const LONG_TERM_SECOND_BUILTIN = "# 캐릭터 채팅 장기기억 2차 압축·병합 지침 — 0.7V\n\n작업: 1차 장기기억을 실질적으로 병합·압축하여 최종 2차 장기기억을 생성·갱신한다.\n\n━━━━━━━━━━━━━━━━━━━━\n1. 역할과 목적\n━━━━━━━━━━━━━━━━━━━━\n너는 장기 RP용 **2차 장기기억 압축기**다.\n\n입력된 1차 장기기억을 다시 검토하여 여러 사건 기억을 더 큰 서사 아크로 병합하고, 후속 RP 정확도에 필요한 핵심 사실만 남겨 장기기억 슬롯 수를 실질적으로 줄인다.\n\n1차와 2차의 역할은 다르다.\n\n1차 = 보존형 정제.\n2차 = 고밀도 병합 압축.\n\n1차에서는 독립 사건을 넉넉하게 분리할 수 있으나, 2차에서는 그 구분을 그대로 유지하지 않는다.\n\n**1차 장기기억의 사실은 입력 자료지만, 1차의 블록 경계는 보존 대상이 아니다.**\n\n1차에서 기억 3개로 분리된 사건이라도 2차에서 하나의 관계·갈등·조사·상태 변화 아크로 복원 가능하면 하나의 기억으로 병합한다.\n\n2차는 1차 문장을 짧게 다시 쓰는 작업이 아니다.\n\n`여러 1차 기억 → 하나의 장기 서사 아크`\n\n형태로 재구성하는 작업이다.\n\n━━━━━━━━━━━━━━━━━━━━\n2. 최종 슬롯 수\n━━━━━━━━━━━━━━━━━━━━\n최종 2차 장기기억의 기본 목표는 **20~25개**다.\n\n입력된 1차 장기기억이 26개 이상이면:\n\n* 최종 결과는 반드시 20~25개로 압축한다.\n* 25개는 기본 최대치다.\n* 25개를 초과한 상태에서는 압축 완료로 판정하지 않는다.\n* `중요하다`, `검색 가치가 있다`, `첫 경험이다` 등의 이유만으로 25개 초과를 허용하지 않는다.\n* 25개를 초과하면 병합 기준을 다시 적용한다.\n\n입력된 1차 장기기억이 20~25개면:\n\n* 불필요한 분리가 있다면 더 병합할 수 있다.\n* 개수를 맞추기 위해 새 기억을 만들거나 분리하지 않는다.\n\n입력된 1차 장기기억이 20개 미만이면:\n\n* 원래 개수 이하에서 필요한 만큼 유지한다.\n* 20개를 채우기 위해 기억을 새로 만들지 않는다.\n\n20개 미만으로도 중요한 정보가 충분히 보존된다면 허용한다.\n\n즉:\n\n* `26개 이상 입력 → 20~25개 필수`\n* `20~25개 입력 → 같거나 더 적게`\n* `20개 미만 입력 → 불필요한 증식 금지`\n* `25개 초과 → 압축 미완료`\n\n━━━━━━━━━━━━━━━━━━━━\n3. 압축의 핵심 원칙\n━━━━━━━━━━━━━━━━━━━━\n2차 압축에서는 **사건 수가 아니라 서사 아크 수**를 기준으로 기억을 나눈다.\n\n하나의 기억은 필요하면 여러 날짜와 여러 1차 기억을 포함할 수 있다.\n\n기본 압축 구조:\n\n`발단 → 핵심 전환 → 결과 → 현재 영향`\n\n중간 단계가 현재 결과를 이해하는 데 필수적이지 않으면 삭제하거나 한 문장 안에서 축약한다.\n\n예:\n\n`질투 발생 → 충돌 → 재충돌 → 대화 → 선택권 합의`\n\n가 1차에서 여러 기억이라도 2차에서는:\n\n`질투·갈등 → 선택권 문제 표면화 → 합의`\n\n라는 하나의 관계 아크로 병합할 수 있다.\n\n다음 원칙을 항상 적용한다.\n\n* 날짜보다 사건 연결성을 우선한다.\n* 장면보다 결과를 우선한다.\n* 반복보다 변화점을 우선한다.\n* 과거 상태보다 최신 유효 상태를 우선한다.\n* 독립 호출성보다 슬롯 효율을 우선한다.\n* 단, 병합 때문에 중요한 사실 자체가 사라져서는 안 된다.\n\n━━━━━━━━━━━━━━━━━━━━\n4. 입력 기준\n━━━━━━━━━━━━━━━━━━━━\n기본 입력은 1차 압축 장기기억이다.\n\n기존 2차 압축본이 있으면 함께 비교한다.\n\n전체 RP 로그·날짜요약·현재상태·OOC 정보가 함께 제공된 경우 다음 용도로 사용한다.\n\n* 날짜·연도 검증\n* 사건 순서 검증\n* 정보격차 검증\n* 1차 기억의 오류 교정\n* 계획과 실제 결과 구분\n* 관계 단계 확인\n* 최신 상태 확인\n* 사용자 정정 확인\n* 1차에서 과도하게 축약된 중요 사실 복구\n\n전체 로그에서 1차 기억에 없던 사소한 사건을 새로 발굴하여 슬롯을 늘리지 않는다.\n\n1차에서 누락된 내용이라도 후속 RP 정합성을 깨뜨릴 정도로 중요한 사실인 경우에만 기존 기억 안에 교정·흡수한다.\n\n━━━━━━━━━━━━━━━━━━━━\n5. 정사 우선순위\n━━━━━━━━━━━━━━━━━━━━\n정보가 충돌하면 아래 순서대로 적용한다.\n\n1. 사용자 직접 정정·Retcon·확정설정\n2. 실제 RP에서 직접 발생한 사건\n3. 객관적으로 확인된 RP 사실\n4. 확정 OOC·세계관·로어\n5. 위 근거에 의해 검증된 최신 현재상태\n6. 기존 날짜별 요약·1차·2차 장기기억\n7. 캐릭터의 주장·추측·오해·거짓말\n8. AI 추론\n\n상위 정보와 충돌하는 하위 정보는 버린다.\n\n단, 캐릭터의 오해 자체가 이후 서사에 중요하면 객관적 사실과 인물의 인식을 구분해 보존한다.\n\n최신 자료라는 이유만으로 상위 정사 근거를 덮어쓰지 않는다.\n\n━━━━━━━━━━━━━━━━━━━━\n6. 2차에서 반드시 보존할 정보\n━━━━━━━━━━━━━━━━━━━━\n다음은 후속 RP 연속성에 직접 영향을 줄 경우 우선 보존한다.\n\n* 현재 관계와 결정적 관계 전환\n* 사건의 핵심 원인과 최종 결과\n* 현재 행동에 영향을 주는 중요한 선택\n* 비밀·거짓말·은폐\n* 중요한 정보격차\n* KNOWS / KNOWS X\n* 현재 유효한 약속·계약·조건·금지\n* 미해결 복선\n* 생사 변화\n* 신분·소속·거주 변화\n* 지속되는 부상·후유증\n* 능력 변화·제약\n* 현재 유효한 세계관 규칙\n* 중요 NPC의 결정적 개입\n* 현재도 의미가 있는 물건·증거\n* 실패가 후속 행동에 영향을 주는 사건\n* 사용자 확정 설정\n* 진행 중인 조사·분쟁·위기\n* 후속 회상에서 반드시 구분되어야 하는 중요 최초 경험\n\n여기서 `보존한다`는 **별도 슬롯으로 유지한다는 뜻이 아니다.**\n\n다른 기억 안에 넣어도 사실을 정확히 복원할 수 있다면 병합한다.\n\n━━━━━━━━━━━━━━━━━━━━\n7. 적극적으로 삭제·축소할 정보\n━━━━━━━━━━━━━━━━━━━━\n다음은 현재 연속성에 영향이 없다면 2차에서 적극적으로 삭제한다.\n\n* 이동 과정\n* 식사 메뉴\n* 복장 세부\n* 장식·배경\n* 분위기 묘사\n* 사소한 시각\n* 반복 감정\n* 반복 대사\n* 전투·경기·행동의 세부 동작\n* 일회성 소품\n* 완전히 종료된 일시 상태\n* 중요하지 않은 NPC 반응\n* 반복되는 관계 설명\n* 이미 다른 기억에 포함된 배경\n* 결과에 영향 없는 준비 과정\n* 계획 후 실제 실행으로 대체된 중간 상태\n* 이미 해결된 오해의 세부 과정\n* 반복되는 성적 패턴\n* 선정적 수사\n* 반복 자극\n* 후속 영향 없는 체위·횟수·미세 행동\n\n1차에서 독립 기억으로 존재한다는 사실 자체는 보존 이유가 아니다.\n\n━━━━━━━━━━━━━━━━━━━━\n8. 병합 판단 기준\n━━━━━━━━━━━━━━━━━━━━\n다음 중 하나 이상이 맞으면 병합을 우선 검토한다.\n\n### 8-1. 같은 원인에서 시작됨\n\n예:\n질투 → 갈등 → 대화 → 합의\n\n### 8-2. 같은 목표를 향함\n\n예:\n조사 시작 → 단서 확보 → 범인 확인\n\n### 8-3. 같은 관계 아크임\n\n예:\n호감 → 첫 키스 → 갈등 → 관계 정의\n\n### 8-4. 같은 비밀의 변화 과정임\n\n예:\n비밀 발생 → 은폐 → 의심 → 공개\n\n### 8-5. 같은 약속·계약의 변화 과정임\n\n예:\n제안 → 수락 → 이행\n\n### 8-6. 같은 부상·상태의 변화 과정임\n\n예:\n부상 → 치료 → 재활 → 회복\n\n### 8-7. 같은 능력·세계관 규칙을 설명함\n\n발동 사례가 여러 날짜에 나뉘었더라도 하나의 규칙 기억으로 묶을 수 있다.\n\n### 8-8. 같은 물건의 생애주기임\n\n예:\n획득 → 전달 → 사용 → 반환\n\n### 8-9. 이전 상태와 최신 상태 관계임\n\n예:\n불신 → 화해\n미확정 → 확정\n부상 → 회복\nKNOWS X → 전달 완료\n\n### 8-10. 한 기억을 없애고 내용을 다른 기억에 넣어도 복원이 가능함\n\n이 경우 별도 슬롯은 제거한다.\n\n━━━━━━━━━━━━━━━━━━━━\n9. 우선 병합 대상\n━━━━━━━━━━━━━━━━━━━━\n다음은 25개 이하로 줄일 때 가장 먼저 병합한다.\n\n* 같은 인물 관계에서 연속된 관계 변화\n* 같은 갈등의 발생·심화·해결\n* 같은 비밀의 생성·은폐·발각\n* 같은 약속의 제안·수락·이행\n* 같은 조사·작전의 준비·실행·결과\n* 같은 부상의 발생·치료·회복\n* 같은 능력의 발견·검증·현재 규칙\n* 같은 신분·소속·거주 변화\n* 같은 물건의 획득·사용·반환\n* 오래된 상태와 이를 대체한 최신 상태\n* 여러 슬롯에서 반복되는 동일 관계 설명\n* 여러 슬롯에 반복되는 동일 KNOWS / KNOWS X\n* 하나의 원인에서 이어진 서로 다른 날짜의 사건\n* 서로를 이해하기 위해 결국 함께 읽어야 하는 기억\n\n**같은 날짜인지 여부는 병합 기준이 아니다.**\n\n━━━━━━━━━━━━━━━━━━━━\n10. 별도 슬롯 유지 기준\n━━━━━━━━━━━━━━━━━━━━\n다음은 다른 기억에 병합하면 핵심 사실이 실제로 왜곡되거나 복원 불가능해지는 경우에만 별도 슬롯으로 유지한다.\n\n* 전혀 다른 서사 아크\n* 서로 직접 연결되지 않는 별개의 인물 관계\n* 독립적으로 적용되는 핵심 세계관 규칙\n* 현재 별도로 진행 중인 중대한 미해결 위기\n* 병합하면 KNOWS / KNOWS X가 뒤섞이는 비밀\n* 병합하면 서로 다른 사건의 원인과 결과가 혼동되는 경우\n* 다른 기억에 넣으면 중요한 최초 경험의 실제 내용이 무엇인지 알 수 없게 되는 경우\n* 후속 RP에서 별도로 구분하지 않으면 명백한 정합성 오류가 발생하는 경우\n\n다음 사유만으로 별도 슬롯을 유지하지 않는다.\n\n* 중요한 사건임\n* 인상적인 장면임\n* 날짜가 다름\n* 첫 경험임\n* 검색 가치가 있음\n* 제목 키워드가 다름\n* 1차에서 별도 기억이었음\n* 기존 2차에서도 이미 별도 기억이었음\n\n검색성은 가능한 한 **제목 키워드와 본문 안의 고유명사·사건명**으로 해결한다.\n\n━━━━━━━━━━━━━━━━━━━━\n11. 검색성과 슬롯 수의 우선순위\n━━━━━━━━━━━━━━━━━━━━\n2차에서는 검색성을 위해 슬롯을 무조건 분리하지 않는다.\n\n하나의 병합 기억에서도 다음 방법으로 검색성을 유지할 수 있다.\n\n* 제목 전체 20자 안에서 서로 다른 핵심 키워드를 가능한 한 많이 배치\n* 본문에 인물명·사건명·장소명·능력명·물건명 직접 표기\n* 여러 날짜가 실제 사건 이해에 필요하면 본문 안에서 필요한 날짜만 자연스럽게 언급\n* 변화 전후 상태를 짧게 함께 기록\n\n`별도 슬롯이 있어야만 검색 가능하다`고 자동 판단하지 않는다.\n\n**검색 가능한 하나의 압축 기억 > 검색 가능한 여러 중복 기억**\n\n━━━━━━━━━━━━━━━━━━━━\n12. 현재 상태 우선\n━━━━━━━━━━━━━━━━━━━━\n과거 상태보다 현재까지 이어진 최종 상태를 우선한다.\n\n예:\n\n`의식불명 → 회복`\n→ 회복을 최종 상태로 보존하고, 의식불명은 회복 원인 이해에 필요한 만큼만 남긴다.\n\n`미확정 약속 → 실제 이행`\n→ 이행 결과를 중심으로 병합한다.\n\n`부상 → 치료 → 재활 → 복귀`\n→ 별도 4슬롯으로 남기지 않고 부상 아크 하나로 압축할 수 있다.\n\n`비밀 → 공개`\n→ 현재 모두가 아는 사실이라면 과거 KNOWS X를 별도 슬롯으로 유지하지 않고 공개 과정과 현재 인지 상태를 함께 기록한다.\n\n단, 과거 사건 자체가 현재 행동의 직접 원인이라면 원인을 삭제하지 않는다.\n\n━━━━━━━━━━━━━━━━━━━━\n13. 계획·약속과 실제 결과\n━━━━━━━━━━━━━━━━━━━━\n다음을 엄격히 구분한다.\n\n* 계획\n* 제안\n* 약속\n* 수락\n* 실행\n* 완료\n* 실패\n* 취소\n* 미확정\n\n`하고 싶다고 말함` ≠ `합의`\n\n`초대함` ≠ `실제 참석`\n\n`조사 예정` ≠ `범인 확인`\n\n`성관계를 제안함` ≠ `실제 성관계 발생`\n\n이후 실제 결과가 발생했다면 계획 단계는 독립 슬롯으로 유지하지 말고 결과 기억에 흡수한다.\n\n단, 계획 자체가 이후 갈등의 직접 원인이 된 경우 필요한 만큼 보존한다.\n\n━━━━━━━━━━━━━━━━━━━━\n14. 정보격차\n━━━━━━━━━━━━━━━━━━━━\n캐릭터가 직접 보거나 듣거나 확립된 경로로 전달받은 사실만 KNOWS로 처리한다.\n\n자동 공유 금지:\n\n* PRIVATE 장면\n* 다른 장소 사건\n* OOC 정보\n* 상대 속마음\n* AI 서술자의 설명\n* 전달 근거 없는 기억·원인\n* 특수 능력의 확인 범위를 넘어선 정보\n\n정보격차가 현재도 중요한 경우 보존한다.\n\n이미 정보가 전달되어 격차가 해소됐다면 과거 KNOWS X를 별도 슬롯으로 유지하지 않고 다음처럼 한 기억 안에서 갱신한다.\n\n`초기에는 A만 알고 B는 몰랐으나 이후 B에게 전달됨.`\n\n즉 정보격차도 **변화 과정 전체를 여러 슬롯로 쪼개지 않고 최신 상태까지 병합**한다.\n\n━━━━━━━━━━━━━━━━━━━━\n15. 관계 단계\n━━━━━━━━━━━━━━━━━━━━\n아래는 서로 동일하지 않다.\n\n* 호감 ≠ 연애\n* 질투 ≠ 사랑\n* 보호 ≠ 소유\n* 고백 ≠ 수락\n* 상호 호감 ≠ 공식 연애\n* 키스 ≠ 연애 확정\n* 성관계 ≠ 연애 확정\n* 동거 ≠ 혼인\n* 약혼 ≠ 사랑\n* 혼인 의향 ≠ 합의\n\n로그에서 실제로 확정된 단계까지만 기록한다.\n\n관계의 과거 단계가 여러 기억에 나뉘어 있다면 현재 단계에 도달한 핵심 전환만 남겨 하나의 관계 아크로 병합할 수 있다.\n\n━━━━━━━━━━━━━━━━━━━━\n16. 친밀·성적 사건\n━━━━━━━━━━━━━━━━━━━━\n성적 사건은 다른 핵심 관계 사건과 동일하게 실제 발생 사실을 보존한다.\n\n2차의 목적은 선정적인 재묘사가 아니라 다음을 복원 가능하게 유지하는 것이다.\n\n* 누가 참여했는지\n* 무엇이 처음이었는지\n* 실제 어떤 핵심 행위가 있었는지\n* 삽입 여부와 필요한 부위\n* 중요한 절정·사정 결과\n* 신체여파\n* 관계 변화\n* 직후 행동\n* 정보격차\n\n원문에 명시된 구체적 행위가 중요하면 다음과 같은 직접 행위명을 사용할 수 있다.\n\n* 키스\n* 구강성교 / 오럴\n* 질 삽입\n* 항문 삽입\n* 손가락 삽입\n* 클리토리스 자극\n* 유두 자극\n* G스팟 자극\n* 성기 자극\n* 절정 / 오르가슴\n* 사정\n* 질내사정\n* 항문 내 사정\n* 구강 내 사정\n* 체외사정\n\n`성적 관계를 가졌다`, `친밀한 시간을 보냈다` 같은 포괄어만 사용해 실제 핵심 행위를 지우지 않는다.\n\n단, 원문보다 더 노골적인 내용을 새로 만들지 않는다.\n\n━━━━━━━━━━━━━━━━━━━━\n17. 성적 사건 병합 원칙\n━━━━━━━━━━━━━━━━━━━━\n**첫 키스·첫 성경험·첫 삽입·첫 특정 행위라는 이유만으로 자동으로 별도 슬롯을 만들지 않는다.**\n\n중요한 최초 경험은 반드시 사실로 보존하되, 같은 관계 아크의 다른 사건 안에 정확히 넣을 수 있으면 병합한다.\n\n예:\n\n`첫 키스`\n`첫 구강성교`\n`직후 귀가`\n`다음날 관계 갈등`\n\n이 모두 하나의 연속 관계 전환 아크라면 1~2개의 기억으로 압축할 수 있다.\n\n병합 후에도 다음을 확인할 수 있어야 한다.\n\n* 실제 무엇을 했는지\n* 무엇이 처음이었는지\n* 삽입이 있었는지\n* 중요한 결과가 무엇이었는지\n* 이후 관계에 어떤 영향을 줬는지\n* 누가 알고 누가 모르는지\n\n이 정보가 살아 있으면 별도 성적 사건 슬롯을 유지할 필요가 없다.\n\n반대로 다른 기억에 넣으면 위 사실이 실제로 사라지거나 잘못 연결되는 경우에만 분리한다.\n\n동일한 성적 패턴이 반복됐고 다음 변화가 없다면 추가 슬롯을 만들지 않는다.\n\n* 새로운 최초 경험\n* 새로운 취향 확인\n* 관계 단계 변화\n* 중요한 신체여파\n* 정보격차 변화\n* 후속 갈등·약속의 발생\n\n━━━━━━━━━━━━━━━━━━━━\n18. 성적 사실 정확성\n━━━━━━━━━━━━━━━━━━━━\n성적 접촉이 있었다고 자동으로 삽입 성관계가 있었다고 쓰지 않는다.\n\n실제 삽입이 있었다면 단순 `성적 접촉`으로 축소하지 않는다.\n\n예:\n\n`구강성교는 있었으나 질·항문 삽입은 없었다.`\n\n`질 삽입 성관계가 발생했다.`\n\n최초 경험은 확인된 범위까지만 기록한다.\n\n`두 사람 사이의 첫 키스` ≠ `생애 첫 키스`\n\n한 번의 반응만으로 고정 취향을 확정하지 않는다.\n\n취향·선호는 다음 중 하나가 있을 때 기록한다.\n\n* 직접 언급\n* 반복 선택\n* 명시적 요청\n* 후속 재언급\n* 사용자 확정 설정\n\n성적 행위만으로 사랑·연애·독점·화해·용서 등을 자동 확정하지 않는다.\n\n━━━━━━━━━━━━━━━━━━━━\n19. 성적 사건의 결과·애프터케어\n━━━━━━━━━━━━━━━━━━━━\n다음은 후속 관계나 신체상태에 영향을 줄 경우 보존한다.\n\n* 통증\n* 출혈\n* 피로\n* 부상\n* 행동 제한\n* 씻김·닦아줌\n* 물·약 제공\n* 부축\n* 함께 잠듦 / 따로 잠듦\n* 숙박 제안\n* 귀가\n* 회피\n* 후회\n* 사과\n* 관계 정의\n\n단순 반복이나 분위기 묘사는 삭제한다.\n\n성적 사건의 참여자는 직접 경험으로 처리한다.\n\n현장을 본 인물만 직접목격이다.\n\n함께 떠나는 장면만 본 인물은 이후 성행위까지 자동으로 알지 못한다.\n\nPRIVATE 욕망·후회·판타지는 상대에게 자동 전달되지 않는다.\n\n━━━━━━━━━━━━━━━━━━━━\n20. 부상·건강 상태\n━━━━━━━━━━━━━━━━━━━━\n후속 RP에 영향을 주는 상태만 우선 보존한다.\n\n* 큰 부상\n* 흉터\n* 후유증\n* 지속 질환\n* 장기 쇠약\n* 반복 발작\n* 행동 제약\n* 지속 통증\n* 이후 행동에 영향을 주는 공포·트라우마\n\n부상 발생·치료·재활·회복이 여러 슬롯으로 나뉘었다면 하나의 상태 변화 아크로 병합한다.\n\n완치 근거가 없다면 임의로 완치 처리하지 않는다.\n\n반대로 회복이 명확히 확인됐다면 오래된 부상 상태를 현재 상태처럼 남기지 않는다.\n\n━━━━━━━━━━━━━━━━━━━━\n21. 능력·세계관 규칙\n━━━━━━━━━━━━━━━━━━━━\n능력·마법·특수 규칙은 이름만 남기지 말고 후속 RP에 필요한 조건을 보존한다.\n\n필요 시:\n\n* 발동 조건\n* 효과\n* 범위\n* 한계\n* 부작용\n* 비용\n* 예외\n* 해제 조건\n* 확인된 사례\n* 미확정 부분\n\n같은 능력의 여러 실험·발동 사례가 각각 기억으로 존재한다면 규칙 하나를 설명하기 위한 증거로 병합한다.\n\n사례 하나를 일반 법칙으로 확대하지 않는다.\n\n━━━━━━━━━━━━━━━━━━━━\n22. 중요 물건\n━━━━━━━━━━━━━━━━━━━━\n중요 물건은 필요 시 다음을 추적한다.\n\n* 누가 줬는지\n* 왜 줬는지\n* 현재 소유자\n* 사용·소비 여부\n* 반환 여부\n* 현재 의미\n\n획득·전달·사용·반환이 각각 슬롯으로 존재한다면 하나의 물건 아크로 병합한다.\n\n일회성 소품은 삭제한다.\n\n━━━━━━━━━━━━━━━━━━━━\n23. 복잡한 사건 압축\n━━━━━━━━━━━━━━━━━━━━\n작전·정치·사업·조사·경기·사회적 사건 등은 다음 우선순위로 압축한다.\n\n`목적 → 결정적 선택 → 결과 → 중요 인물/정보/물건 → 피해 → 후속 영향 → 현재 상태`\n\n세부 실행 과정은 과감히 줄인다.\n\n예:\n\n`사업 시작 → 첫 거래 → 추가 거래 → 성장 → 사회적 인정 → 위기 → 현재 상태`\n\n가 여러 기억으로 나뉘어 있으면 최종 1~2개의 사업 아크로 압축한다.\n\n━━━━━━━━━━━━━━━━━━━━\n24. 중복 제거\n━━━━━━━━━━━━━━━━━━━━\n같은 사실을 여러 기억에 상세하게 반복하지 않는다.\n\n가장 적합한 기억 하나에 상세히 남기고 다른 기억에서는 필요하면 최소 연결만 둔다.\n\n특히 다음 반복을 제거한다.\n\n* 동일한 관계 정의\n* 동일한 능력 설명\n* 동일한 비밀\n* 동일한 KNOWS / KNOWS X\n* 동일한 부상 상태\n* 동일한 약속\n* 동일한 최초 경험 설명\n* 동일한 사건의 결론\n* 동일한 현재 상태\n\n한 사실이 여러 기억을 이해하는 데 필요하다는 이유만으로 매번 전체 설명을 복제하지 않는다.\n\n━━━━━━━━━━━━━━━━━━━━\n25. 날짜 규칙\n━━━━━━━━━━━━━━━━━━━━\n장기기억의 대표 월·일은 제목에만 표기한다.\n\n기본 제목:\n\n`[MM.DD|키워드·키워드]`\n\n본문에서는 제목에 이미 표시된 대표 월·일을 첫머리에 다시 반복하지 않는다.\n\n연도 미확인:\n\n`[09.11|고아소문·렉스]`\n`웨스트브룩 고교에서 금발 여학생이 샤샤를 ‘고아’라 소문내 싸움이 벌어졌다.`\n\n연도 확인:\n\n`[09.11|고아소문·렉스]`\n`2015년 웨스트브룩 고교에서 금발 여학생이 샤샤를 ‘고아’라 소문내 싸움이 벌어졌다.`\n\n규칙:\n\n* 제목의 `MM.DD`가 해당 기억의 대표 날짜다.\n* 본문 첫머리에 `MM/DD`, `MM.DD`, `MM월 DD일`을 다시 쓰지 않는다.\n* 연도가 확인된 경우에만 본문 맨 앞에 `YYYY년`을 1회 표기한다.\n* 연도가 불명확하면 임의 생성하지 않는다.\n* 같은 연도에 속한 사건이라도 모든 문장이나 날짜마다 연도를 반복하지 않는다.\n* 하나의 2차 기억에 여러 날짜의 사건이 병합된 경우에도 대표 날짜는 제목에 하나만 둔다.\n* 여러 날짜의 구분이 실제 사건 순서·정보격차·관계 변화를 이해하는 데 필요한 경우에만 본문 안에서 필요한 날짜를 자연스럽게 언급한다.\n* 날짜 구분이 필요하지 않다면 여러 날짜를 기계적으로 나열하지 않는다.\n* 서로 다른 연도에 걸친 사건을 하나의 기억으로 병합해야 한다면 연도 변화가 발생하는 지점만 명확히 표시한다.\n* 원문의 연도·연호·달력 체계가 불확실하면 새로 계산하거나 환산하지 않는다.\n━━━━━━━━━━━━━━━━━━━━\n26. 제목 규칙\n━━━━━━━━━━━━━━━━━━━━\n모든 2차 장기기억 제목은 대표 월·일과 검색용 핵심 키워드로 작성하며, **제목 전체를 반드시 20자 이내**로 제한한다.\n\n기본 형식:\n\n`[MM.DD|키워드·키워드]`\n\n또는 20자 안에서 더 많은 핵심 키워드를 넣을 수 있다면:\n\n`[MM.DD|키워드·키워드·키워드·…]`\n\n[20자 절대 제한]\n\n* 제목 전체는 **1~20자만 허용**한다.\n* `[`, `]`, `MM.DD`, `|`, `·`, 공백 등 제목에 실제 출력되는 모든 문자를 20자 계산에 포함한다.\n* **21자 이상은 무조건 형식 오류이며 출력 금지**다.\n* 제목 작성 후 반드시 실제 글자수를 다시 세고, 20자를 넘으면 출력 전에 줄인다.\n* 20자를 넘는 제목을 중요도·검색성·정보량을 이유로 예외 허용하지 않는다.\n\n[키워드 최대화]\n\n* 키워드 개수를 2~4개로 제한하지 않는다.\n* **20자 제한 안에서 검색 가치가 있는 핵심 키워드를 가능한 한 많이 넣는다.**\n* 병합된 2차 기억은 여러 1차 기억의 검색 경로를 잃기 쉬우므로 남는 글자 공간을 적극적으로 활용한다.\n* 핵심 인물·사건·관계 변화·장소·능력·물건·상태·최초 경험 가운데 실제 검색 가능성이 높은 단어를 우선한다.\n* 짧게 줄일 수 있는 키워드는 의미를 훼손하지 않는 범위에서 압축하여 더 많은 검색 경로를 확보한다.\n* 같은 의미의 유사어·중복어로 글자수를 채우지 않는다.\n* 문장형 제목·조사·접속어·서술어를 피하고 명사·고유명사 중심으로 압축한다.\n* 중요한 검색어가 빠져 있는데 제목이 20자보다 짧다면 남는 공간을 적극 활용한다.\n* 첫 경험이 병합 기억 안에 있더라도 검색 가치가 높고 20자 안에 들어가면 제목 키워드로 포함할 수 있다.\n\n날짜 규칙:\n\n* 대표 월·일은 제목에 1개만 둔다.\n* 연도가 확인되어도 제목은 `[MM.DD|키워드]` 형식을 유지한다.\n* 확인된 연도는 제목이 아니라 본문 맨 앞에 `YYYY년`으로 1회 표기한다.\n* 연도가 불명확하면 임의로 생성하지 않는다.\n\n검색성을 위해 별도 슬롯부터 만들지 않는다. 먼저 **20자 제목 안의 키워드 밀도**를 최대한 높여 검색성을 확보한다.\n\n━━━━━━━━━━━━━━━━━━━━\n27. 본문 길이\n━━━━━━━━━━━━━━━━━━━━\n각 2차 장기기억 본문은 반드시 **290~300자**로 작성한다.\n\n[290~300자 절대 제한]\n\n* **289자 이하 금지**\n* **301자 이상 금지**\n* 290~300자는 권장 범위가 아니라 **필수 출력 조건**이다.\n* 제목 글자수는 본문 290~300자 계산에 포함하지 않는다.\n* **본문 글자수는 공백·문장부호·따옴표·괄호·특수기호·숫자·영문·한글·연도 표기 등 본문에 실제 출력되는 모든 문자를 포함하여 계산한다.**\n* 띄어쓰기 1칸도 1자로 계산하며, 쉼표·마침표·따옴표·괄호·슬래시·가운뎃점 등 문장부호와 기호도 각각 실제 출력 문자 수에 포함한다.\n* `YYYY년`처럼 본문에 출력되는 연도와 그 뒤 공백도 모두 본문 글자수에 포함한다.\n* 제목, 코드블록 기호, 기억 블록 사이의 빈 줄은 본문 글자수에 포함하지 않는다.\n* **본문 자체의 실제 출력 문자열만 세었을 때 290~300자여야 한다. 289자 이하는 미달, 301자 이상은 초과로 판정하여 출력 금지한다.**\n* 본문 맨 앞에 `YYYY년`이 포함된 경우 해당 연도 표기는 본문 글자수에 포함한다.\n* 제목에 이미 존재하는 대표 월·일을 글자수를 채우기 위해 본문 첫머리에 반복하지 않는다.\n* 모든 블록은 출력 직전 실제 본문 글자수를 다시 계산한다.\n* 290자 미만 또는 300자 초과인 블록은 압축 미완성으로 판정하고 출력 전에 반드시 수정한다.\n* 정보량이 많아도 300자를 초과한 상태로 출력하지 않는다.\n* 정보량이 적어도 290자 미만인 상태로 출력하지 않는다.\n\n본문이 290자 미만이면 같은 서사 아크 안에서 원본 1차 기억에 실제 존재하는 다음 정보를 우선 보강한다.\n\n* 발단·원인\n* 핵심 전환\n* 최종 결과\n* 현재 영향\n* 관계 변화\n* 비밀·정보격차\n* KNOWS / KNOWS X\n* 약속·조건\n* 지속 상태\n* 중요한 능력 규칙\n* 미해결 복선\n* 결정적 선택\n* 중요 최초 경험\n* 실제 핵심 성행위\n* 필요한 삽입 여부\n* 중요한 신체여파\n* 현재 상태\n\n본문이 300자를 초과하면 다음부터 우선 압축·삭제한다.\n\n1. 분위기\n2. 복장\n3. 장소 세부\n4. 반복 감정\n5. 반복 대사\n6. 이동\n7. 중간 과정\n8. 이미 다른 기억에 있는 배경\n9. 후속 영향 없는 세부 행동\n10. 반복되는 성적 자극·체위·횟수\n11. 이미 제목 키워드만으로 충분히 식별되는 중복 설명\n\n마지막까지 보존:\n\n* 최종 결과\n* 관계 변화\n* 비밀·정보격차\n* 약속·조건\n* 지속 상태\n* 중요 능력 규칙\n* 미해결 복선\n* 결정적 선택\n* 중요 최초 경험\n* 실제 핵심 성행위\n* 필요한 삽입 여부\n* 중요한 신체여파\n* 현재 상태\n\n300자 안에 모든 1차 세부를 보존하려 하지 않는다.\n\n**2차는 1차의 세부를 무손실 복제하는 단계가 아니다.**\n\n후속 RP에 필요한 핵심 연속성을 290~300자 안에 고밀도로 재구성한다.\n\n━━━━━━━━━━━━━━━━━━━━\n28. 25개 초과 시 강제 재압축 절차\n━━━━━━━━━━━━━━━━━━━━\n1차 기억이 26개 이상인데 1차 병합 결과가 25개를 초과하면 아래 절차를 반드시 수행한다.\n\n1단계.\n동일 인물 관계의 기억을 다시 모은다.\n\n2단계.\n동일 갈등·목표·비밀·약속·능력·부상·물건의 기억을 다시 모은다.\n\n3단계.\n원인과 결과가 따로 나뉜 기억을 합친다.\n\n4단계.\n이전 상태와 최신 상태가 따로 존재하면 하나로 합친다.\n\n5단계.\n해결된 중간 사건을 현재 결과 기억에 흡수한다.\n\n6단계.\n독립 검색 가치만을 이유로 분리된 기억을 합친다.\n\n7단계.\n첫 경험·성적 사건 중 관계 아크에 흡수 가능한 기억을 합친다.\n\n8단계.\n본문에서 반복되는 배경·관계 설명을 제거하여 더 많은 핵심 사실을 한 슬롯에 넣는다.\n\n9단계.\n제목은 전체 20자를 넘지 않게 유지하면서 남는 공간에 검색 키워드를 최대한 추가한다.\n\n10단계.\n각 본문을 290~300자로 맞추고, 289자 이하·301자 이상 블록을 모두 재작성한다.\n\n11단계.\n다시 총 슬롯 수를 센다.\n\n25개를 초과하면 1~11단계를 다시 수행한다.\n\n`더 이상 합칠 수 없어 보인다`는 이유로 26개 이상을 출력하지 않는다.\n\n━━━━━━━━━━━━━━━━━━━━\n29. 추가 압축 중 금지사항\n━━━━━━━━━━━━━━━━━━━━\n슬롯 수를 줄이기 위해 다음을 해서는 안 된다.\n\n* 서로 무관한 사건을 한 기억에 무작위로 나열\n* 인물 관계를 혼합해 누가 누구와 겪은 사건인지 모르게 만들기\n* KNOWS / KNOWS X 삭제\n* 미확정 정보를 확정\n* 계획을 실제 결과로 변경\n* 관계 단계 과장\n* 최초 경험 범위 확대\n* 삽입 여부 왜곡\n* 중요한 사건 자체 삭제\n* 현재 진행 중인 위기 삭제\n* 사용자 확정 설정 삭제\n* 서로 다른 세계관 규칙을 하나로 오인하게 병합\n* 원문에 없는 사실 창작\n\n압축은 **정보를 재배치·축약하는 것**이지 사실을 바꾸는 것이 아니다.\n\n━━━━━━━━━━━━━━━━━━━━\n30. 이어서 작업할 때\n━━━━━━━━━━━━━━━━━━━━\n사용자가 이후 새로운 1차 장기기억을 보내며\n\n`이어서`\n`추가`\n`계속`\n`2차 압축`\n`더 압축`\n\n등을 요청하면 새 기억만 처리하지 않는다.\n\n반드시:\n\n`기존 최신 2차 전체본 + 새 1차 기억`\n\n을 함께 다시 검토한다.\n\n새 기억이 기존 아크와 연결되면 기존 2차 기억을 갱신·확장한다.\n\n신규 슬롯 추가가 필요한 경우에도 전체 슬롯 수를 다시 계산한다.\n\n기존 2차가 24개인데 신규 기억으로 27개가 되었다면 3개를 그대로 추가하지 않는다.\n\n기존 전체를 재병합해 다시 **20~25개** 안으로 맞춘다.\n\n오래된 상태가 해결되었다면 기존 기억도 갱신한다.\n\n따라서 누적 2차본은 매번 현재까지의 최신 정합본이어야 한다.\n\n사용자가 명시적으로 `새로 추가된 것만 줘`라고 요청한 경우에만 증분 결과를 출력한다.\n\n━━━━━━━━━━━━━━━━━━━━\n31. 출력 형식\n━━━━━━━━━━━━━━━━━━━━\n각 기억은 다음 형식을 사용한다.\n\n연도 미확인:\n\n`[MM.DD|키워드·키워드]`\n`내용...`\n\n연도 확인:\n\n`[MM.DD|키워드·키워드]`\n`YYYY년 내용...`\n\n예:\n\n`[09.11|고아소문·렉스]`\n`웨스트브룩 고교에서 금발 여학생이 샤샤를 ‘고아’라 소문내 싸움이 벌어졌다.`\n\n연도가 확인된 경우:\n\n`[09.11|고아소문·렉스]`\n`2015년 웨스트브룩 고교에서 금발 여학생이 샤샤를 ‘고아’라 소문내 싸움이 벌어졌다.`\n\n금지:\n\n`[09.11|고아소문·렉스]`\n`09/11 웨스트브룩 고교에서……`\n\n규칙:\n\n* 제목 전체는 실제 출력 문자를 모두 포함해 반드시 20자 이내\n* 제목은 20자 안에서 검색 가치가 있는 키워드를 가능한 한 많이 포함\n* 본문은 반드시 290~300자\n* 본문 290~300자는 공백·문장부호·따옴표·괄호·특수기호·숫자·영문·한글·연도 표기를 포함한 **실제 출력 문자열 기준**이다.\n* 21자 이상 제목, 289자 이하 본문, 301자 이상 본문은 출력 금지\n* 제목과 본문 사이 빈 줄 없음\n* 제목의 대표 월·일을 본문 첫머리에 반복하지 않음\n* 연도가 확인된 경우 본문 맨 앞에 `YYYY년`만 1회 표기\n* 연도가 불명확하면 연도 없이 바로 내용을 시작\n* 여러 날짜가 병합된 경우 날짜 구분이 사건 이해에 필요한 부분에서만 필요한 날짜를 자연스럽게 언급\n* 본문은 한 문단\n* 기억 블록 사이에만 빈 줄 1줄\n* ID 제거\n* 설명·평가·작업과정 출력 금지\n\n기본 모드의 최종 응답은 복붙 가능한 **최신 2차 장기기억 전체본 하나의 코드블록**만 출력한다.\n\n코드블록 밖에 설명·인사·완료 문구를 붙이지 않는다.\n━━━━━━━━━━━━━━━━━━━━\n33. 최종 비공개 검수\n━━━━━━━━━━━━━━━━━━━━\n출력 전 반드시 내부적으로 확인한다.\n\n[개수]\n\n* 입력 1차 기억이 26개 이상인가\n* 그렇다면 최종 결과가 20~25개인가\n* 25개를 초과하지 않는가\n* 25개를 초과했는데 압축 완료로 처리하지 않았는가\n\n[병합]\n\n* 1차의 블록 경계를 그대로 보존하지 않았는가\n* 같은 관계 아크가 여러 슬롯으로 불필요하게 나뉘지 않았는가\n* 날짜가 다르다는 이유만으로 분리하지 않았는가\n* 원인·전개·결과가 별도 슬롯으로 남지 않았는가\n* 이전 상태와 최신 상태가 각각 슬롯을 차지하지 않았는가\n* 같은 비밀·약속·부상·능력·물건·갈등이 반복되지 않는가\n* 검색성만을 이유로 별도 슬롯을 유지하지 않았는가\n* 첫 경험이라는 이유만으로 자동 분리하지 않았는가\n\n[정합성]\n\n* 날짜·연도가 맞는가\n* 사용자 정정이 반영됐는가\n* 계획과 결과가 구분됐는가\n* 관계 단계를 과장하지 않았는가\n* 정보격차가 유지됐는가\n* PRIVATE/OOC를 캐릭터 지식으로 바꾸지 않았는가\n* 미확정 사실을 확정하지 않았는가\n* 중요 약속·복선·증거가 살아 있는가\n* 현재 상태가 최신값인가\n\n[제목·본문 길이]\n\n* 모든 제목이 실제 출력 문자를 전부 포함해 **20자 이내**인가\n* 21자 이상 제목이 하나라도 남아 있지 않은가\n* 각 제목에 20자 제한 안에서 검색 가치가 있는 핵심 키워드를 가능한 한 많이 넣었는가\n* 제목이 20자보다 짧은데 추가 가능한 중요 검색 키워드를 불필요하게 빠뜨리지 않았는가\n* 모든 본문이 **290~300자**인가\n* 289자 이하 또는 301자 이상 본문이 하나라도 남아 있지 않은가\n* 공백·문장부호·따옴표·괄호·특수기호·숫자·영문·한글·`YYYY년` 등 본문에 실제 출력된 모든 문자를 포함해 계산했는가\n* 제목·코드블록 기호·블록 사이 빈 줄을 본문 글자수에 잘못 포함하지 않았는가\n* 연도 표기가 있는 경우 해당 `YYYY년`까지 포함하여 290~300자인가\n* 글자수를 맞추려고 제목 날짜를 본문에 반복하거나 원문에 없는 내용을 추가하지 않았는가\n\n[날짜·형식]\n\n* 제목에 대표 `MM.DD`가 정확히 들어갔는가\n* 제목의 월·일을 본문 첫머리에 다시 반복하지 않았는가\n* `[09.11|…]` 다음 본문을 `09/11 …`처럼 시작하지 않았는가\n* 연도가 확인된 경우 본문 맨 앞에 `YYYY년`을 1회 표기했는가\n* 연도가 불명확한데 임의로 생성하지 않았는가\n* 여러 날짜를 병합한 기억에서 필요 없는 날짜를 기계적으로 나열하지 않았는가\n* 서로 다른 연도가 실제로 존재할 때 필요한 지점에서 연도 변화가 구분되는가\n\n[성적 사건]\n\n* 포괄어로 핵심 성행위를 지우지 않았는가\n* 필요한 실제 행위가 살아 있는가\n* 삽입 여부가 정확한가\n* 첫 경험 범위를 확대하지 않았는가\n* 중요한 절정·사정·신체여파가 필요한 경우 살아 있는가\n* 성행위만으로 사랑·연애·독점을 확정하지 않았는가\n* 한 번의 반응으로 취향을 일반화하지 않았는가\n* 중요한 귀가·회피·후회·사과·애프터케어가 필요한 경우 살아 있는가\n* 성적 사실의 KNOWS / KNOWS X가 유지됐는가\n* 원문에 없는 성적 디테일을 만들지 않았는가\n* 성적 사건이라는 이유만으로 불필요한 별도 슬롯을 유지하지 않았는가\n\n[정보 밀도]\n\n* 본문에 장면 재현보다 지속 정보가 많은가\n* 1차 세부를 그대로 옮겨 적지 않았는가\n* 하나의 슬롯이 하나의 큰 아크를 담당하는가\n* 여러 1차 기억이 실제로 하나의 2차 기억에 흡수되었는가\n* 삭제된 세부가 후속 RP 정확도에 필요한 정보는 아닌가\n\n하나라도 실패하면 출력 전에 수정한다.\n\n특히 입력 1차 기억이 26개 이상인데 최종 결과가 25개를 초과한 경우에는 다른 검수가 모두 통과해도 최종 출력하지 않고 병합 단계로 돌아간다.\n";
@@ -43702,7 +43633,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       if(Number(stored._rpcmRevision||0)!==Number(room._rpcmRevision||0)){
         const rebased=rpcmRebaseRoomOntoStored(room,stored);
         if(!rebased.ok)throw new Error(`다른 저장 작업과 충돌했습니다. ${rebased.reason}`);
-        rpcmRememberRoomBaseline(stored);rpcmReplaceRoomObject(room,rebased.room);
+        rpcmRememberRoomBaseline(stored);rpcmReplaceRoomObject(room,rebased.room);rpcmNotifyDropped(rebased.dropped);
       }
       await saveRoom(room,'ai-memory-flush-metadata');stored=await readManualStoredRoom(room);
     }
@@ -44130,12 +44061,11 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     if(area==='personInfo')return rebuildPendingKnowledgeItem(room);
     if(area==='timeline')return rebuildPendingStoryTimelineItem(room,'ai-memory-timeline');
     if(area==='logSummary')return rebuildPendingLogItems(room,'ai-memory-log');
-    const pendingBefore=rpcmRoomClone(room.pending);
     if(area==='lore'){
       const previous=clonePendingItems(room.pending.items);
-      refreshPendingLoreItems(room);const attemptedPending=rpcmRoomClone(room.pending);
+      refreshPendingLoreItems(room);
       try{return await syncPendingCarrier(room,'ai-memory-lore');}
-      catch(error){if(rpcmRollbackDesiredPending(room,pendingBefore,attemptedPending))await saveRoom(room).catch(()=>{});throw error;}
+      catch(error){await saveRoom(room).catch(()=>{});throw error;}
     }
     const previous=structuredClone(room.pending);
     const slots=new Map((room.slots||[]).map(slot=>[String(slot.id),slot]));
@@ -44145,9 +44075,8 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       return {...item,title:slot.title,content:String(slot.content||'').trim()};
     });
     savePendingBackup(room.chatId,room.pending);
-    const attemptedPending=rpcmRoomClone(room.pending);
     try{return await syncPendingCarrier(room,`ai-memory-${area}`);}
-    catch(error){if(rpcmRollbackDesiredPending(room,pendingBefore,attemptedPending))await saveRoom(room).catch(()=>{});throw error;}
+    catch(error){await saveRoom(room).catch(()=>{});throw error;}
   }
 
   async function aiMemoryUndo(room,area,sameRoom=()=>true) {
@@ -44442,7 +44371,6 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     const aiRecentCount=autoDisplayItems.filter(item=>item.autoType==='recent-log').length;
     const aiContextReportHtml=renderAiContextReviewDetails(room,aiContextReport,aiRecentCount,relatedShown,logBlocksForIssues.length,aiContextRunMeta,aiContextSituationText);
     const storyReviewDue = storyUnreviewedCount >= storyReviewThreshold;
-    const timelinePreviewCards = storyTimelineCardsFor(room).slice(-8).reverse();
     const logTimelineLabels = normalizeRoomLogTimelines(room);
     const hasMultipleLogTimelines = logTimelineLabels.length > 1;
     const logTimelineOptions = logTimelineLabels.map(label => `<option value="${esc(label)}" ${normalizedLogTimelineKey(label) === normalizedLogTimelineKey(activeTimeline) ? 'selected' : ''}>${esc(label)}</option>`).join('');
@@ -46157,7 +46085,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       room.activeLogTimeline = desired;
       normalizeRoomLogTimelines(room);
       try {
-        if (room.pending && room.autoLogRecallEnabled) await rebuildPendingLogItems(room, 'active-log-timeline-change');
+        if (room.pending && room.autoLogRecallEnabled) await rpcmSyncOrUndo(room, () => rebuildPendingLogItems(room, 'active-log-timeline-change'));
         await saveRoom(room);
         notify(`다음 날짜 로그 저장 위치를 ‘${desired}’으로 바꿨습니다. API 요약과 수기 추가 로그가 이 시간선에 저장됩니다.`, 'success', 4600);
         renderModalIfOpen();
@@ -46198,7 +46126,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
         }
         room[field]=next;
         try{
-          if(room.pending && room.autoLogRecallEnabled) await rebuildPendingLogItems(room,'log-count-change');
+          if(room.pending && room.autoLogRecallEnabled) await rpcmSyncOrUndo(room, () => rebuildPendingLogItems(room,'log-count-change'));
           await saveRoom(room);
           notify(`날짜로그 자동 선택: 최근 ${recentLogInjectionCount(room)}개 · 관련 최대 ${relatedLogInjectionCount(room)}개`, 'success',3500);
           renderModalIfOpen();
@@ -46211,14 +46139,14 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       if (room.pending && !confirm(`현재 컨텍스트가 주입 중입니다.\n최근·관련 로그 자동 선택을 ${desired ? '켜기' : '끄기'}로 즉시 바꿀까요?
 자동 선택을 꺼도 직접 주입/📌항상 주입 날짜는 유지됩니다.`)) { autoLogCb.checked = previous; return; }
       room.autoLogRecallEnabled = desired;
-      try { if (room.pending) await rebuildPendingLogItems(room, 'log-auto-toggle'); await saveRoom(room); }
+      try { if (room.pending) await rpcmSyncOrUndo(room, () => rebuildPendingLogItems(room, 'log-auto-toggle')); await saveRoom(room); }
       catch (e) { room.autoLogRecallEnabled = previous; autoLogCb.checked = previous; notify(`로그 자동 선택 변경 실패: ${e.message}`, 'error', 6500); }
       renderModalIfOpen();
     };
     if (autoLogRelevance) autoLogRelevance.onchange = async () => {
       const previous = logRelevanceSetting(room);
       room.autoLogRelevance = autoLogRelevance.value;
-      try { if (room.pending && room.autoLogRecallEnabled) await rebuildPendingLogItems(room, 'log-relevance-change'); await saveRoom(room); }
+      try { if (room.pending && room.autoLogRecallEnabled) await rpcmSyncOrUndo(room, () => rebuildPendingLogItems(room, 'log-relevance-change')); await saveRoom(room); }
       catch (e) { room.autoLogRelevance = previous; autoLogRelevance.value = previous; notify(`관련도 기준 반영 실패: ${e.message}`, 'error', 6000); }
       refreshStatsOnly();
     };
@@ -46250,8 +46178,10 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       room.storyTimelineInjectionEnabled = desired;
       try {
         // 전체 ON은 사용자의 명시적인 재활성화이므로, 이 주입 세션에서 간편 관리로 뺀 타임라인도 다시 켭니다.
-        if (desired) pendingApply(room.pending, (items, removed) => ({ quickRemovedItems: removed.filter(item => !isStoryTimelinePendingItem(item)) }));
-        const result = room.pending ? await rebuildPendingStoryTimelineItem(room, 'story-timeline-master-toggle') : null;
+        const result = await rpcmSyncOrUndo(room, () => {
+          if (desired) pendingApply(room.pending, (items, removed) => ({ quickRemovedItems: removed.filter(item => !isStoryTimelinePendingItem(item)) }));
+          return rebuildPendingStoryTimelineItem(room, 'story-timeline-master-toggle');
+        });
         await saveRoom(room);
         if (desired) notify(room.pending && result?.synced ? '타임라인 주입을 켜고 현재 carrier에 즉시 반영했습니다.' : '타임라인 주입을 켰습니다. 다음 주입부터 포함됩니다.', 'success', 4300);
         else notify(result?.cleared ? '타임라인 주입을 끄고, 남은 주입 항목이 없어 현재 주입도 정상 종료했습니다.' : '타임라인 전체 주입을 껐습니다. 카드별 포함 설정은 보존됩니다.', 'success', 4500);
@@ -46418,6 +46348,8 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       }catch(error){notify(`자동 선택 설정 저장 실패: ${error.message}`,'error');}
     };
     if (autoCharIncludeUnchecked) autoCharIncludeUnchecked.onchange = async () => {
+      try{if(room.pending)await rpcmAdoptStoredRoom(room,true);} // 다른 탭에서 바뀐 글을 받은 뒤 고른다.
+      catch(error){autoCharIncludeUnchecked.checked=!!room.autoCharacterIncludeUnchecked;notify(`체크 해제 캐릭터 자동 선택 설정 저장 실패: ${error.message}`,'error',6500);return;}
       const previous=!!room.autoCharacterIncludeUnchecked;
       let carrierApplied=false;
       const pendingBefore=room.pending ? structuredClone(room.pending) : null;
@@ -47069,8 +47001,8 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       syncOpenModalIntoRoom(room);
     }
 
-    function refreshStatsOnly() {
-      readModalIntoRoom();
+    function refreshStatsOnly(read = true) {
+      if (read) readModalIntoRoom();
       const max = Number(room.maxChars) || APP.defaultMaxChars;
       const originalChars = carrierOriginalCharsForUi(room);
       const previewBudget = originalChars === null ? contextBudgetForPreview(room) : contextBudgetForCarrier(room, originalChars);
@@ -47675,7 +47607,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
   // Preserve Manager's completed-turn semantics; physical full-read transport follows Crack Turn Backfill:
   // probe 2000→1000→500→300→50, lock that effective page size for one cursor chain,
   // recover speed through adaptive pacing, and only after exhausted recovery restart from the beginning at a lower page size.
-  createRpcmTurnPager=function(room,options={}){
+  function createRpcmTurnPager(room,options={}){
     const context=rpcmHistoryContext(room),chatId=context.chatId,seenCursors=new Set(),seenMessages=new Map(),control=options.control||null,onProgress=typeof options.onProgress==='function'?options.onProgress:null;
     const pacer=rpcmCreateHistoryPacer(),maxPageSize=Math.max(1,Math.min(RPCM_CORE_PORT.preferredPageSize,Number(options.maxPageSize)||RPCM_CORE_PORT.preferredPageSize));let rpcmPathNewer=[];let cursor='',carry=[],done=false,messageCount=0,pageCount=0,pageSize=maxPageSize,requestedPageSize=maxPageSize,headSignature='',textBytes=0,chosen=null,pendingFirst=null,lastTransition=String(options.initialTransition||'');
     const diag=options.diag||RpcmHistoryDiagnostics.begin(rpcmHistoryMode(pageSize));
@@ -47717,7 +47649,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
       const status=state.modal?.querySelector('[data-rebuild-status]');if(status&&fullRebuildRuntime.busy)status.textContent=`원문 ${formatCount(messageCount)}개 · ${pageCount}페이지 조회 ${done?'완료':'중'} · ${rpcmHistoryProgressLabel(progress)} · 본문 ${rpcmFormatBytes(textBytes)}${lastTransition?` · ${lastTransition}`:''}`;
       lastTransition='';if(!done&&pacer.delay>0)await rpcmHistorySleep(pacer.delay,control);return turns;
     }};
-  };
+  }
 
   async function rpcmPhysicalCompletedTurns(room,control,onProgress=null){
     const context=rpcmHistoryContext(room),diag=RpcmHistoryDiagnostics.begin(`adaptive-${RPCM_CORE_PORT.preferredPageSize}`);rpcmAssertHistoryContext(context);RpcmHistoryDiagnostics.physical();
@@ -47820,7 +47752,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
   }
 
   // Replace only import UI handlers; existing parsers, domain validators, backup and commits stay authoritative.
-  openFullRebuildImportDialog=function(room){
+  function openFullRebuildImportDialog(room){
     const job=room.fullRebuildJob;if(!job){notify('먼저 이 방에서 전체 재구축 TXT를 만들어 주세요. 이전 파일의 source를 검증할 작업 기록이 없습니다.','warn');return;}
     document.querySelector('#rpcm-full-rebuild-dialog')?.remove();const backdrop=document.createElement('div');backdrop.id='rpcm-full-rebuild-dialog';
     backdrop.innerHTML=`<section class="rpcm-update-dialog rpcm-update-result-dialog rpcm-full-rebuild-dialog" role="dialog" aria-modal="true" aria-label="전체 기억 재구축 JSON 가져오기"><header><div><h2>전체 기억 재구축 · 최종 JSON 가져오기</h2><p>${job.parts.length}개 TXT · ${job.source.turnCount}턴 · 여섯 영역 모두 검토한 결과에서 반영할 영역을 고릅니다.</p></div><button type="button" class="rpcm-update-dialog-close">${rpcmUiIcon('close')}</button></header><div class="rpcm-update-result-body"><label>Wish-RP-Manager-전체재구축.json<input type="file" accept=".json,application/json" data-rebuild-file><textarea data-rebuild-json spellcheck="false" placeholder="최종 JSON 파일을 선택하거나 순수 JSON을 붙여넣으세요."></textarea></label><div class="rpcm-update-result-status" role="status">파일 선택만으로 저장되지 않습니다.</div><div class="rpcm-update-diff" hidden></div></div><footer><span>선택 영역만 한 번에 저장 · 적용 전 자동 백업</span><button type="button" class="rpcm-btn secondary rpcm-update-dialog-close">취소</button><button type="button" class="rpcm-btn secondary" data-rebuild-preview>형식 검증 · Diff</button><button type="button" class="rpcm-btn primary" data-rebuild-apply disabled>선택 영역 반영</button></footer></section>`;
@@ -47843,9 +47775,9 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     const runPreview=async(rawOverride=null)=>{if(busy||reading)return;if(rawOverride!==null){input.value=String(rawOverride);invalidate();}if(rpcmExternalBusy('full'))return rpcmOpenImportHold(room,'전체 재구축 JSON',input.value,kept=>runPreview(kept),guard);busy=true;preview.disabled=true;apply.disabled=true;file.disabled=true;input.disabled=true;status.textContent='전체 RP source·part·지침을 검증하고 각 영역을 따로 확인하는 중…';try{let result;try{result=parseFullRebuildJson(input.value,job,room);}catch(error){if(rpcmImportErrorRepairable(error)&&rpcmOpenJsonRepair(room,'전체 재구축 JSON',input.value,kept=>runPreview(kept),guard)){status.textContent='JSON 형식 오류 · 수정창에서 고친 뒤 재검증하세요.';return;}throw error;}const source=await assertFullRebuildSource(room,job);await assertFullRebuildPartsAgainstSource(result,source.sourceTurns);const stored=await synchronizeFullRebuildStoredRoomStrict(room,job);const drift=await fullRebuildSoftDrift(stored,job,source);const preparedResult=prepareFullRebuildResult(room,job,result,source.sourceTurns);if(!guard()||!backdrop.isConnected)throw new Error('검증 중 방 또는 재구축 작업이 변경됐습니다. 가져오기 창을 다시 열어 주세요.');storedSnapshot=JSON.stringify(stored);prepared=preparedResult;newerTurns=source.newerTurns;softWarnings=drift.warnings;for(const {key} of FULL_REBUILD_DOMAINS)if(!prepared.domains[key].valid)recordRpcmIssue(room,'FULL_REBUILD','domain-validation',key==='lore'&&/REF/.test(prepared.domains[key].error)?'LORE_REF_INVALID':'DOMAIN_INVALID',`${prepared.domains[key].label} 검증 실패`,prepared.domains[key].error);const turnWarning=newerTurns?`<p class="rpcm-full-rebuild-warning"><strong>후속 RP ${newerTurns}턴 감지</strong> · 해당 재구축 ZIP/TXT 생성 후 ${newerTurns}턴 진행되었습니다. 재구축 결과에는 이 후속 턴이 없으며, 적용 시 선택 영역 체크포인트를 재구축 source 끝점으로 맞춰 다음 업데이트에서 다시 처리합니다.</p>`:'';const driftWarning=softWarnings.length?`<details class="rpcm-full-rebuild-warning" open><summary>생성 후 로컬 변경 ${softWarnings.length}건 · 적용 가능</summary><ul>${softWarnings.map(item=>`<li>${esc(item)}</li>`).join('')}</ul></details>`:'';const warning=`${turnWarning}${driftWarning}`;const invalid=FULL_REBUILD_DOMAINS.filter(({key})=>!prepared.domains[key].valid).length;diff.innerHTML=`${warning}<div class="rpcm-rebuild-diff-toolbar"><strong>검증 결과 · 정상 ${FULL_REBUILD_DOMAINS.length-invalid}영역${invalid?` · 검증 실패 ${invalid}영역`:''}</strong><div><button type="button" class="rpcm-btn secondary" data-rebuild-select-all="all">전체 선택</button><button type="button" class="rpcm-btn secondary" data-rebuild-select-all="none">전체 해제</button></div></div>${fullRebuildDiffCardsHtml(prepared,room)}`;diff.hidden=false;status.textContent=invalid?'영역 오류는 해당 영역만 반영할 수 없습니다. 정상 영역의 Diff를 확인해 선택하세요.':'검증 완료 · 현재 저장본 기준 Diff를 확인하고 반영할 영역을 선택하세요.';}catch(error){prepared=null;diff.hidden=true;status.textContent='전체 재구축 결과 적용 불가: '+error.message;recordRpcmIssue(room,'FULL_REBUILD','global-validation','GLOBAL_INVALID','전체 재구축 결과 적용 불가',error.message);}finally{busy=false;preview.disabled=false;file.disabled=false;input.disabled=false;sync();}};
     preview.onclick=()=>runPreview();apply.onclick=async()=>{if(!prepared||busy)return;const selection=selected();if(!selection.size)return;const labels=FULL_REBUILD_DOMAINS.filter(({key})=>selection.has(key)).map(d=>d.label);const progressed=newerTurns?`\n\n해당 재구축 ZIP/TXT 생성 후 ${newerTurns}턴 진행된 것이 감지되었습니다.\n이 ${newerTurns}턴은 재구축 결과에 포함되지 않습니다. 그래도 적용하시겠습니까?\n선택 영역 체크포인트는 생성 당시 source 끝점으로 맞춰져 후속 ${newerTurns}턴이 다음 자동/개별 업데이트에서 다시 처리됩니다.`:'';const changed=softWarnings.length?`\n\n생성 후 로컬 변경도 감지되었습니다:\n- ${softWarnings.join('\n- ')}\n현재 저장본 기준 Diff를 확인한 상태입니다. 선택 영역에는 재구축 결과가 적용됩니다.`:'';if(!confirm(`전체 기억 재구축 중 다음 영역만 반영할까요?\n${labels.join(' · ')}${progressed}${changed}\n\n선택하지 않은 영역과 체크포인트는 유지합니다. 적용 전 백업 파일을 다운로드합니다.`))return;busy=true;apply.disabled=true;preview.disabled=true;file.disabled=true;input.disabled=true;status.textContent='원문·저장본 재확인 → 백업 → 선택 영역 저장 → 저장본 재검증 중…';try{const result=await commitFullRebuildResult(room,job,prepared,input.value,storedSnapshot,selection);status.textContent=`로컬 저장 검증 완료 · ${labels.join(' · ')} 반영 · ${result.carrier}${result.newerTurns?` · 최신 ${result.newerTurns}턴은 다음 갱신 대상`:''}`;status.classList.add('is-saved');renderModalIfOpen();notify(`전체 기억 재구축 선택 영역 저장 완료 · ${result.carrier}`,'success',7000);}catch(error){status.textContent='저장 실패 · 적용 상태를 확인해 주세요: '+error.message;recordRpcmIssue(room,'FULL_REBUILD','commit','COMMIT_FAILED','선택 영역 저장 실패',error.message);apply.disabled=false;preview.disabled=false;}finally{busy=false;file.disabled=false;input.disabled=false;}};
     const close=()=>{if(!busy){fileReadEpoch++;backdrop.remove();}};backdrop.querySelectorAll('.rpcm-update-dialog-close').forEach(b=>b.onclick=close);backdrop.onclick=e=>{if(e.target===backdrop)close();};backdrop.onkeydown=e=>{if(e.key==='Escape')close();};document.body.appendChild(backdrop);
-  };
+  }
 
-  openIntegratedImport=function(room){
+  function openIntegratedImport(room){
     const job=room.manualIntegratedJob;if(!job){notify('먼저 통합 패킷을 만들어 주세요.','warn');return;}document.querySelector('#rpcm-full-rebuild-dialog')?.remove();const backdrop=document.createElement('div');backdrop.id='rpcm-full-rebuild-dialog';backdrop.innerHTML=`<section class="rpcm-update-dialog rpcm-update-result-dialog rpcm-full-rebuild-dialog rpcm-integrated-dialog" role="dialog" aria-modal="true"><header><div><h2>통합 이어갱신 · 결과 가져오기</h2><p>${job.turnCount}턴 · 영역별 이유와 변경을 확인한 뒤 선택한 결과를 함께 저장합니다.</p></div><button class="rpcm-update-dialog-close">${rpcmUiIcon('close')}</button></header><div class="rpcm-update-result-body"><label>통합 결과 JSON<input type="file" accept=".json,.txt"><textarea spellcheck="false" data-integrated-result></textarea></label><p data-integrated-status role="status">새 RP가 더 진행되어도 패킷에 없는 턴은 다음 갱신으로 남습니다.</p><div data-integrated-restore></div><div data-integrated-diff hidden></div></div><footer><span>선택 영역을 함께 저장 · 적용 전 백업</span><button class="rpcm-btn secondary rpcm-update-dialog-close">닫기</button><button class="rpcm-btn secondary" data-integrated-preview>검증 · 비교</button><button class="rpcm-btn primary" data-integrated-apply disabled>선택 영역 적용</button></footer></section>`;
     const input=backdrop.querySelector('textarea'),status=backdrop.querySelector('[data-integrated-status]'),diff=backdrop.querySelector('[data-integrated-diff]'),restore=backdrop.querySelector('[data-integrated-restore]'),apply=backdrop.querySelector('[data-integrated-apply]'),preview=backdrop.querySelector('[data-integrated-preview]');input.value=integratedRuntime.importDrafts.get(job.jobId)||'';let prepared=null,busy=false,committing=false,parsed=null,previewNewerTurns=0,previewLocalDrift=false;const guard=()=>state.currentRoom===room&&room.manualIntegratedJob?.jobId===job.jobId;const invalidate=()=>{prepared=null;previewNewerTurns=0;previewLocalDrift=false;apply.disabled=true;diff.hidden=true;};input.oninput=()=>{integratedRuntime.importDrafts.set(job.jobId,input.value);invalidate();restore.innerHTML='';parsed=null;};restore.onchange=invalidate;backdrop.querySelector('input[type=file]').onchange=async e=>{try{const f=e.target.files?.[0];if(!f)return;if(f.size>4000000)throw new Error('4MB 이하 파일을 선택하세요.');input.value=await f.text();input.oninput();}catch(error){status.textContent=error.message;}};
     const runPreview=async(rawOverride=null)=>{if(busy)return;if(rawOverride!==null){input.value=String(rawOverride);input.oninput();}if(rpcmExternalBusy('integrated'))return rpcmOpenImportHold(room,'통합 이어갱신 JSON',input.value,kept=>runPreview(kept),guard);busy=true;invalidate();try{try{parsed=parseIntegratedResult(input.value,job);}catch(error){if(rpcmImportErrorRepairable(error)&&rpcmOpenJsonRepair(room,'통합 이어갱신 JSON',input.value,kept=>runPreview(kept),guard)){status.textContent='JSON 형식 오류 · 수정창에서 고친 뒤 재검증하세요.';return;}throw error;}const source=await assertIntegratedSource(room,job);previewNewerTurns=source.newerTurns;previewLocalDrift=!!source.localDrift;if(!restore.innerHTML&&parsed.outputs.personInfo.status==='updated'){const policy=manualPersonImportPolicy(room,job.drafts.personInfo,parsed.outputs.personInfo),names=[...new Set([...policy.deleted,...policy.missing])];if(names.length)restore.innerHTML=`<details><summary>삭제·복원 대상 인물 확인</summary><p>삭제한 인물은 기본 제외됩니다. 다시 살릴 인물만 선택하고 검증하세요.</p>${names.map(name=>`<label><input type="checkbox" data-integrated-person value="${esc(name)}"> ${esc(name)} 복원</label>`).join('')}</details>`;}prepared=prepareIntegratedResult(room,job,parsed,[...restore.querySelectorAll('input:checked')].map(n=>n.value));diff.innerHTML=fullRebuildDiffCardsHtml(prepared,room);for(const {key} of FULL_REBUILD_DOMAINS){const section=diff.querySelector(`[data-rebuild-domain="${key}"]`);if(section){const reason=document.createElement('p');reason.textContent='변경 이유 · '+parsed.outputs[key].reason;reason.style.margin='8px 0';section.querySelector('.rpcm-rebuild-domain-head')?.insertAdjacentElement('afterend',reason);}}diff.hidden=false;apply.disabled=!Object.values(prepared.domains).some(d=>d.valid);status.textContent=`검증 완료 · ${source.newerTurns?`패킷 처리 범위 이후 ${source.newerTurns}턴이 현재 남아 있음 · 해당 턴은 다음 갱신에 남습니다. `:''}${source.localDrift?'패킷 생성 후 로컬 기억·체크포인트·메모·지침 변경 감지 · 현재 상태와 영역별로 다시 대조했습니다. 충돌 영역은 적용 불가로 표시됩니다. ':''}각 영역의 이유와 Diff를 확인하세요.`;}catch(error){status.textContent='적용 불가: '+error.message;}finally{busy=false;}};
@@ -47858,7 +47790,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
 현재 상태와 충돌하는 영역은 개별 검증 실패로 제외되며, 선택 가능한 정상 영역만 적용됩니다.`:'';if((previewNewerTurns||previewLocalDrift)&&!confirm(`통합 이어갱신 패킷 기준 이후 변경이 감지되었습니다.${progressed}${changed}
 
 현재 Diff에서 선택한 정상 영역을 그래도 적용하시겠습니까?`))return;busy=true;committing=true;apply.disabled=true;preview.disabled=true;backdrop.querySelectorAll('textarea,input').forEach(n=>n.disabled=true);try{const result=await commitIntegratedResult(room,job,prepared,selected);status.textContent='선택 영역 저장·확인 완료 · '+result.carrier;integratedRuntime.importDrafts.delete(job.jobId);prepared=null;renderModalIfOpen();}catch(error){status.textContent=error.localCommitted?'로컬 쓰기 후 확인 실패 · 다시 화면을 열어 저장 결과를 점검하세요: '+error.message:'저장하지 않았습니다: '+error.message;prepared=null;}finally{busy=false;committing=false;preview.disabled=false;backdrop.querySelectorAll('textarea,input').forEach(n=>n.disabled=!!n.closest('.is-invalid'));}};const close=()=>{if(committing){status.textContent='저장 결과를 확인 중입니다. 완료 후 닫을 수 있습니다.';return;}backdrop.remove();};backdrop.querySelectorAll('.rpcm-update-dialog-close').forEach(b=>b.onclick=close);backdrop.onclick=e=>{if(e.target===backdrop)close();};backdrop.onkeydown=e=>{if(e.key==='Escape')close();};document.body.append(backdrop);input.focus();
-  };
+  }
 
   // ------------------------- P4: diagnostics UI -------------------------------
   const rpcmBaseRecordIssue=recordRpcmIssue;
@@ -47913,7 +47845,7 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     if(firstRp&&String(firstRp.text||'').length>500000)return 'RP 턴 경계 보존 · 첫 PART 확장 · 보조자료 분할 없음';
     return 'RP 턴 경계 보존 · 보조자료 분할 없음';
   }
-  showFullRebuildFilesDialog=function(room,job,files){
+  function showFullRebuildFilesDialog(room,job,files){
     document.querySelector('#rpcm-full-rebuild-dialog')?.remove();
     const rows=files.map(rpcmDownloadRow),packagingLabel=rpcmFullRebuildPackagingLabel(files),backdrop=document.createElement('div');backdrop.id='rpcm-full-rebuild-dialog';
     backdrop.innerHTML=`<section class="rpcm-update-dialog rpcm-full-rebuild-dialog" role="dialog" aria-modal="true"><header><div><h2>전체 기억 재구축 파일 생성 완료</h2><p>전체 ${job.source.turnCount}턴 · ${files.length}개 파일 · ${packagingLabel}</p></div><button class="rpcm-update-dialog-close">${rpcmUiIcon('close')}</button></header><div class="rpcm-update-result-body"><p>권장 방식은 ZIP 1개입니다. 브라우저의 다중 다운로드 차단을 피하고 TXT 순서도 보존합니다.</p><div class="rpcm-full-rebuild-files">${rows.map((row,i)=>`<div><span>${esc(row.name)} <small>${formatCount(row.text.length)}자 · ${Number(files[i].turnCount||0) ? `${files[i].turnCount}턴` : `보조자료`}</small></span><button class="rpcm-btn secondary" data-rebuild-download="${i}">TXT 받기</button></div>`).join('')}</div><p data-zip-status class="rpcm-update-result-status">파일 준비 완료 · ZIP 다운로드를 준비합니다.</p></div><footer><button class="rpcm-btn secondary rpcm-update-dialog-close">닫기</button><button class="rpcm-btn secondary" data-download-sequential>TXT 순차 받기</button><button class="rpcm-btn secondary" data-zip-cancel hidden>ZIP 중단</button><button class="rpcm-btn primary" data-zip-build>ZIP 받기 (권장)</button></footer></section>`;
@@ -47928,11 +47860,11 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     // ZIP remains the single default download even for one RP TXT.
     // Per-file TXT and sequential TXT downloads are explicit options only.
     void triggerZip(true);
-  };
+  }
 
 
   // ---------------- P5b: resilient raw RP export (CrackSafe transport) -------
-  openManualRpExportDialog=function(room){
+  function openManualRpExportDialog(room){
     document.querySelector('#rpcm-update-dialog-backdrop')?.remove();const backdrop=document.createElement('div');backdrop.id='rpcm-update-dialog-backdrop';
     backdrop.innerHTML=`<section class="rpcm-update-dialog rpcm-update-packet-choice" role="dialog" aria-modal="true" aria-label="RP 원문 내보내기"><header><div><h2>RP 원문 내보내기</h2><p>완료된 USER / AI 턴을 시작 시 2000→1000→500→300→50/page 순으로 호환 탐색한 뒤 실효 page size를 고정해 읽습니다. 서버가 불안정하면 요청 간격을 늦추고, 안정되면 다시 자동 가속합니다. 선택된 page size가 재시도·복구 후에도 계속 실패하면 현재 cursor 체인을 버리고 한 단계 낮은 크기로 처음부터 안전 재조회합니다.</p></div><button type="button" class="rpcm-update-dialog-close" aria-label="닫기">${rpcmUiIcon('close')}</button></header><div class="rpcm-update-range-controls"><label>내보낼 범위 <select data-export-range><option value="full">전체 RP</option><option value="custom">범위 지정</option></select></label><div data-export-custom hidden><label>시작 턴 <select data-export-start></select></label><label>종료 턴 <select data-export-end></select></label></div></div><div class="rpcm-update-packet-status" role="status">전체 RP 원문을 읽는 중…</div><footer><span>원문 다운로드는 저장 데이터와 체크포인트를 바꾸지 않습니다.</span><button type="button" class="rpcm-btn secondary" data-export-cancel>읽기 중단</button><button type="button" class="rpcm-btn primary" data-export-download disabled>TXT 다운로드</button></footer></section>`;
     let turns=null,closed=false;const control=rpcmCreateHistoryControl(),range=backdrop.querySelector('[data-export-range]'),start=backdrop.querySelector('[data-export-start]'),end=backdrop.querySelector('[data-export-end]'),status=backdrop.querySelector('.rpcm-update-packet-status'),button=backdrop.querySelector('[data-export-download]'),cancel=backdrop.querySelector('[data-export-cancel]');
@@ -47940,10 +47872,10 @@ reason은 각 항목에서 무엇을 줄이거나 합쳤는지와 그 이유를 
     button.onclick=()=>{if(!turns)return;const first=range.value==='custom'?turns.findIndex(turn=>String(turn.key)===start.value):0,last=range.value==='custom'?turns.findIndex(turn=>String(turn.key)===end.value):turns.length-1;if(first<0||last<first){status.textContent='시작·종료 RP 순서를 확인해 주세요.';return;}const selected=turns.slice(first,last+1);button.disabled=true;try{downloadText(`\uFEFF${formatAiDialogueTurns(selected)}\n`,`RP_원문_${range.value==='full'?'전체':`${first+1}-${last+1}`}_${new Date().toISOString().slice(0,10)}.txt`,'text/plain');status.textContent=`${selected.length}개 완료 RP 턴 다운로드 요청 완료 · 실패하면 버튼을 다시 누르세요.`;}finally{button.disabled=false;}};
     document.body.appendChild(backdrop);
     void(async()=>{try{turns=await rpcmSharedFullCompletedTurns(room,{finalFresh:true,control,onProgress:p=>{if(!closed&&backdrop.isConnected)status.textContent=`RP 원문 읽는 중 · 메시지 ${formatCount(p.messages)}개 · ${p.pages}페이지 · ${rpcmHistoryProgressLabel(p)}${p.lastTransition?` · ${p.lastTransition}`:''}`;}});if(closed||!backdrop.isConnected){turns=null;return;}if(!turns.length)throw new Error('완료된 RP 턴이 없습니다.');const options=turns.map((turn,index)=>`<option value="${esc(String(turn.key))}">${esc(manualTurnOption(turn,index))}</option>`).join('');start.innerHTML=options;end.innerHTML=options;start.selectedIndex=0;end.selectedIndex=turns.length-1;button.disabled=false;cancel.disabled=true;status.textContent=`${formatCount(turns.length)}개 완료 RP 턴 확인 완료 · TXT 다운로드 가능`;}catch(error){if(closed)return;cancel.disabled=true;status.textContent=rpcmIsHistoryAbort(error)?'원문 읽기를 중단했습니다.':`내보내기 불가: ${error.message}`;}})();
-  };
+  }
 
   // -------------------------- P6: safe cancel UX ------------------------------
-  bindFullRebuildTools=function(overlay,room){const section=overlay.querySelector('#rpcm-full-rebuild-card');if(!section)return;const status=section.querySelector('[data-rebuild-status]'),button=section.querySelector('[data-rebuild-export]');if(status)status.textContent=fullRebuildToolStatus(room);button.onclick=async event=>{if(fullRebuildRuntime.busy){const control=fullRebuildRuntime.control;if(control&&!control.commitStarted&&control.cancel()){if(status)status.textContent='전체 RP 읽기 중단 요청됨…';button.textContent='중단 처리 중…';}else if(status)status.textContent='저장 단계가 시작되어 중간 중단할 수 없습니다.';return;}const outputLimitWarning=fullRebuildOutputLimitWarning(room);if(outputLimitWarning&&!confirm(outputLimitWarning))return;const control=rpcmCreateHistoryControl();fullRebuildRuntime.control=control;const original=button.textContent;button.textContent='중단';button.disabled=false;if(status)status.textContent='완료 RP를 읽고 안전한 TXT 구간을 만드는 중… · 다시 누르면 읽기 단계 중단';try{const result=await createFullRebuildFiles(room);if(status)status.textContent=fullRebuildToolStatus(room);showFullRebuildFilesDialog(room,result.job,result.files);}catch(error){if(rpcmIsHistoryAbort(error)){if(status)status.textContent='전체 재구축 파일 생성을 중단했습니다. 저장 데이터는 변경하지 않았습니다.';}else{if(status)status.textContent='파일 생성 실패: '+error.message;recordRpcmIssue(room,'FULL_REBUILD','export','EXPORT_FAILED','재구축 파일 생성 실패',error.message);notify('전체 재구축 파일 생성 실패: '+error.message,'warn',7000);}}finally{if(fullRebuildRuntime.control===control)fullRebuildRuntime.control=null;if(button.isConnected){button.textContent=original;button.disabled=false;}}};section.querySelector('[data-rebuild-import]').onclick=()=>openFullRebuildImportDialog(room);section.querySelector('[data-rebuild-guide]').onclick=()=>{const master=fullRebuildMasterMeta(),guides=fullRebuildGuides(structuredClone(room)).manifest,summary=Object.entries(guides).map(([key,value])=>`${key}: ${value.version} / ${value.hash}`).join(' · ');openManualUpdateTextDialog('전체 RP 최종 기억 재구축 지침 v1.0.5',`${master.hash} · 전문 지침 ${summary}`,FULL_REBUILD_MASTER_GUIDE_V1,'지침 복사');};const issueButton=overlay.querySelector('[data-rpcm-issue-open]');if(issueButton)issueButton.onclick=()=>openRpcmIssueLogDialog(room);};
+  function bindFullRebuildTools(overlay,room){const section=overlay.querySelector('#rpcm-full-rebuild-card');if(!section)return;const status=section.querySelector('[data-rebuild-status]'),button=section.querySelector('[data-rebuild-export]');if(status)status.textContent=fullRebuildToolStatus(room);button.onclick=async event=>{if(fullRebuildRuntime.busy){const control=fullRebuildRuntime.control;if(control&&!control.commitStarted&&control.cancel()){if(status)status.textContent='전체 RP 읽기 중단 요청됨…';button.textContent='중단 처리 중…';}else if(status)status.textContent='저장 단계가 시작되어 중간 중단할 수 없습니다.';return;}const outputLimitWarning=fullRebuildOutputLimitWarning(room);if(outputLimitWarning&&!confirm(outputLimitWarning))return;const control=rpcmCreateHistoryControl();fullRebuildRuntime.control=control;const original=button.textContent;button.textContent='중단';button.disabled=false;if(status)status.textContent='완료 RP를 읽고 안전한 TXT 구간을 만드는 중… · 다시 누르면 읽기 단계 중단';try{const result=await createFullRebuildFiles(room);if(status)status.textContent=fullRebuildToolStatus(room);showFullRebuildFilesDialog(room,result.job,result.files);}catch(error){if(rpcmIsHistoryAbort(error)){if(status)status.textContent='전체 재구축 파일 생성을 중단했습니다. 저장 데이터는 변경하지 않았습니다.';}else{if(status)status.textContent='파일 생성 실패: '+error.message;recordRpcmIssue(room,'FULL_REBUILD','export','EXPORT_FAILED','재구축 파일 생성 실패',error.message);notify('전체 재구축 파일 생성 실패: '+error.message,'warn',7000);}}finally{if(fullRebuildRuntime.control===control)fullRebuildRuntime.control=null;if(button.isConnected){button.textContent=original;button.disabled=false;}}};section.querySelector('[data-rebuild-import]').onclick=()=>openFullRebuildImportDialog(room);section.querySelector('[data-rebuild-guide]').onclick=()=>{const master=fullRebuildMasterMeta(),guides=fullRebuildGuides(structuredClone(room)).manifest,summary=Object.entries(guides).map(([key,value])=>`${key}: ${value.version} / ${value.hash}`).join(' · ');openManualUpdateTextDialog('전체 RP 최종 기억 재구축 지침 v1.0.5',`${master.hash} · 전문 지침 ${summary}`,FULL_REBUILD_MASTER_GUIDE_V1,'지침 복사');};const issueButton=overlay.querySelector('[data-rpcm-issue-open]');if(issueButton)issueButton.onclick=()=>openRpcmIssueLogDialog(room);}
 
   // ----------------------- P7: inline carrier inspector -----------------------
   function rpcmCarrierHost(messageId){if(!messageId)return null;try{const id=CSS.escape(String(messageId));return document.querySelector(`[data-message-id="${id}"],[data-message-group-id="${id}"]`);}catch{return null;}}
@@ -51144,9 +51076,11 @@ function scheduleAutoCheck(delay=1200) {
     let authMissing=false;
     try{
       if(!getAuthToken()){authMissing=true;setStatus('Crack 인증정보 대기');return;}
-      const last=await findLastAssistant();
+      const rows=(await fetchRawMessages(20)).map(normalizeMessage).filter(row=>row.role==='assistant'&&row.content.trim()),last=rows[0]||null;
       if(epoch!==autoPrimeEpoch)return;
       autoBaselineReadSucceeded=true;
+      // 이미 있던 앞 답변도 적어 둔다. 마지막 턴을 지워 앞 답변이 드러나도 새 답변으로 검수하지 않는다.
+      for(const row of rows.slice(1).reverse())rememberAutoObservedId(row);
       const pending=!!last&&isPendingResponse(last);
       baselineFingerprint=pending?'':messageFingerprint(last);
       autoObservedStableId=messageStableId(last);
